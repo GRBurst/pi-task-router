@@ -53,6 +53,7 @@ import type { SessionProfile, SkillPort, StartModel } from "./profile.ts";
 import type { ThinkingLevel } from "./types.ts";
 import type { FsPort } from "./verify.ts";
 import { outcomeFile, profileEvent, serializeEvent, sessionEvent } from "./outcome.ts";
+import { createQuota } from "./quota.ts";
 import type { OutcomeEvent } from "./outcome.ts";
 import { UNROUTED_CARD, unroutedPlan } from "./unrouted.ts";
 import { actorMissing, hasSubagentsApiV1, warnOnce } from "./runtime-guard.ts";
@@ -218,6 +219,14 @@ export function install(pi: PiLike, deps: Deps) {
   const thinking = createThinking({ local: (model) => byModel(settings.models, model)?.route === "local",
     facts: async (model) => (await servingOf(model)?.facts()) ?? "unknown",
     note: (text) => { try { ui?.notify?.(text, "warning"); } catch { /* a note is advisory */ } } });
+  // Q-1 b (LF9.T3, D122): the quota state from the main's and the children's response headers; a local-first session's lines
+  const quota = createQuota({ now: nowMs, threshold: () => settings.localFirst.quotaFallback.q5hOpenEnded,
+    on: () => profile.current() === "local-first", log: { quota: (i) => log.quota({ ...i, sessionId }) } });
+  /** API 3 (rv-lfb3 M3): a local-first child's `afterResponse` reads its headers, its provider the one of the model it runs (a
+   *  cloud child keeps its cache warming: no `beforeRequest`). */
+  const quotaHook = (model: string) => (profile.current() === "local-first" && api3Of(api()).level === 3 ? {
+    afterResponse: (i: { name: string; headers: Record<string, string> }) => { try { quota.read(i.name, model.split("/")[0]!, i.headers ?? {}); } catch { /* an instrument */ } },
+  } : {});
   const policy: SpawnPolicy = async (args, caller) => {
     const r = await routed(args, caller);
     if ("reject" in r) return r;
@@ -232,9 +241,9 @@ export function install(pi: PiLike, deps: Deps) {
     const unapplied = (): void => { if (!reported) { reported = true; log.hint(args.name, "budget-unsupported", "hint", 1); } };
     if (!hooked(r.model)) {
       if (budget !== undefined && byModel(settings.models, r.model)?.route === "local") unapplied();
-      return r;
+      return { ...r, ...quotaHook(r.model) };
     }
-    return { ...r, ...requestHooks(settings, afterHold(holds.beforeRequest, (p, info) => thinking.rewrite(p, info.model, budget, unapplied))) };
+    return { ...r, ...requestHooks(settings, afterHold(holds.beforeRequest, (p, info) => thinking.rewrite(p, info.model, budget, unapplied))), ...quotaHook(r.model) };
   };
   const failover = createFailover({ ...pd, log });
   const guards = createGuards(pd);
@@ -451,6 +460,17 @@ export function install(pi: PiLike, deps: Deps) {
       render();
     } }) });
   pi.on("session_shutdown", () => { off.forEach((f) => f()); off = []; });
+  // Q-1 b (LF9.T3): the main's responses (its provider the session model's; pi fires it for errors and retries too), registered at
+  // the first local-first start or switch, as the main's hold (AC-N3: the default mode's hooks stay)
+  let quotaOn = false;
+  const attachQuota = (): void => {
+    if (quotaOn) return;
+    quotaOn = true;
+    pi.on("after_provider_response", (e, ctx) => {
+      const provider = ctx?.model?.provider;
+      if (typeof provider === "string" && e?.headers && typeof e.headers === "object" && !isChild(ctx)) quota.read("main", provider, e.headers);
+    });
+  };
   installEffortGuard(pi, settings.maxBurstTurns);
   installFreshOnCold(pi, { settings, api, now: nowMs });
   // The router is a main-session extension; the child check keeps the nudge out of a child that loads it anyway.
@@ -509,7 +529,7 @@ export function install(pi: PiLike, deps: Deps) {
     queued: localQueued, boundMs: () => lqs.mainHoldSec * 1000 });
   const ensureLocalTools = (): void => {
     if (profile.current() !== "cloud-first") lm.attach();
-    if (profile.current() === "local-first") attachMainHold(); // LOC-6 b (LF10.T5)
+    if (profile.current() === "local-first") { attachMainHold(); attachQuota(); } // LOC-6 b (LF10.T5); Q-1 b (LF9.T3)
     const ts = lm.tools(), out = ts.filter((t) => !t.on).map((t) => t.name);
     if (out.join() === idle.join()) return;
     idle = out;
@@ -540,5 +560,5 @@ export function install(pi: PiLike, deps: Deps) {
   });
 
   // `routing`: the policy's children and attempt state, test-only (E0 v2, MEAS-7, MEAS-13): nothing outside the tests reads it
-  return { log, settings, arms, profile, tree, tickets, routing: { children: pd.children, attempts: pd.attempts, shadow: pd.shadow! }, overseer: lm.overseer, budget: lm.budget, branches: lm.branches, approvals: lm.approvals, fixer: lm.fixer, ready: lm.ready, settled: lm.settled, contacts, ladder: lm.ladder };
+  return { log, settings, arms, profile, tree, tickets, routing: { children: pd.children, attempts: pd.attempts, shadow: pd.shadow! }, overseer: lm.overseer, budget: lm.budget, branches: lm.branches, approvals: lm.approvals, fixer: lm.fixer, ready: lm.ready, settled: lm.settled, contacts, ladder: lm.ladder, quota };
 }

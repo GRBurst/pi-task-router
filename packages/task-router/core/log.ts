@@ -1,5 +1,6 @@
 // Outcome log with verdict tracking: a task killed without a verdict is logged `unjudged`.
 import { lqueueEvent, type LQueueInput } from "./outcome.ts";
+import { quotaEvent, type QuotaInput } from "./outcome.ts";
 import { checkEvent, contactEvent, correctiveEvent, crossingEvent, ladderEvent, escalateEvent, forceEvent, gatebypassEvent, hintEvent, mergeEvent, nodeEvent, planEvent, refuseEvent, splitEvent, rerouteEvent, reviewEvent, spawnEvent, spotcheckEvent, ticketSpawnEvent, verdictEvent } from "./outcome.ts";
 import type { ContactInput, CrossingInput, EscalateFields, LadderInput, HintStage, MergeInput, NodeLogInput, OutcomeEvent, PlanLogInput, SplitLogInput, ReviewInput, Verdict } from "./outcome.ts";
 import type { LoggedTrip } from "./local/tripwires.ts";
@@ -55,6 +56,8 @@ export function createOutcomeLog(d: OutcomeLogDeps) {
     /** A contact counted on a node (CON-2) and a ladder step taken (CON-4). */
     contact(i: Omit<ContactInput, "now">) { w(contactEvent({ ...i, now: d.now() })); },
     ladder(i: Omit<LadderInput, "now">) { w(ladderEvent({ ...i, now: d.now() })); },
+    /** A quota reading's threshold, a quota-wait event seen, a fallback decision (LF9, spec §2.4). */
+    quota(i: Omit<QuotaInput, "now">) { w(quotaEvent({ ...i, now: d.now() })); },
     /** A ticket child (D26): no verdict slot, so its kill logs no `unjudged`. */
     ticketSpawn(i: Omit<Parameters<typeof ticketSpawnEvent>[0], "now">) { w(ticketSpawnEvent({ ...i, now: d.now() })); },
     killed(taskId: string) { if (open.delete(taskId)) w(verdictEvent({ now: d.now(), taskId, verdict: "unjudged" })); },
