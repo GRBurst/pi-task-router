@@ -308,7 +308,7 @@ factors with `enabled` by settings.
 | `lf-merge-target` TREE-14 (LF4.T12a) | the scope check only for `plan`-bound branches | a path outside the package's `files` merges | [x] |
 | `lf-settings` PRO-9 (LF3.T2) | `experimental` ignored | local-first active without it before LF12.T10 | [x] |
 | `lf-settings` PRO-10 (LF3.T2a) | `localFirst` added to the built-in `scout` without `placement` | the built-in table case; the snapshot property catches a changed `tools` | [x] |
-| `lf-planreview` CON-12 | children start before the verdict | "ticket" (no child before the verdict) | [ ] |
+| `lf-planreview` CON-12 | children start before the verdict | "ticket" (no child before the verdict) | [x] |
 | `lf-planreview` amend | the amendment replaces started children | the started-slug case and the TREE-3 property | [ ] |
 | `lf-integration` CON-13 | the integration reviewer from the leaf's drawn tier, not the combined diff's actual size | the reviewer property | [x] |
 | `lf-integration` CON-14 | a ticket for every node merge | the "ticket iff `integrationReview`" property | [ ] |
@@ -1302,7 +1302,7 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   reviewer = Opus iff the node is elevated, else Sonnet (S49).
 - GREEN: the pure part of S49; `validateSplit` reused.
 
-#### LF8.T4b The plan-review ticket (CON-12 b) `[ ] todo`
+#### LF8.T4b The plan-review ticket (CON-12 b) `[x] done`
 - Files: `core/local/planreview.ts`, `core/local/splittool.ts` (call it after `split` and `submit_split`
   commit the plan); test `lf-planreview` "ticket".
 - Depends: LF4.T9, LF4.T13, LF8.T2.
@@ -1311,6 +1311,19 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   tools; no child starts before the verdict (`start_branch({parent, child})` is refused meanwhile, TREE-5: the split sets `pendingPlanReview` on the node, the verdict's op clears it); one `contact` line `kind: "plan-review"`, `node.contacts` +1;
   1 child standard → no ticket (CON-3).
 - GREEN: `reviewSplit(node, plan, ports)` behind `points(n, arms).planReview`.
+- As built: `splitNow` decides the point before its op (`points({depth, kind, children, cls, lines: 0}, arms).planReview`,
+  local-first, the overseer ready); the op `split` then carries `review: true` (→ `node.pendingPlanReview`; `startable` refuses
+  "the plan review of <node> is pending: …"), and the review runs after the split's serial section, awaited by the tool call
+  (`split`'s and `submit_split`'s reply gain `review: {verdict, reasons}`). `reviewSplit` (planreview.ts) runs one ticket:
+  role `plan-review`, `prompt: PLAN_REVIEW_PROMPT`, child tool `submit_plan_review` (`PLAN_REVIEW_SCHEMA`, checked by
+  `planReviewVerdict`, `resubmits: 1` = the re-ask), `invalidEnds` (no attempt 2 after an invalid one), the chosen member
+  (outside the Opus budget, CON-11) on attempt 2 after a timeout or error; the payload is `planReviewInput` (a head line, `Goal:`,
+  `Contract:`, `Caps:`, then the canonical JSON = the split file's text). Its contact (`round` 1; a failure names its last attempt,
+  else the chosen member) clears `pendingPlanReview` (the contact op of kind `plan-review`). decisions: the split's class = its
+  packages' files by the settings' policy (no diff yet; never inert, as the size hints); the node's goal = its contract's, the
+  root's = its branch record's; `SubmitSpec` gains `submit_plan_review` and `outcome(value)` (an amendment's review line is
+  `revise`), `RunArgs` gains `prompt` and `invalidEnds`. Open: a session that ends during the review leaves the node pending
+  (its children cannot start); no recovery yet.
 
 #### LF8.T4c Amendments applied (CON-12 c) `[ ] todo`
 - Files: `core/local/planreview.ts`, `core/local/treestore.ts`; test `lf-planreview` "amend".

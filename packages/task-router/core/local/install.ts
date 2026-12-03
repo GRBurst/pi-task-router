@@ -121,6 +121,8 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     policyOn: d.policyOn, force: d.force, warn: (text) => console.warn(text), base: () => base ?? process.cwd(),
     append: (type, data) => { pi.appendEntry?.(type, data); if (type === BUDGET_TYPE) d.onBudget?.(); },
   });
+  // CON-12 (LF8.T4b): the plan-review contact's ports, for the main's split and a child's submit_split
+  const planReview = { overseer, now: d.now, base: () => base ?? process.cwd() };
   const runner = gitRunner(), git = d.git ?? createGit(runner);
   /** CLS-2 (LF6.T7 obligation 4): the policy file's reader, over the runner `createGit` is built on. */
   const policy = d.policyGit ?? policyGit(runner);
@@ -282,7 +284,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     /** PRO-7: registers the tools and hooks of the components on now that are not yet (the shell, in a local-first session). */
     attach: (): void => attach(),
     /** TREE-13: a package child's `submit_split` for its node; it tells the main (a steer that wakes an idle main). */
-    submitSplit: (node: string): ChildTool | undefined => d.nodes && submitSplitTool({ git, branches, settings: d.settings, nodes: d.nodes, crossing,
+    submitSplit: (node: string): ChildTool | undefined => d.nodes && submitSplitTool({ git, branches, settings: d.settings, nodes: d.nodes, crossing, review: planReview,
       tell: (content) => pi.sendMessage?.({ customType: SPLIT_MESSAGE_TYPE, content, display: true }, { deliverAs: "steer", triggerTurn: true }) }, node),
     /** The tools registered so far, each with whether its component is on in the session's profile now (PRO-7). */
     tools: (): { name: string; on: boolean }[] => owned.map((t) => ({ name: t.name, on: t.live() })),
@@ -305,7 +307,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
       () => act().mergeGate ? checkRefs() : Promise.resolve(), d.nodes), () => act().worktrees);
     // split (local-first spec §2.3, S34a): with the work tree, live while the session is local-first
     const nodes = d.nodes;
-    if (x.worktrees && nodes) register(splitTool({ git, branches, settings: s, nodes, crossing }, () => ready), () => act().worktrees && nodes.localFirst());
+    if (x.worktrees && nodes) register(splitTool({ git, branches, settings: s, nodes, crossing, review: planReview }, () => ready), () => act().worktrees && nodes.localFirst());
     // request_merge (design §3.4.1) while the merge gate is active; one set of ports per call, with its AbortSignal (D49).
     // PRO-6: a node merges under the profile it started in, so an open local-first node keeps request_merge and its gate after
     // a switch to cloud-first

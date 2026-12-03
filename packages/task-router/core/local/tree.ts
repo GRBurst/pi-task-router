@@ -14,15 +14,16 @@ export type NodeState = "active" | "split" | "merged" | "blocked" | "abandoned";
 /** A node: `id` = the request's slug at level 0, `<parent>.<slug>` below (a dot never occurs in a slug, so ids, branches and
  *  worktrees of different nodes never collide); `profile`: the routing profile it was started in (PRO-6); `started`/`merged`:
  *  the slugs of its split's children that started and merged; `contacts`: counts per contact kind (absent = 0); `reviewed`: the
- *  last commit a review contact judged (CON-1: a re-review reads the diff since it). */
+ *  last commit a review contact judged (CON-1: a re-review reads the diff since it); `pendingPlanReview`: its split awaits the plan
+ *  review's verdict (CON-12, TREE-5: no child starts meanwhile), set by the split op, cleared by the plan-review contact. */
 export interface Node {
   id: string; parent?: string; depth: number; kind: NodeKind; branch: string; worktree: string; base: string; profile: RoutingProfile;
   estimate: Estimate; state: NodeState; split?: SplitPlan; started: string[]; merged: string[];
-  contacts: Partial<Record<ContactKind, number>>; ladder: LadderStep[]; effort: "xhigh" | "medium"; reviewed?: string;
+  contacts: Partial<Record<ContactKind, number>>; ladder: LadderStep[]; effort: "xhigh" | "medium"; reviewed?: string; pendingPlanReview?: true;
 }
 export type TreeOp =
   | { op: "add"; node: Node } | { op: "state"; node: string; state: NodeState }
-  | { op: "split"; node: string; plan: SplitPlan } | { op: "contact"; node: string; kind: ContactKind; commit?: string }
+  | { op: "split"; node: string; plan: SplitPlan; review?: true } | { op: "contact"; node: string; kind: ContactKind; commit?: string }
   | { op: "ladder"; node: string; step: LadderStep } | { op: "fit"; node: string; child: SplitChild };
 export type Tree = { readonly nodes: Readonly<Record<string, Node>> };
 export const EMPTY_TREE: Tree = { nodes: {} };
@@ -58,10 +59,13 @@ export function step(t: Tree, o: TreeOp): { tree: Tree; problem?: string } {
     }
     case "split": { // review m4: only an active node that is not split yet splits (a second, concurrent split is refused)
       if (n.state !== "active" || n.split) return keep(`tree: node ${n.id} is ${n.state}${n.split ? " (split already)" : ""}: no split`);
-      return { tree: put(t, { ...n, state: "split", split: structuredClone(o.plan) }) };
+      return { tree: put(t, { ...n, state: "split", split: structuredClone(o.plan), ...(o.review === true && { pendingPlanReview: true as const }) }) };
     }
-    case "contact": return { tree: put(t, { ...n, contacts: { ...n.contacts, [o.kind]: (n.contacts[o.kind] ?? 0) + 1 },
-      ...(typeof o.commit === "string" && { reviewed: o.commit }) }) };
+    case "contact": {
+      const { pendingPlanReview: _, ...rest } = n; // the plan review's contact is its verdict (CON-12): the children may start
+      return { tree: put(t, { ...(o.kind === "plan-review" ? rest : n), contacts: { ...n.contacts, [o.kind]: (n.contacts[o.kind] ?? 0) + 1 },
+        ...(typeof o.commit === "string" && { reviewed: o.commit }) }) };
+    }
     case "ladder": return { tree: put(t, { ...n, ladder: [...n.ladder, o.step] }) };
     case "fit": {
       if (!n.split) return keep(`tree: node ${n.id} has no split to add ${o.child.slug} to`);
@@ -94,6 +98,7 @@ export function startable(t: Tree, parent: string, slug: string): SplitChild | s
   const p = nodeOf(t, parent);
   if (!p) return `unknown node ${parent}`;
   if (p.state !== "split" || !p.split) return `node ${parent} is ${p.state}, not split: split it first`;
+  if (p.pendingPlanReview) return `the plan review of ${parent} is pending: start its children after the verdict`;
   const c = p.split.children.find((x) => x.slug === slug);
   if (!c) return `the split of ${parent} has no child ${slug}`;
   if (p.started.includes(slug)) return `${parent}.${slug} is started already`;

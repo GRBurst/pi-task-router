@@ -72,8 +72,10 @@ export const ticketPolicy = (t: Ticket): PolicyResult => ({
 // ── Running an overseer (plan S20, design §3.2.2) ──
 /** `resubmits`: the attempt's resubmits for invalid input, if not `overseer.resubmits` (`submit_plan`: `plans.rounds`, L7).
  *  `check` gets the attempt's number (1, the fallback 2): a spec that counts submissions counts them per attempt (review L7 F3). */
-export type SubmitSpec<T> = { name: "submit_verdict" | "submit_plan"; description: string; parameters: Schema; resubmits?: number;
-  check(input: unknown, attempt?: number): Promise<{ ok: true; value: T } | { ok: false; reasons: string[] }> };
+export type SubmitSpec<T> = { name: "submit_verdict" | "submit_plan" | "submit_plan_review"; description: string; parameters: Schema; resubmits?: number;
+  check(input: unknown, attempt?: number): Promise<{ ok: true; value: T } | { ok: false; reasons: string[] }>;
+  /** The review line's outcome of a submitted value that is no `Verdict` (CON-12: an amendment is `revise`); absent: `approve`. */
+  outcome?(value: T): "approve" | "revise" };
 export type Budget = { opusUsed: number; steerUsed: number };
 /** `why`: the spawn refusals of the attempts that did not start (a member at its dailyCap or without a free slot). */
 export type RunResult<T> = { ok: true; value: T; reviewId: string; member: string; model: string }
@@ -90,7 +92,11 @@ export type RunArgs<T> = { role: RunRole; input: string; cwd?: string; worktree?
   /** Local-first (REV-9): an attempt ended by a transient provider error is retried on its member after a backoff. */
   retryTransient?: boolean;
   /** CON-2 (LF8.T3): told the member and model of each attempt as it starts (a failed run's contact names its last). */
-  onAttempt?(a: { member: string; model: string }): void };
+  onAttempt?(a: { member: string; model: string }): void;
+  /** The child's system prompt (CON-12: the local-first plan review's); absent: the role's `PROMPT`. */
+  prompt?: string;
+  /** CON-12: an invalid attempt ends the run (its re-ask is the submit's resubmit): no attempt 2. */
+  invalidEnds?: boolean };
 export type OverseerDeps = {
   api(): SubagentsApiV1 | undefined; settings: RouterSettings; tickets: Tickets;
   /** The router's own spawn policy is registered (review F1): without it a ticket reaches no one, so nothing is spawned. */
@@ -236,7 +242,7 @@ export function createOverseer(d: OverseerDeps) {
     try {
       ticket = d.tickets.issue({ role: r.role, reviewId, member, model, effort, cwd: r.cwd, tools: s.tools, childTools: [tool],
         toolGuard: overseerGuard([...s.tools, tool.name]) });
-      const sp = await a.spawn({ name, systemPrompt: PROMPT[r.role], message: r.input, task: { ticket } }, { by: "main", quiet: true })
+      const sp = await a.spawn({ name, systemPrompt: r.prompt ?? PROMPT[r.role], message: r.input, task: { ticket } }, { by: "main", quiet: true })
         .catch((err: Error) => ({ ok: false as const, reason: err.message }));
       if (!sp.ok) { d.tickets.forget(name); return settled?.kind === "aborted" ? settled : { kind: "error", why: sp.reason }; }
       // Review F1: only the router's policy takes a ticket. A child it did not route (a foreign policy, none) may run with
@@ -349,7 +355,7 @@ export function createOverseer(d: OverseerDeps) {
         const v = o.kind === "ok" && r.submit.name === "submit_verdict" ? o.value as Verdict : undefined;
         const fallback = spent && o.kind === "error" && o.transient ? "transient" as const : p.fallback;
         d.log.review({ reviewId, role: r.role, member: p.member, model, attempt: no, durationMs: d.now() - t0, fallback,
-          outcome: o.kind === "ok" ? (v && !approve(v.findings) ? "revise" : "approve") : o.kind === "aborted" || o.kind === "unrouted" ? "error" : o.kind,
+          outcome: o.kind === "ok" ? (v ? (approve(v.findings) ? "approve" : "revise") : r.submit.outcome?.(o.value) ?? "approve") : o.kind === "aborted" || o.kind === "unrouted" ? "error" : o.kind,
           ...(v && { findings: v.findings.length, blocking: v.findings.filter((f) => f.blocking).length, ...(inconsistent(v) && { inconsistent: true }) }),
           commit: r.commit, branch: r.branch, ...(r.overCap && { overCap: true }), ...r.line }, r.arms);
         return { ...o, reviewId };
@@ -380,6 +386,7 @@ export function createOverseer(d: OverseerDeps) {
         if (gaveUp && ends) return { ok: false, outcome: "error", ...(o.kind === "error" && o.why && { why: o.why }) };
         if (o.kind === "aborted") return { ok: false, outcome: "aborted" };
         if (o.kind === "unrouted") return { ok: false, outcome: "error" }; // a second attempt would meet the same policy
+        if (o.kind === "invalid" && r.invalidEnds) return { ok: false, outcome: "invalid" };
         if (o.kind !== "ok") { last = o.kind; if (o.kind === "error" && o.why) whys.push(o.why); continue; }
         d.append(REVIEW_TYPE, { reviewId: o.reviewId, role: r.role, member: p.member, ...(r.commit && { commit: r.commit }), verdict: o.value,
           ...(r.submit.name === "submit_verdict" && { approved: approve((o.value as Verdict).findings) }), ts: d.now() });

@@ -1,10 +1,15 @@
 // The plan-review contact, its pure part (local-first spec CON-12 a, §2.3; plan S49, D83): the reviewer of a node's split and
 // the verdict it returns. `approve` keeps the plan; `amend` carries a new plan, validated as the split it replaces (S37,
 // `validateSplit`, the node's contract included: TREE-15); anything else is invalid, with one reason per violation. The ticket,
-// the re-ask and the amendment's tree op are LF8.T4b–c. Pure: no I/O.
-import type { RiskClass } from "../strategy/types.ts";
+// the re-ask and the amendment's tree op are LF8.T4b–c (below the pure part).
+import type { ContactOutcome } from "../outcome.ts";
+import type { RiskClass, Tier } from "../strategy/types.ts";
+import type { RouterSettings } from "../types.ts";
+import type { Contacts } from "./contacts.ts";
+import type { OverseerPort } from "./merge.ts";
+import { reviewerMember, type SubmitSpec } from "./overseer.ts";
 import { check, type Schema } from "./schema.ts";
-import { normalizeSplit, type SplitBudget, validateSplit } from "./split.ts";
+import { normalizeSplit, renderSplit, type SplitBudget, validateSplit } from "./split.ts";
 import type { Caps, Node, SplitChild, SplitPlan } from "./tree.ts";
 
 /** spec §2.3: `{verdict, amend?, reasons}`; the amendment's own rules are the split's (S37), checked after the shape. */
@@ -40,4 +45,60 @@ export function planReviewVerdict(raw: unknown, node: Node, ctx: PlanReviewConte
   const before: Node = node.state === "split" ? { ...node, state: "active", split: undefined } : node;
   const bad = validateSplit(v.amend, before, ctx.caps, ctx.budget, ctx.contract);
   return bad.length > 0 ? { ok: false, reasons: bad.map((r) => `amend: ${r}`) } : { ok: true, plan: normalizeSplit(v.amend as SplitPlan), reasons: [...v.reasons] };
+}
+
+// ── the ticket (CON-12 b, LF8.T4b) ──
+
+/** The local-first plan reviewer's system prompt: an auditor that may answer with a whole replacement plan. */
+export const PLAN_REVIEW_PROMPT = `You review a split plan before any of its packages starts. Derive what the node's goal and contract imply, then check the plan:
+does it cover the goal within the contract, is each package small and independent, does each check prove its package?
+Answer approve, or amend with a complete replacement plan (the same shape: summary and children; a started package keeps its slug).
+Write no code. You cannot edit files or run commands. No one answers you and no go-ahead comes: start at once, and end by calling submit_plan_review.`;
+/** A valid verdict: the plan to keep (`null`: the reviewed one) and the reviewer's reasons. */
+export type PlanReviewOk = { plan: SplitPlan | null; reasons: string[] };
+/** `submit_plan_review`: the verdict, checked as `planReviewVerdict`; one resubmit (the re-ask), then the run is invalid. */
+export const planReviewSubmit = (node: Node, ctx: PlanReviewContext): SubmitSpec<PlanReviewOk> => ({
+  name: "submit_plan_review",
+  description: "Submit your plan review: approve, or amend with a complete replacement plan, and up to 5 short reasons. This ends the review.",
+  parameters: PLAN_REVIEW_SCHEMA, resubmits: 1,
+  async check(raw) {
+    const v = planReviewVerdict(raw, node, ctx);
+    return v.ok ? { ok: true, value: { plan: v.plan, reasons: v.reasons } } : { ok: false, reasons: v.reasons };
+  },
+  outcome: (v) => (v.plan === null ? "approve" : "revise"),
+});
+/** The payload (S49): the node, its goal and contract, the caps, then the canonical split JSON (its file's text). */
+export function planReviewInput(n: Node, plan: SplitPlan, goal: string | undefined, ctx: PlanReviewContext): string {
+  const budget = ctx.budget ? `; a code package at most ${ctx.budget.lines} changed lines (tier ${ctx.budget.tier})` : "";
+  return [
+    `Plan review of node ${n.id} (depth ${n.depth}, kind ${n.kind}): its split into ${plan.children.length} packages.`,
+    `Goal: ${goal?.trim() ? goal : "none"}`,
+    `Contract: ${ctx.contract ? JSON.stringify(ctx.contract) : "none (the root)"}`,
+    `Caps: maxDepth ${ctx.caps.maxDepth}, maxChildren ${ctx.caps.maxChildren}, planLines ${ctx.caps.planLines}${budget}`,
+    `The split plan (canonical JSON):`,
+    renderSplit(n.id, plan),
+  ].join("\n");
+}
+/** What the review needs: the overseer, the contacts, the session's drawn tier and the members' models. */
+export type PlanReviewPorts = { overseer: Pick<OverseerPort, "run">; contacts: Contacts; settings: RouterSettings; tier: Tier;
+  cwd: string; now(): number };
+/** How the review ended: the contact's outcome, the plan to apply (`null`: the reviewed one stands) and the reasons. */
+export type PlanReviewResult = { outcome: ContactOutcome; plan: SplitPlan | null; reasons: string[] };
+
+/** S49: one bounded ticket for node `n`'s committed split `plan` of class `cls`; one counted contact (its op clears the node's
+ *  `pendingPlanReview`). A failed or invalid review leaves the plan as it is. */
+export async function reviewSplit(n: Node, plan: SplitPlan, cls: RiskClass, goal: string | undefined, ctx: PlanReviewContext,
+  p: PlanReviewPorts): Promise<PlanReviewResult> {
+  const reviewer = planReviewer(cls), t0 = p.now();
+  let tried = { member: reviewerMember(p.settings, reviewer), model: "" };
+  tried.model = p.settings.models[tried.member]?.model ?? "";
+  const out = await p.overseer.run({ role: "plan-review", input: planReviewInput(n, plan, goal, ctx), cwd: p.cwd, prompt: PLAN_REVIEW_PROMPT,
+    submit: planReviewSubmit(n, ctx), invalidEnds: true, onAttempt: (a) => { tried = a; },
+    choice: { reviewer, binding: true, fresh: true, orthogonal: false }, line: { class: cls, tier: p.tier, reviewer, binding: true } });
+  const r: PlanReviewResult = out.ok ? { outcome: out.value.plan === null ? "approve" : "amend", plan: out.value.plan, reasons: out.value.reasons }
+    : { outcome: out.outcome === "timeout" || out.outcome === "invalid" ? out.outcome : "error", plan: null, reasons: [] };
+  p.contacts.record({ node: n.id, kind: "plan-review", shape: "bounded", member: out.ok ? out.member : tried.member,
+    model: out.ok ? out.model : tried.model, class: cls === "inert" ? "standard" : cls, tier: p.tier, round: 1,
+    durationMs: Math.max(0, p.now() - t0), ...(out.ok && { reviewId: out.reviewId }), outcome: r.outcome });
+  return r;
 }

@@ -5,6 +5,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { planReviewer, planReviewVerdict } from "../core/local/planreview.ts";
 import type { Node, SplitChild, SplitPlan } from "../core/local/tree.ts";
+import { renderSplit } from "../core/local/split.ts";
+import { LF, treeRig, type Reply } from "./tree-rig.ts";
 
 const CAPS = { maxDepth: 3, maxChildren: 5, planLines: 150 };
 const kid = (slug: string, over: Partial<SplitChild> = {}): SplitChild =>
@@ -71,4 +73,81 @@ test("verdict: the reviewer is Opus iff the node is elevated, else Sonnet (S49)"
   assert.equal(planReviewer("elevated"), "opus");
   assert.equal(planReviewer("standard"), "sonnet");
   assert.equal(planReviewer("inert"), "sonnet");
+});
+
+// LF8.T4b (spec CON-12 b; plan S49): at a plan-review point (CON-3), after `split` commits the plan: one bounded ticket, role
+// `plan-review`, Sonnet (Opus for an elevated node); payload = the canonical split JSON, the node's goal and contract, the caps;
+// the overseer's read-only tools; no child starts before the verdict (TREE-5: the split op marks the node `pendingPlanReview`,
+// the verdict's contact op clears it); one counted `contact` line. A 1-child standard split is no plan-review point.
+const ROOT = { slug: "auth", goal: "add a login form", check: "true", estimate: { kind: "plan", lines: 0 } };
+const TWO: SplitPlan = { summary: "form, then docs", children: [
+  { slug: "form", goal: "the form", files: ["src/form/**"], estimate: { lines: 60, kind: "code" }, check: "true" },
+  { slug: "docs", goal: "document it", files: ["docs/login.md"], estimate: { lines: 0, kind: "inert" }, check: "true" },
+] };
+/** A local-first session whose actor answers a plan review with the next scripted verdict (default approve), after `during`. */
+function reviewed() {
+  const s = treeRig(LF, undefined, { apiExt: true });
+  const verdicts: unknown[] = [], spawns = () => s.h.a.apiSpawns;
+  const hooks: { during?: () => Promise<unknown> } = {};
+  let answered = 0, busy: Promise<unknown> | undefined;
+  s.h.hooks.onSleep = () => {
+    if (spawns().length <= answered) return;
+    if (hooks.during && !busy) { busy = hooks.during().finally(() => { hooks.during = undefined; }); return; }
+    if (hooks.during) return; // wait for `during` to settle
+    const sp = spawns()[answered++]!;
+    const submit = (sp.policy as { childTools?: { execute(v: unknown): unknown }[] } | undefined)?.childTools?.[0];
+    if (sp.result.ok && submit) void submit.execute(verdicts.shift() ?? { verdict: "approve", reasons: ["fine"] });
+  };
+  return { ...s, verdicts, spawns, hooks, contacts: () => s.h.lines().filter((l) => l.event === "contact") };
+}
+
+test("ticket", async () => {
+  const s = reviewed();
+  assert.equal((await s.start(ROOT)).isError, undefined);
+  let during: Reply | undefined;
+  s.hooks.during = async () => { during = await s.start({ parent: "auth", child: "form" }); };
+  const split = await s.call("split", TWO as never);
+  assert.equal(split.isError, undefined, split.content[0]!.text);
+  // no child before the verdict
+  assert.equal(during?.isError, true);
+  assert.match(during!.content[0]!.text, /plan review of auth is pending/);
+  // one bounded ticket: role plan-review, Sonnet (a standard node), the overseer's read-only tools, submit_plan_review
+  assert.equal(s.spawns().length, 1);
+  const sp = s.spawns()[0]!, policy = sp.policy as { model?: string; tools?: string[]; childTools?: { name: string }[] };
+  assert.match(sp.args.name, /^ovs-plan-review-/);
+  assert.equal(policy.model, s.h.router.settings.models.sonnet!.model);
+  assert.deepEqual(policy.tools, s.h.router.settings.overseer.tools);
+  assert.deepEqual(policy.childTools?.map((t) => t.name), ["submit_plan_review"]);
+  assert.ok(String(sp.args.systemPrompt).includes("submit_plan_review"));
+  // the payload: the node, its goal and contract (none: the root), the caps, the canonical split JSON
+  const input = String(sp.args.message).split("\n");
+  assert.ok(input[0]!.startsWith("Plan review of node auth "), input[0]);
+  assert.ok(input.some((l) => l.startsWith("Goal: add a login form")));
+  assert.ok(input.some((l) => l.startsWith("Contract: none (the root)")));
+  assert.ok(input.some((l) => l.startsWith("Caps: maxDepth 3, maxChildren 5, planLines 150")));
+  assert.ok(String(sp.args.message).endsWith(renderSplit("auth", TWO)), "the canonical split JSON closes the payload");
+  // the review line and the counted contact
+  const rv = s.h.lines().filter((l) => l.event === "review");
+  assert.deepEqual(rv.map((l) => [l.role, l.member, l.outcome]), [["plan-review", "sonnet", "approve"]]);
+  assert.deepEqual(s.contacts().map((l) => [l.node, l.kind, l.shape, l.member, l.round, l.outcome, l.class, l.reviewId]),
+    [["auth", "plan-review", "bounded", "sonnet", 1, "approve", "standard", rv[0]!.taskId]]);
+  const auth = s.h.router.tree.tree().nodes.auth!;
+  assert.equal(auth.contacts["plan-review"], 1);
+  assert.equal(auth.pendingPlanReview, undefined);
+  // after the verdict the children start
+  assert.equal((await s.start({ parent: "auth", child: "form" })).isError, undefined);
+  // the split's reply names the verdict
+  assert.deepEqual(split.details.review, { verdict: "approve", reasons: ["fine"] });
+});
+
+test("ticket: no plan-review point, no ticket", async () => {
+  const s = reviewed();
+  await s.start(ROOT);
+  const one = await s.call("split", { summary: "one", children: [TWO.children[0]!] } as never);
+  assert.equal(one.isError, undefined, one.content[0]!.text);
+  assert.equal(s.spawns().length, 0);
+  assert.deepEqual(s.contacts(), []);
+  assert.equal(s.h.router.tree.tree().nodes.auth!.pendingPlanReview, undefined);
+  assert.equal(one.details.review, undefined);
+  assert.equal((await s.start({ parent: "auth", child: "form" })).isError, undefined);
 });

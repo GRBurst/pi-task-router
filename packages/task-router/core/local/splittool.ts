@@ -8,12 +8,21 @@ import type { Result, RouterSettings } from "../types.ts";
 import type { BranchStore } from "./branches.ts";
 import { errorReply, type NodeDeps, type RouterTool } from "./branchtool.ts";
 import type { Git } from "./git.ts";
-import { commitSplit, inheritForbidden, normalizeSplit, renderSplit, validateSplit } from "./split.ts";
+import { commitSplit, inheritForbidden, isSplitFile, normalizeSplit, renderSplit, validateSplit } from "./split.ts";
+import { globMatch } from "../glob.ts";
+import type { RiskClass } from "../strategy/types.ts";
+import { createContacts } from "./contacts.ts";
+import type { OverseerPort } from "./merge.ts";
+import { settingsPolicy } from "./policyfile.ts";
+import { reviewSplit, type PlanReviewResult } from "./planreview.ts";
 import { contractOf, nodeLine, nodeOf, rootOf, type Node, type SplitPlan, type Tree } from "./tree.ts";
 
-/** `crossing`: SIZE-10, an accepted split whose rendering has more than `planLines` lines (its `crossing` line, kind `plan`). */
-export type SplitDeps = { git: Pick<Git, "commitPath">; branches: Pick<BranchStore, "active">; settings: RouterSettings; nodes: NodeDeps;
-  crossing?(n: Node, lines: number, budget: number): void };
+/** `crossing`: SIZE-10, an accepted split whose rendering has more than `planLines` lines (its `crossing` line, kind `plan`).
+ *  `review`: the plan-review contact's ports (CON-12); absent: no plan review. */
+export type SplitDeps = { git: Pick<Git, "commitPath">; branches: Pick<BranchStore, "active" | "all">; settings: RouterSettings; nodes: NodeDeps;
+  crossing?(n: Node, lines: number, budget: number): void; review?: SplitReviewPorts };
+/** The overseer (a plan review runs only while it is ready), the clock and the main checkout (the reviewer's cwd). */
+export type SplitReviewPorts = { overseer: Pick<OverseerPort, "run" | "ready">; now(): number; base(): string };
 const CHILD = { type: "object", required: ["slug", "goal", "files", "estimate", "check"], properties: {
   slug: { type: "string", pattern: "^[a-z0-9-]{1,40}$" }, goal: { type: "string", maxLength: 400 },
   files: { type: "array", minItems: 1, maxItems: 30, items: { type: "string" }, description: "paths or globs, relative to the repository root" },
@@ -41,6 +50,8 @@ export const planLinesOf = (node: string, plan: SplitPlan): number => renderSpli
 /** The custom message a `submit_split` sends the main (TREE-13). */
 export const SPLIT_MESSAGE_TYPE = "task-router/split";
 type Split = { node: string; commit: string; file: string; children: string[] };
+/** A split and, at a plan-review point, the review it waits for (run after the split's serial section). */
+type Splitting = Split & { pending?: () => Promise<PlanReviewResult> };
 /** Review m4: the splits of one tree run one at a time (the main's `split` and a child's `submit_split` share the store), so a
  *  second split of a node validates against the first's result and never commits. */
 const queues = new WeakMap<object, Promise<unknown>>();
@@ -50,9 +61,21 @@ function serial<T>(key: object, f: () => Promise<T>): Promise<T> {
   return next;
 }
 /** One split of node `id` (S37): validated, committed in its worktree, the tree op, the `split` and `node` lines. */
-const splitNode = (d: SplitDeps, id: string | undefined, p: Record<string, unknown>): Promise<Result<Split>> =>
-  serial(d.nodes.tree, () => splitNow(d, id === undefined ? undefined : nodeOf(d.nodes.tree.tree(), id), p));
-async function splitNow(d: SplitDeps, n: Node | undefined, p: Record<string, unknown>): Promise<Result<Split>> {
+async function splitNode(d: SplitDeps, id: string | undefined, p: Record<string, unknown>): Promise<Result<Split & { review?: PlanReviewResult }>> {
+  const r = await serial(d.nodes.tree, () => splitNow(d, id === undefined ? undefined : nodeOf(d.nodes.tree.tree(), id), p));
+  if (!r.ok || !r.value.pending) return r;
+  const { pending, ...v } = r.value;
+  return { ok: true, value: { ...v, review: await pending() } };
+}
+/** S49: the class of a split for its review point and reviewer: its packages' files by the settings' policy (no diff exists yet;
+ *  never inert: no configured check is read here, as for the size hints). */
+function splitClass(d: SplitDeps, plan: SplitPlan): Exclude<RiskClass, "inert"> {
+  const s = d.settings, plansDir = s.plans.dir, files = [...new Set(plan.children.flatMap((c) => c.files))].map((path) => ({ path, added: 0, deleted: 0 }));
+  const c = d.nodes.strategy.classify(files, settingsPolicy(s), { glob: globMatch, plansDir, isSplit: (x) => isSplitFile(plansDir, x),
+    policyFile: s.localFirst.policyFile, inertChecked: false });
+  return c.cls === "inert" ? "standard" : c.cls;
+}
+async function splitNow(d: SplitDeps, n: Node | undefined, p: Record<string, unknown>): Promise<Result<Splitting>> {
   const plan = { summary: p.summary, children: p.children };
   // SIZE-4 (review lf56 M2): a code child above the session tier's package budget is refused here, not at its start
   const tier = d.nodes.strategy.sessionTier(d.nodes.arms()), budget = { lines: d.nodes.strategy.tierBudget(tier, "standard"), tier };
@@ -62,14 +85,24 @@ async function splitNow(d: SplitDeps, n: Node | undefined, p: Record<string, unk
   const norm = inheritForbidden(normalizeSplit(plan as SplitPlan), contract?.forbidden);
   const c = await commitSplit(d.git, n!.worktree, d.settings.plans.dir, n!.id, norm);
   if (!c.ok) return c;
-  const problem = d.nodes.tree.apply({ op: "split", node: n!.id, plan: norm });
+  // CON-12 (LF8.T4b): at a plan-review point (CON-3) the split waits for its review: the op marks the node, no child starts meanwhile
+  const cls = splitClass(d, norm), due = d.review !== undefined && n!.profile === "local-first" && d.review.overseer.ready() &&
+    d.nodes.strategy.points({ depth: n!.depth, kind: n!.kind, children: norm.children.length, cls, lines: 0 }, d.nodes.arms()).planReview;
+  const problem = d.nodes.tree.apply({ op: "split", node: n!.id, plan: norm, ...(due && { review: true as const }) });
   if (problem !== undefined) return { ok: false, errors: [`the split of ${n!.id} was committed at ${c.value.commit.slice(0, 7)} but not recorded: ${problem}`] };
   const lines = planLinesOf(n!.id, norm);
   d.nodes.log.split({ node: n!.id, reason: "choice", children: norm.children.length, depth: n!.depth, planLines: lines });
   if (lines > caps.planLines) d.crossing?.(n!, lines, caps.planLines); // SIZE-10: accepted, logged
   d.nodes.log.node(nodeLine(nodeOf(d.nodes.tree.tree(), n!.id)!, tier));
-  return { ok: true, value: { node: n!.id, commit: c.value.commit, file: c.value.file, children: norm.children.map((x) => x.slug) } };
+  const value: Split = { node: n!.id, commit: c.value.commit, file: c.value.file, children: norm.children.map((x) => x.slug) };
+  if (!due) return { ok: true, value };
+  const rv = d.review!, at = nodeOf(d.nodes.tree.tree(), n!.id)!;
+  const goal = contract?.goal ?? d.branches.all().find((b) => b.branch === at.branch && b.worktree === at.worktree)?.goal;
+  return { ok: true, value: { ...value, pending: () => reviewSplit(at, norm, cls, goal, { caps, budget, ...(contract && { contract }) },
+    { overseer: rv.overseer, contacts: createContacts(d.nodes.tree, d.nodes.log), settings: d.settings, tier, cwd: rv.base(), now: rv.now }) } };
 }
+/** The verdict as the split's reply names it (absent: no plan review). */
+const verdictOf = (r: PlanReviewResult | undefined) => r && { verdict: r.outcome, reasons: r.reasons };
 const record = (p: unknown): Record<string, unknown> => (typeof p === "object" && p !== null ? p : {}) as Record<string, unknown>;
 
 /** TREE-13: a package child's `submit_split` for its node `node`; a valid split ends the child and sends `tell` one message
@@ -83,7 +116,7 @@ export function submitSplitTool(d: SplitDeps & { tell(text: string): void }, nod
     async execute(input) {
       const r = await splitNode(d, node, record(input));
       if (!r.ok) return { text: r.errors.join("; "), isError: true };
-      const v = r.value;
+      const { review, ...split } = r.value, v = { ...split, ...(review && { review: verdictOf(review) }) };
       d.tell(`Package ${v.node} split itself into ${v.children.length} packages (${v.children.join(", ")}), plan ${v.file} at ${v.commit.slice(0, 7)}: `
         + `start each with start_branch({parent: "${v.node}", child: <slug>}) and spawn its package card.`);
       return { text: JSON.stringify(v), terminate: true };
@@ -108,7 +141,8 @@ export function splitTool(d: SplitDeps, ready: () => Promise<void> = async () =>
       if (p.node === undefined && !node) return errorReply("no active node: start the request node with start_branch, or give node");
       const r = await splitNode(d, node?.id ?? (p.node as string | undefined), p);
       if (!r.ok) return errorReply(r.errors.join("; "));
-      return { content: [{ type: "text", text: JSON.stringify(r.value) }], details: r.value };
+      const { review, ...split } = r.value, v = { ...split, ...(review && { review: verdictOf(review) }) };
+      return { content: [{ type: "text", text: JSON.stringify(v) }], details: v };
     },
   };
 }
