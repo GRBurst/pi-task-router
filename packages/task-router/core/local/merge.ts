@@ -385,7 +385,9 @@ async function fixOrLadder(p: MergePorts, r: MergeResult, f: NonNullable<Seen["f
   let why = "";
   if (!n.mqfix) {
     tree.apply({ op: "mqfix", node: n.id });
-    const x = await spawn({ node: n, target: f.target, kind: f.kind, failure: f.failure });
+    // rv-lf11 M3: a spawn that throws is one that fails (the op spent the fix): the ladder follows
+    let x: { ok: boolean; detail: string };
+    try { x = await spawn({ node: n, target: f.target, kind: f.kind, failure: f.failure }); } catch (e) { x = { ok: false, detail: String(e) }; }
     if (x.ok) return { ...r, detail: `${r.detail}; ${x.detail}: one bounded fix (MQ-3); request the merge again when it ends` };
     why = `; the fix could not start: ${x.detail}`;
   }

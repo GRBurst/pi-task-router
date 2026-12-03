@@ -1876,6 +1876,8 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   (`followUp`: a `verify` trip first and alone, then MQ-3's fix or its ladder, then the review's entry), the details as before. A
   throw there keeps the refusal. The merge and `mqueue` lines now precede the ladder's. Test `lf-mqueue-git` "MQ-1: the ladder
   is entered after the lock's release" (all four sites, red before).
+- M3: `fixOrLadder` treats a throwing `mqfix` spawn as a failed one (the op already spent the fix): the ladder follows, the detail
+  says "the fix could not start: <error>". Test `lf-mqueue-git` "MQ-3: a fix whose spawn throws → the ladder".
 
 ### LF12 — Thinking budget per request; context values (design §5.7; gaps 19, 20)
 

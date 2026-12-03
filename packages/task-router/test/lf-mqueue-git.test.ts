@@ -244,3 +244,17 @@ test("MQ-1: the ladder is entered after the lock's release", async () => {
     assert.deepEqual(held, [["feat", null]]);
   }
 });
+
+// rv-lf11 M3: the op `mqfix` spends the node's one fix before the spawn; a spawn that throws enters the ladder as one that fails
+test("MQ-3: a fix whose spawn throws → the ladder", async () => {
+  const x = nodeRig(), entered: Array<[string, string]> = [];
+  x.ports.mqfix = async () => { throw new Error("no slot"); };
+  x.ports.ladder = async (e) => { entered.push([e.node, e.reason]); return { detail: "the ladder: retry-xhigh" }; };
+  const n = await x.node({ slug: "feat", estimate: { kind: "code", lines: 4 }, check: "false" });
+  x.r.commit("src/a.ts", "a\n", "a", n.worktree);
+  const r = await x.merge({ branch: n.branch });
+  assert.deepEqual([r.status, r.reason], ["refused", "check"], r.detail);
+  assert.equal(x.tree.tree().nodes.feat!.mqfix, true, "the fix is spent");
+  assert.deepEqual(entered, [["feat", "check"]]);
+  assert.ok(r.detail.endsWith("; the fix could not start: Error: no slot; the ladder: retry-xhigh"), r.detail);
+});
