@@ -19,6 +19,8 @@ export const HINT_TEXT: Record<Trip, (h: HintSettings, p: RouterSettings["plans"
   "context-soft": (h) => `Context is above ${kLabel(h.contextSoftTokens)}k tokens. Fold finished work or hand off with a task card.`,
   // Raised by the write guard (design §3.3.3), which blocks the write with the same sentence plus the worktree's directory.
   "outside-worktree": () => "write in the worktree; use absolute paths under it",
+  // LOC-5 c (local-first): the main's fold hint, from `foldText`; this entry is the boundary one at the soft value
+  "context-fold": (h) => foldText("boundary", h.contextSoftTokens),
   "context-stall": (h) => `Context is above ${h.contextPercent} % and nothing changed for ${h.stallTurns} turns. Hand the rest to a fresh agent with a task card, or fold finished work.`,
 };
 /** The fixed escalation (§3.1.2) while there is no steer overseer (L3; L4 runs the overseer when its budget has room). */
@@ -61,3 +63,10 @@ export function createHintEngine(h: HintSettings, p: RouterSettings["plans"]): {
  *  says (`context-fold`, LOC-5 c). */
 export const mainSoftText = (tokens: number): string =>
   `Context is above ${kLabel(tokens)}k tokens. Finish the package in hand; the router names the point to fold.`;
+
+/** LOC-5 c: the fold hint's texts (the router names the point; `tokens`: the soft value at a boundary, E14f at the limit). */
+export function foldText(why: "boundary" | "limit", tokens: number): string {
+  return why === "boundary"
+    ? `A package just merged and the context is above ${kLabel(tokens)}k tokens: fold finished work now, before the next package starts.`
+    : `The context is above ${kLabel(tokens)}k tokens: fold finished work now, even inside a package.`;
+}

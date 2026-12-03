@@ -138,3 +138,99 @@ test("LOC-5 main soft: E14m = 64k moves the value; legacy local mode keeps hints
   };
   assert.equal(fire("a")!.content[1]!.text, soft(1, "Context is above 32k tokens. Fold finished work or hand off with a task card."), "legacy: 32000, the legacy text");
 });
+
+// LF12.T7 (LOC-5 c, X39): the main's fold hint, a hint only (the router depends on no folding extension): never inside a package
+// (a node active, its child working), once at a package boundary (a node merged) while the context is above the soft value, and
+// once at E14f (200k) regardless. Its own trip, `context-fold`.
+const FOLD_BOUNDARY = "A package just merged and the context is above 96k tokens: fold finished work now, before the next package starts.";
+const FOLD_LIMIT = "The context is above 200k tokens: fold finished work now, even inside a package.";
+const fold = (n: number, text: string) => block("context-fold", n, text);
+/** Calls enough to pass the hint engine's cooldown between two soft hints. */
+const idle = (s: Awaited<ReturnType<typeof rig>>) => { for (let i = 0; i < 6; i++) s.pair("read", { path: `idle${i}.ts` }); };
+const merged = (s: Awaited<ReturnType<typeof rig>>, node = "auth.form") => assert.equal(s.h.router.tree.apply({ op: "state", node, state: "merged" }), undefined);
+
+test("LOC-5 fold: above the soft value inside a package → no fold hint; at a package boundary → one; again only after a fold", async () => {
+  const s = await rig();
+  s.usage.tokens = 100 * K;
+  assert.deepEqual(s.pair(), [soft(1, MAIN_SOFT96)], "the soft hint only");
+  for (let i = 0; i < 8; i++) assert.deepEqual(s.pair("read", { path: `x${i}.ts` }), [], `inside the package, call ${i}: no fold hint`);
+  merged(s);
+  assert.deepEqual(s.pair("bash", { command: "true" }), [fold(1, FOLD_BOUNDARY)], "the boundary: one fold hint on the next result");
+  assert.deepEqual(s.pair(), [], "once");
+  assert.deepEqual(s.hints(), [["context-soft", "hint", 1], ["context-fold", "hint", 1]]);
+  merged(s, "auth");
+  assert.deepEqual(s.pair("read", { path: "y.ts" }), [], "another boundary while still above the value: the hint was given for this stretch");
+  // the main folds (below the soft value), grows again, and the next boundary hints again
+  s.usage.tokens = 30 * K;
+  idle(s);
+  s.usage.tokens = 100 * K;
+  s.pair("read", { path: "z.ts" });
+  assert.deepEqual(s.hints().at(-1), ["context-soft", "hint", 2]);
+  assert.deepEqual(s.hints().filter((h) => h[0] === "context-fold").length, 1);
+});
+
+test("LOC-5 fold: a boundary with a small context hints nothing, and is not remembered", async () => {
+  const s = await rig();
+  s.usage.tokens = 50 * K;
+  merged(s);
+  assert.deepEqual(s.pair(), [], "50k at a boundary: nothing to fold");
+  s.usage.tokens = 100 * K;
+  assert.deepEqual(s.pair("read", { path: "b.ts" }), [soft(1, MAIN_SOFT96)], "the old boundary is gone: only the soft hint");
+  s.usage.tokens = 96 * K;
+  merged(s, "auth");
+  assert.deepEqual(s.pair("read", { path: "c.ts" }), [], "exactly the soft value is not above it");
+});
+
+test("LOC-5 fold: at E14f (200k) a fold hint comes regardless of the boundary; 199 999 does not", async () => {
+  const s = await rig();
+  s.usage.tokens = 100 * K;
+  s.pair();
+  idle(s);
+  s.usage.tokens = 200 * K - 1;
+  assert.deepEqual(s.pair("read", { path: "a.ts" }), []);
+  s.usage.tokens = 200 * K;
+  assert.deepEqual(s.pair("read", { path: "b.ts" }), [fold(1, FOLD_LIMIT)]);
+  assert.deepEqual(s.pair("read", { path: "c.ts" }), [], "once");
+  // a boundary hint is a separate hint from the limit's: the boundary one given earlier does not spend the limit's
+  const t = await rig();
+  t.usage.tokens = 100 * K;
+  merged(t);
+  assert.deepEqual(t.pair(), [soft(1, MAIN_SOFT96), fold(1, FOLD_BOUNDARY)]);
+  t.usage.tokens = 210 * K;
+  assert.deepEqual(t.pair("read", { path: "d.ts" }), [fold(2, FOLD_LIMIT)]);
+});
+
+test("LOC-5 fold: E14f = 150k moves the limit (150k = 153600 tokens)", async () => {
+  const s = await rig(second("E14f"));
+  s.usage.tokens = 153_599;
+  s.pair();
+  assert.deepEqual(s.hints().filter((h) => h[0] === "context-fold"), []);
+  s.usage.tokens = 153_600;
+  assert.deepEqual(s.pair("read", { path: "b.ts" }), [fold(1, "The context is above 150k tokens: fold finished work now, even inside a package.")]);
+});
+
+test("LOC-5 fold: no fold hint in the legacy local mode or a cloud-first session", async () => {
+  for (const settings of [{ mode: "local" }, {}]) {
+    const h = harness({ settings: settings as never });
+    const usage = { tokens: 300 * K, percent: 90 };
+    const ctx = { sessionManager: { getSessionId: () => "s-x" }, cwd: "/work", getContextUsage: () => usage, hasUI: true, ui: { setStatus: () => {}, notify: () => {} } };
+    h.f.fire("session_start", {}, ctx);
+    for (const id of ["a", "b"]) {
+      h.f.fire("tool_call", { toolName: "read", toolCallId: id, input: { path: id } }, ctx);
+      h.f.fire("tool_result", { toolName: "read", toolCallId: id, input: { path: id }, content: [{ type: "text", text: "ok" }], isError: false }, ctx);
+    }
+    assert.deepEqual(h.lines().filter((l) => l.event === "hint" && l.trip === "context-fold"), [], JSON.stringify(settings));
+  }
+});
+
+test("LOC-5 fold: a resumed session's merged nodes are no boundary", async () => {
+  const s = await rig();
+  merged(s);
+  s.ctx.sessionManager = { getSessionId: () => "s-main", getBranch: () => s.h.f.entries.map((e) => ({ type: "custom", customType: e.type, data: e.data })) };
+  s.h.f.fire("session_start", { reason: "resume" }, s.ctx);
+  assert.equal(Object.values(s.h.router.tree.tree().nodes).filter((n) => n.state === "merged").length, 1, "the tree was replayed");
+  s.usage.tokens = 100 * K;
+  assert.deepEqual(s.pair(), [soft(1, MAIN_SOFT96)], "only the soft hint");
+  merged(s, "auth");
+  assert.deepEqual(s.pair("read", { path: "b.ts" }), [fold(1, FOLD_BOUNDARY)], "a new merge is one");
+});

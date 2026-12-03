@@ -297,7 +297,7 @@ factors with `enabled` by settings.
 | `lf-integration` | only the parent's check runs | TREE-8 | [ ] |
 | `lf-fit` | a `miss` refuses the merge | TREE-9 | [ ] |
 | `lf-thinking` | the field set without the build check | LOC-3 | [x] |
-| `lf-context` | the fold hint inside a package | LOC-5 | [ ] |
+| `lf-context` | the fold hint inside a package | LOC-5 | [x] |
 | `lf-lean` | the lean brief drops the forbidden list | LOC-7 property | [ ] |
 | `lf-api3` | API 2 → a throw instead of the notice | XR-2 | [ ] |
 | module-eval `task-router-local-first-needs-api-3` | the assertion removed | the negative case | [ ] |
@@ -1673,9 +1673,20 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   the `hint` line are the same. The engine's own cooldown (`hints.cooldownCalls`) and count (`n` = detections since progress) apply.
   Test `lf-context` "LOC-5 main soft …" (red: the hint came at 32k; E14m ignored).
 
-#### LF12.T7 The fold hint (LOC-5 c) `[ ] todo`
+#### LF12.T7 The fold hint (LOC-5 c) `[x] done`
 - Files: `core/local/install.ts`; test `lf-context` "fold".
 - RED: the main above 96k inside a package (a node `active` with a running child) → no fold hint; at a package boundary (a merge just done) → one; ≥ E14f → one regardless (X39: a hint only).
+- As built: `contextFold(state, tokens, {mainSoft, mainFold})` (`core/local/foldhint.ts`, pure): a reading below the soft value re-arms
+  both reasons and drops a pending boundary; at or above E14f → `limit` (armed once per stretch); a pending boundary with the context above
+  the soft value → `boundary` (once per stretch); a boundary spent on a reading is gone either way. "Inside a package" is the absence of a
+  boundary (no running-child lookup: the rule needs none). A boundary = a node merged since the last reading (the tree's merged count grew;
+  the baseline is the tree as restored at `start`, so a resume is none). `install.ts` `fold(ctx)` runs at every main tool result and turn end
+  and delivers a `Delivery` of its own (no engine: no cooldown, no steer stage), `n` = the session's fold hints so far. decision
+  (lf12, owner-approved): a NEW trip `context-fold` (`TRIPS` appended; `HINT_TEXT` entry = the boundary text; `foldText` has both; the
+  `hint` line: `taskId` main, stage `hint`). Consumers: PE-3 (pi-economics' `log-contract` renders `TRIPS`; the new `hint.trip` value
+  needs no `LINE` template, the `hint` template exists). `docs/outcome-log.md` lists the value. X37 (d): `local-hints-engine`'s pinned
+  texts gain `context-fold`. Test `lf-context` "LOC-5 fold …". Plant seen: the boundary requirement dropped (the fold fires above the
+  soft value anywhere) → the "inside a package" cases fail.
 
 #### LF12.T8 The uncached breaker (LOC-5 d) `[ ] todo`
 - Files: `core/local/childtrips.ts`, `core/local/install.ts`; test `lf-context` "uncached".

@@ -20,7 +20,8 @@ import type { NodeDeps, RouterTool } from "./branchtool.ts";
 import { createGit, gitRunner } from "./git.ts";
 import { type PolicyGit, policyGit } from "./policyfile.ts";
 import type { Git } from "./git.ts";
-import { block, createHintEngine, mainSoftText } from "./hints.ts";
+import { block, createHintEngine, foldText, mainSoftText } from "./hints.ts";
+import { contextFold, EMPTY_FOLD } from "./foldhint.ts";
 import { createChildSizes, createSizeHints, sizeBlock } from "./sizehints.ts";
 import type { Delivery } from "./hints.ts";
 import { activeSet, componentOn, isLocal } from "./mode.ts";
@@ -153,7 +154,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     bypassing = p.then(() => undefined, () => undefined);
     return p;
   };
-  let ready: Promise<void> = Promise.resolve(), sizing: Promise<void> | undefined;
+  let ready: Promise<void> = Promise.resolve(), sizing: Promise<void> | undefined, resetFold = (): void => undefined;
   const warn = (text: string): void => {
     try { if (mainCtx?.hasUI && mainCtx.ui?.notify) mainCtx.ui.notify(text, "warning"); else console.warn(text); } catch { /* best effort */ }
   };
@@ -210,6 +211,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
       }
       try { killStale((d.api()?.list() ?? []).map((a) => a.name)); } catch { /* best effort */ }
       plans.rebuild(entries);
+      resetFold(); // LOC-5 c: the baseline of a package boundary is the tree as restored
       // Off the event: branches whose worktree disappeared are abandoned (§3.3.4), then the guards' cached facts are refreshed for
       // every repository the session knows (plan D39). `start_branch` waits for it.
       const deps = { git, store: branches, settings: d.settings };
@@ -456,6 +458,20 @@ export function installLocal(pi: Pi, d: LocalDeps) {
   /** The main's `context-soft` hint in a local-first session names no fold (the router names it, LOC-5 c). */
   const lfSoft = (ds: Delivery[]): Delivery[] =>
     lfMain() ? ds.map((x) => (x.trip === "context-soft" && x.stage === "hint" ? { ...x, text: mainSoftText(context().mainSoft) } : x)) : ds;
+  /** LOC-5 c (LF12.T7): the main's fold hint, a delivery of its own (no engine: one per stretch, no steer stage). A package boundary =
+   *  a node merged since the last reading (the tree's merged count grew); the first reading sets the baseline. */
+  let foldState = EMPTY_FOLD, foldN = 0, mergedSeen = 0;
+  const mergedCount = (): number => (d.nodes ? Object.values(d.nodes.tree.tree().nodes).filter((n) => n.state === "merged").length : 0);
+  resetFold = () => { foldState = EMPTY_FOLD; mergedSeen = mergedCount(); };
+  const fold = (ctx: any): Delivery[] => {
+    if (!lfMain()) return [];
+    const m = mergedCount();
+    if (m > mergedSeen) foldState = { ...foldState, boundary: true };
+    mergedSeen = m;
+    const c = context(), r = contextFold(foldState, ctx?.getContextUsage?.()?.tokens, c);
+    foldState = r.state;
+    return r.fire === undefined ? [] : [{ trip: "context-fold", n: ++foldN, stage: "hint", text: foldText(r.fire, r.fire === "boundary" ? c.mainSoft : c.mainFold) }];
+  };
   const soft = (ctx: any): Trip[] => {
     const r = contextSoft(armed, ctx?.getContextUsage?.()?.tokens, lfMain() ? { ...h, contextSoftTokens: context().mainSoft } : h);
     armed = r.armed;
@@ -499,7 +515,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
       if (trips.includes("risky-path") && r.path !== undefined) seen.add(r.path); // once per path
     }
     trips.push(...soft(ctx));
-    out.push(...lfSoft(engine.detected(trips, call)));
+    out.push(...lfSoft(engine.detected(trips, call)), ...fold(ctx));
     if (!out.length && !sizes.length) return undefined;
     const cwd = ctx?.cwd ?? process.cwd(), blocks: string[] = [...sizes];
     for (const x of out) {
@@ -524,7 +540,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
       stall = st.stall;
       progressed = false;
       const trips = [...soft(ctx), ...(st.fire ? ["context-stall" as const] : [])];
-      if (trips.length) queue.push(...lfSoft(engine.detected(trips, call)));
+      queue.push(...(trips.length ? lfSoft(engine.detected(trips, call)) : []), ...fold(ctx));
     });
     return undefined;
   };
