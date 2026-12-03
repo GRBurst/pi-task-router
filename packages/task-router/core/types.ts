@@ -134,7 +134,7 @@ export type ExperimentsSettings = {
   factors: Record<string, { enabled?: boolean; weights?: number[] }>;
 };
 
-/** Local-first's settings (spec §2.1): read only in a local-first session; `experimental` gates it before 0.5.0 (PRO-9, D81). */
+/** Local-first's settings (spec §2.1): read only in a local-first session; `experimental` only allows the API-2 preview (XR-2; it gated local-first before 0.5.0, PRO-9, D81). */
 export type LocalFirstSettings = {
   experimental: boolean; startMember: string;
   tiers: { small: number; standard: number; large: number };

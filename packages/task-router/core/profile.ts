@@ -1,6 +1,6 @@
 // Profiles (spec §5.2.3): a card kind names a profile; skills are inlined into the brief.
 // The session's routing profile (local-first spec §2.2, PRO-3, D82, S34) lives here too, beside the card-kind profiles.
-import { BUILTIN_PROFILES, localFirstGate } from "./settings.ts";
+import { BUILTIN_PROFILES } from "./settings.ts";
 import type { RoutingProfile } from "./strategy/types.ts";
 import type { Profile, Result, RouterSettings } from "./types.ts";
 
@@ -50,19 +50,15 @@ const isEntry = (e: unknown): e is { data: ProfileEntry } => {
 };
 
 /** S34: `restore` takes the branch's last `task-router/profile` entry (a malformed one counts as absent), none → the settings;
- *  `set` switches and appends the entry. The legacy local mode has no switch (D59): `restore` ignores its entries there. PRO-9 holds
- *  for a stored entry too: a local-first one the gate refuses (no `localFirst.experimental` before 0.5.0) counts as absent and
- *  `say` gets the gate's text. `api3` (XR-2, LF7.T2) decides last: it may turn the restored profile into another, written nowhere. */
+ *  `set` switches and appends the entry. The legacy local mode has no switch (D59): `restore` ignores its entries there. No gate of its
+ *  own (PRO-9 b, D81, LF12.T10); `api3` (XR-2, LF7.T2) decides last: it may turn the restored profile into another, written nowhere. */
 export function createRoutingProfile(settings: RouterSettings, append: (type: string, data: unknown) => void, now = () => new Date()) {
   let cur: SessionProfile = fromSettings(settings);
   return {
     current: (): SessionProfile => cur,
     /** true iff an entry decided. */
-    restore(branch: readonly unknown[], say?: (text: string) => void, api3?: (p: SessionProfile) => SessionProfile): boolean {
-      const base = fromSettings(settings), found = base === "local-mode" ? undefined : branch.filter(isEntry).at(-1);
-      const refused = found?.data.profile === "local-first" ? localFirstGate(settings) : undefined;
-      if (refused !== undefined) say?.(refused);
-      const last = refused === undefined ? found : undefined;
+    restore(branch: readonly unknown[], api3?: (p: SessionProfile) => SessionProfile): boolean {
+      const base = fromSettings(settings), last = base === "local-mode" ? undefined : branch.filter(isEntry).at(-1);
       cur = last?.data.profile ?? base;
       if (api3) cur = api3(cur);
       return last !== undefined;
@@ -77,7 +73,7 @@ export function createRoutingProfile(settings: RouterSettings, append: (type: st
 export const PROFILE_USAGE = "usage: /profile [cloud-first | local-first]";
 export const LOCAL_MODE_REFUSAL = 'task-router: /profile is not available in local mode (mode: "local") before its retirement';
 /** S34's `/profile` (PRO-2): none or the current profile → shows it; in the legacy local mode anything else → the refusal; a
- *  routing profile → the switch (`gate` may refuse local-first, PRO-9), then `switched` writes its line and redraws the status line; anything else → the usage. */
+ *  routing profile → the switch (`gate` may refuse local-first, XR-2), then `switched` writes its line and redraws the status line; anything else → the usage. */
 export const profileCommand = (store: ReturnType<typeof createRoutingProfile>,
   d: { gate(): string | undefined; switched(from: SessionProfile, to: RoutingProfile, ctx: any): void }) => (args: string, ctx: any): void => {
   const say = (t: string, level: "info" | "warning"): void => { ctx?.ui?.notify?.(t, level); };

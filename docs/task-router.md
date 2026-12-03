@@ -35,7 +35,7 @@ on. Spawns, moves, escalations and verdicts go to the outcome log
 | `enable` | `false` | entry `task-router` of pi-setup's registry `programs.pi.extensions` (pi-setup links `<agentDir>/extensions/task-router` → the package; `forChildren = false`); asserts `programs.pi.actorSubagents` (below) |
 | `package` | the flake's `packages/task-router` | the extension (`package.json`, `index.ts`, `core/`); its tests run when it builds |
 | `settings` | `{}` | written to `<agentDir>/task-router/settings.json` when non-empty (`<agentDir>` = `programs.pi.agentDir`); free-form, the schema and defaults are `packages/task-router/core/settings.ts` (`models` and `importanceTable` merge over the defaults: `models.<member>` field by field, `model = ""` removes the member; a given table cell replaces the default cell); the rollback to the routing before the new defaults is `lib.importJSON` of `packages/task-router/test/fixtures/today-config.json`; pi-setup's `programs.pi.router.localHealthUrl`, when set, is `models.qwen-local.health` |
-| `profile` | `"cloud-first"` | the routing profile a session starts with ("Routing profiles", below): `"local-first"` defines `settings.profile = lib.mkDefault "local-first"` (a `settings.profile` given in `settings` wins); the default writes nothing; before 0.5.0 local-first needs `settings.localFirst.experimental = true`, and an actor with `passthru.spawnPolicyApi >= 3` unless that flag is set (an assertion) |
+| `profile` | `"cloud-first"` | the routing profile a session starts with ("Routing profiles", below): `"local-first"` defines `settings.profile = lib.mkDefault "local-first"` (a `settings.profile` given in `settings` wins); the default writes nothing; local-first needs an actor with `passthru.spawnPolicyApi >= 3` unless `settings.localFirst.experimental = true` (the degraded preview) is set (an assertion) |
 | `localMode.enable` | `false` | local mode (below): defines `settings.mode = lib.mkDefault "local"`, so the settings file is written even for `settings = {}`; asserts `enable` (`pi-task-router: programs.piTaskRouter.localMode.enable requires programs.piTaskRouter.enable`) and that a given `settings.mode` is `"local"` (`pi-task-router: programs.piTaskRouter.localMode.enable needs programs.piTaskRouter.settings.mode = "local" (found …)`) |
 
 Models are configured through `settings.models`, as in the option's example:
@@ -60,13 +60,12 @@ A session runs under one routing profile (local-first plan LF3; the design:
 `docs/local-first/design.md` §5.1). `cloud-first` is the routing by task card
 this document describes, and the default. `local-first` makes the main session
 a coordinator whose local children do the work, one fresh child per package;
-its mechanism arrives over the next releases, so it is a preview: before 0.5.0
-it needs `"localFirst": {"experimental": true}`. It also needs the actor's
+from 0.5.0 it is selectable without a flag (the ladder, the local queue and the merge queue
+exist; before, it was a preview behind `localFirst.experimental`). It needs the actor's
 request hooks (spawn policy API 3; "Hard dependency", below): below them it
-is refused, or under the flag a degraded preview. Without the flag the settings check
-reports `profile local-first is experimental before 0.5.0; set
-localFirst.experimental` and drops the key, and `/profile local-first` answers
-with the same notice.
+is refused, or, under `"localFirst": {"experimental": true}`, a degraded preview.
+That flag is no gate: it only allows the API-2 preview. Sessions logged by 0.4.x with
+local-first carry `routerVersion` < 0.5.0 on their `session` line (preview data stays apart).
 
 **Two kinds of profile.** The routing profile is the settings key `profile`
 (singular, `"cloud-first"` or `"local-first"`). The card-kind profiles are
@@ -421,7 +420,7 @@ allow-list are the same.
 
 - *Enabling.* E18 (`full`, `lean`; unit: a package child) ships disabled; see "Experiments".
 - *API 3 only.* The system prompt, tools and context-file switch are the actor's API 3 (the request-hooks patch);
-  below it (the experimental preview) every child stays `full`, and the preview's notice says so.
+  below it (the degraded preview) every child stays `full`, and the preview's notice says so.
 - *Scope.* A package child on the cloud route (a `t2` card) takes the same factor.
 - *Spawn line.* The child's arms (E12, E13, E18; the ones that are enabled) are on its spawn line, sorted, whatever its
   route (a local child or a `t2` cloud one): the line says which arm ran. E13 is on the line of a `medium` child only.

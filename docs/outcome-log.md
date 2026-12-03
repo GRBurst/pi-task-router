@@ -203,8 +203,7 @@ commit (`git rev-list --max-parents=0 HEAD`, sorted, the first), stable across c
 
 ◊ Optional, added within v2 (from 0.4.0; no bump: new optional fields and new values). `sessionId` on `review`, `merge`, `plan`,
 `node`, `split`, `crossing`, `lqueue`, `contact`, `ladder`, `quota`, `mqueue` and `gatebypass`: the main session's id (absent when unknown), as on `hint`.
-The rest are written by a local-first merge gate only (behind
-`localFirst.experimental`); their values are in `ENUMS_V2` (`review.*`, `merge.*`) and `FALLBACKS`. `class` (`inert` \| `standard`
+The rest are written by a local-first merge gate only (a local-first session); their values are in `ENUMS_V2` (`review.*`, `merge.*`) and `FALLBACKS`. `class` (`inert` \| `standard`
 \| `elevated`) is the change's risk class and `classBy` (string[], in `ARRAY_FIELDS_V2`: `risk` \| `ci` \| `policy-edit` \| `gate-config` \| `public-api` \|
 `weakened-tests` \| `coupled` \| `multi-component-config` \| `error`) the proxies that fired (`error`: the class failed closed to
 `elevated`, e.g. an unreadable policy file); `tier` (`small` \| `standard` \| `large` \| `inert`) the session's drawn tier, `actualTier`

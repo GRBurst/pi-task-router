@@ -59,7 +59,7 @@ import { createQuota, quotaProvider, quotaWaitNotice } from "./quota.ts";
 import type { OutcomeEvent } from "./outcome.ts";
 import { UNROUTED_CARD, unroutedPlan } from "./unrouted.ts";
 import { actorMissing, hasSubagentsApiV1, warnOnce } from "./runtime-guard.ts";
-import { ROUTER_VERSION, defaults, localFirstGate } from "./settings.ts";
+import { ROUTER_VERSION, defaults } from "./settings.ts";
 import type { Settings } from "./settings.ts";
 
 export type ToolResult = { content: { type: "text"; text: string }[]; details: unknown; isError?: boolean };
@@ -188,10 +188,10 @@ export function install(pi: PiLike, deps: Deps) {
     force: force.port, childGuard: (child, parent) => childTrips.guard(child, parent), tickets,
     local: { activeWorktree: () => (componentOn(settings, "worktrees") ? lm.branches.active()?.worktree : undefined), guard: (cwd) => lm.childGuard(cwd) },
     // TREE-6, PRO-10 b: the placement view of a local-first session (LF4.T12); its arms are the session's (S33).
-    ...(settings.localFirst.experimental && { localFirst: () => (profile.current() !== "local-first" ? undefined : {
+    localFirst: () => (profile.current() !== "local-first" ? undefined : {
       tree: tree.tree(), strategy, startMember: settings.localFirst.startMember, submitSplit: (node: string) => lm.submitSplit(node),
       arms: armMap(), childArms, api3: api3Of(api()).level === 3,
-    }) }),
+    }),
   };
   // L8: the names this instance's policy accepted (and, after a reload, the agents listed then); a listed agent outside them was
   // restored by the actor (installLocal, `placed`).
@@ -399,7 +399,7 @@ export function install(pi: PiLike, deps: Deps) {
     try { branch = ctx?.sessionManager?.getBranch?.() ?? []; } catch { branch = []; }
     if (!Array.isArray(branch)) branch = [];
     // PRO-3 (spec §2.2): the last profile entry, else the settings; the first local-first start records the settings' choice.
-    if (!profile.restore(branch, (t) => ctx?.ui?.notify?.(t, "warning"), api3(ctx)) && sid && profile.current() === "local-first") profile.set("local-first", "settings");
+    if (!profile.restore(branch, api3(ctx)) && sid && profile.current() === "local-first") profile.set("local-first", "settings");
     tree.restore(branch);
     // MQ-4 (D118): a lock held at shutdown is released, one `mqueue` line `aborted` each; the waiters of nodes still live stay dormant
     const open = (id: string): boolean => { const n = tree.tree().nodes[id]; return n !== undefined && n.state !== "merged" && n.state !== "abandoned"; };
@@ -469,7 +469,7 @@ export function install(pi: PiLike, deps: Deps) {
   pi.registerCommand?.("profile", { description: "Show or switch the routing profile: /profile [cloud-first | local-first]",
     handler: profileCommand(profile, { gate: () => {
       const x = requireApi3("local-first", settings, api3Of(api()).level);
-      return localFirstGate(settings) ?? (x.profile === "local-first" ? undefined : x.notice);
+      return x.profile === "local-first" ? undefined : x.notice;
     }, switched: (from, to, ctx) => {
       track(ctx);
       if (to === "local-first") api3(ctx)(to);
@@ -542,7 +542,9 @@ export function install(pi: PiLike, deps: Deps) {
     placed: (n) => placed.has(n), local: () => profile.current() !== "cloud-first", childCalls: (n) => childTrips.calls(n),
     packageChildren: (node) => [...[...pd.children].filter(([, c]) => c.card.package === node).map(([name, c]) => ({ name, card: c.card })),
       ...listedSafe().filter((x) => restoredPackage(x.name) === node).map((x) => ({ name: x.name }))], waiting, contactGate, episodes: quota,
-    ...(settings.localFirst.experimental && { nodes: { tree, localFirst: () => profile.current() === "local-first", caps: () => strategy.treeCaps(armMap()),
+    // LF12.T10 (PRO-9 b, D81): the work tree needs no `localFirst.experimental`; only the legacy local mode (`mode: "local"`, D59: its
+    // profile never changes) has none, as pinned by PRO-7 / NR-7.
+    ...(profile.current() !== "local-mode" && { nodes: { tree, localFirst: () => profile.current() === "local-first", caps: () => strategy.treeCaps(armMap()),
       strategy, arms: armMap, log: nodeLog, mqueue,
       // LF14.T1: E3's unit is the review: the session's id, the node and the reviewed commit (the same node's same commit keeps its draw)
       reviewArms: (unit) => armsToMap(arms.armsFor("review", `${sessionId ?? ""}:${unit}`)),

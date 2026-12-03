@@ -2058,7 +2058,7 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
     `registry` variable are removed; `lf-thinking` has a registry naming `thinking_budget` and still sees `thinking_budget_tokens`.
     Consumers: none (no log line carries the field).
 
-#### LF12.T10 Local-first leaves the experimental gate (PRO-9 b, D81) `[ ] todo`
+#### LF12.T10 Local-first leaves the experimental gate (PRO-9 b, D81) `[x] done`
 - Files: `core/settings.ts`, `core/profile.ts`; test `lf-settings` "PRO-9", `lf-profile` "PRO-9".
 - Depends: LF8, LF10, LF11 complete (the ladder, the local queue, the merge queue).
 - RED: `{profile: "local-first"}` without `experimental`, API 3 → local-first, no problem; API 2 → refused
@@ -2067,6 +2067,17 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   exactly `[[REFUSED(2), "warning"]]`, cloud-first, no `task-router/profile` entry and no `profile` line (the shell's
   gate composition, unreachable while PRO-9 answers first).
 - GREEN: drop the experimental requirement; `experimental` keeps only its API-2 preview meaning.
+- As built: `localFirstGate`, `LOCAL_FIRST_OPEN` and the `version` argument of `validateProfile` are gone from `core/settings.ts` (the gate was
+  already version-keyed from 0.5.0; now it does not exist at any version), `restore` of `core/profile.ts` loses its `say` argument (a stored
+  local-first entry stands) and `/profile`'s gate is XR-2's alone. In `core/shell.ts` the two wirings that still read `settings.localFirst.experimental`
+  are open: the placement view (`localFirst`) always, the work tree's `nodes` outside the legacy local mode (PRO-7, D59: that mode's profile never
+  changes and its tool set is pinned, `lf-profile` "PRO-7 legacy local mode"). The green run's one regression was a pin of the old behaviour:
+  `lf-start-model` "PRO-5" listed `{profile: "local-first"}` as a gated sample; it now starts like `XP`. Tests: `lf-settings` "PRO-9" (any version,
+  any flag value), `lf-profile` "PRO-3" (the stored-entry property without the gate), "PRO-9 restore" and "PRO-9" (API 3 switches; API 1/2 gets
+  the actor's refusal, no gate text), `lf-tree` "PRO-9 b" (the tree and its tools without the flag at API 3: red at the shell after the settings
+  went green), `lf-api3` "XR-2" (rv-lf7 M2: `/profile local-first` at API 2 without the flag → exactly `[[REFUSED(2), "warning"]]`, no entry, no
+  `profile` or `session` line) and "XR-2 API 3 without the flag". Docs: `docs/task-router.md` (profile row, "Routing profiles"), spec PRO-9, §2.1 rows,
+  README, the module option's text. Consumers: none (no line, key or value changes).
 
 #### LF12.T9 Docs `[x] done`
 - Files: `docs/task-router.md` (thinking arms, the budget field, context values). Then LF15 and release R3.

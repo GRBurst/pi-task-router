@@ -71,7 +71,9 @@ test("PRO-4 none, unknown model: one notice, the default model stays", async () 
   assert.deepEqual(p.session().map((l) => [l.mainModel, l.startSet]), [["anthropic/claude-sonnet", false]]);
 });
 
-const SETTINGS = [XP, XP, {}, { mode: "local" }, { profile: "local-first" }];
+// `BARE`: local-first without `localFirst.experimental`: no gate since LF12.T10 (PRO-9 b), so it starts like `XP`
+const BARE = { profile: "local-first" };
+const SETTINGS = [XP, XP, {}, { mode: "local" }, BARE];
 const EVENTS = ["model_select", "turn_start", "turn_end", "switch", "spawn", "before_agent_start", "reload", "message_end"] as const;
 
 test("PRO-5", async () => {
@@ -96,7 +98,7 @@ test("PRO-5", async () => {
       else if (k === "model_select") await fire(k, { model: { provider: "anthropic", id: "claude-opus" }, source: "set" });
       else await fire(k, { systemPromptOptions: {} });
     }
-    const want = raw === XP && !flag && !resumed ? 1 : 0;
+    const want = (raw === XP || raw === BARE) && !flag && !resumed ? 1 : 0;
     starts += want;
     assert.deepEqual(calls, want ? ["session_start"] : [], JSON.stringify({ raw, flag, resumed }));
     assert.ok(p.h.f.thinking.sets.filter((l) => l === "xhigh").length <= want, JSON.stringify(p.h.f.thinking.sets));

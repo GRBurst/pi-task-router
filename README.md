@@ -10,8 +10,8 @@ Local mode serves a main session that runs on a local model: hints, an Opus
 overseer, worktree branches, a merge gate and plans.
 
 Each session runs under a routing profile: `cloud-first` (the default, the
-routing above) or `local-first` (a local coordinator with local children; a
-preview until 0.5.0, behind `settings.localFirst.experimental = true`). The
+routing above) or `local-first` (a local coordinator with local children; it
+needs an actor with the spawn policy API 3, or `settings.localFirst.experimental = true` for a degraded preview). The
 module option `programs.piTaskRouter.profile` sets the start, `/profile`
 switches it in a session. It is not the card-kind `profiles.<kind>`, which
 gain `localFirst.placement`.

@@ -8,6 +8,7 @@ import { localFirst } from "../core/strategy/local-first.ts";
 import { defaults, parseSettings } from "../core/settings.ts";
 import { TREE_TYPE } from "../core/local/treestore.ts";
 import { harness } from "./harness.ts";
+import { treeRig } from "./tree-rig.ts";
 import type { ContactKind, LadderStep } from "../core/strategy/types.ts";
 
 const CONTACTS: ContactKind[] = ["review", "plan-review", "integration", "corrective", "handoff", "spot", "fit", "worker"];
@@ -145,5 +146,19 @@ test("TREE-3 resume", () => {
     const resumed = harness({ settings: lf });
     resumed.f.fire("session_start", { reason: "resume" }, { sessionManager: { getSessionId: () => "s-tree", getBranch: () => branch } });
     assert.deepEqual(resumed.router.tree.tree(), live.router.tree.tree());
+  }
+});
+
+// LF12.T10 (spec PRO-9 b, D81): the work tree, its tools and the placement view need no `localFirst.experimental` once the actor is at
+// API 3: a bare `profile: "local-first"` session starts a root node and its tree op is written, as with the flag before.
+test("PRO-9 b: the work tree needs no localFirst.experimental at API 3", async () => {
+  for (const settings of [{ profile: "local-first", localFirst: { spotCheckShare: 0 } }, { profile: "local-first", localFirst: { experimental: true, spotCheckShare: 0 } }]) {
+    const s = treeRig(settings, undefined, { apiExt: true, policyApi: 3 });
+    assert.equal(s.h.router.profile.current(), "local-first", JSON.stringify(settings));
+    const r = await s.start({ slug: "auth", goal: "add a login form", check: "true", estimate: { kind: "plan", lines: 0 } });
+    assert.equal(r.isError, undefined, JSON.stringify([settings, r]));
+    assert.deepEqual(s.ops().map((o) => [o.op, o.node?.id]), [["add", "auth"]], JSON.stringify(settings));
+    assert.deepEqual(s.nodes().map((l) => [l.event, l.taskId]), [["node", "auth"]], JSON.stringify(settings));
+    assert.deepEqual([s.h.f.tools.has("split"), s.h.f.tools.has("request_merge")], [true, true], JSON.stringify(settings));
   }
 });

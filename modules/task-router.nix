@@ -55,9 +55,9 @@ in {
         The session's routing profile at start (`settings.profile`; `/profile`
         switches it in a session). `cloud-first` is the routing by task card
         and writes nothing. `local-first` (a local coordinator, local children
-        per package) needs `settings.localFirst.experimental = true` until it
-        opens, and an actor with `passthru.spawnPolicyApi >= 3` unless that
-        flag is set. A `settings.profile` given in `settings` wins.
+        per package) needs an actor with `passthru.spawnPolicyApi >= 3`
+        unless `settings.localFirst.experimental = true` (a degraded preview)
+        is set. A `settings.profile` given in `settings` wins.
       '';
     };
     # (local mode L1.T7, design §2.1)

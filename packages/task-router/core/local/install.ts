@@ -90,7 +90,7 @@ export type LocalDeps = {
   onTrip?(trip: Trip | undefined): void;
   /** The session is local (PRO-7): the legacy local mode, or local-first; the components' "auto" follows it. Default: the mode. */
   local?(): boolean;
-  /** The work tree's ports (local-first, TREE-1): given when `localFirst.experimental` is on. */
+  /** The work tree's ports (local-first, TREE-1): given outside the legacy local mode (LF12.T10 ended the `localFirst.experimental` gate). */
   nodes?: NodeDeps;
   /** The calls of a routed child its guard saw (the shell's child tripwires); default 0. */
   childCalls?(child: string): number;

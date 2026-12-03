@@ -52,11 +52,18 @@ function session(raw: Record<string, unknown>, policyApi?: number, version = "0.
 }
 
 test("XR-2", async () => {
-  // below API 3 without the flag (from 0.5.0, when PRO-9's gate is gone): refused, one notice, the session stays cloud-first, no entry
-  const r = session({ profile: "local-first" }, undefined, "0.5.0");
+  // below API 3 without the flag (PRO-9's gate is gone at every version, LF12.T10): refused, one notice, the session stays cloud-first, no entry
+  const r = session({ profile: "local-first" });
   assert.deepEqual([r.notes, r.h.router.profile.current()], [[[REFUSED(2), "warning"]], "cloud-first"]);
   assert.deepEqual(r.h.f.entries.filter((e) => e.type === "task-router/profile"), []);
   assert.deepEqual(r.h.lines().filter((l) => l.event === "session").map((l) => l.profile), [], "a cloud-first session at share 0 writes no session line");
+  // review rv-lf7 M2: `/profile local-first` at API 2 without the flag: the actor's refusal alone (the shell's gate composition, once PRO-9
+  // no longer answers first), no entry, no `profile` line
+  const m = session({});
+  await m.profile("local-first");
+  assert.deepEqual([m.notes, m.h.router.profile.current()], [[[REFUSED(2), "warning"]], "cloud-first"]);
+  assert.deepEqual(m.h.f.entries.filter((e) => e.type === "task-router/profile"), []);
+  assert.deepEqual(m.h.lines().filter((l) => l.event === "profile" || l.event === "session"), []);
   // the degraded preview: one notice, local-first, spawns placed, no request hooks
   const d = session(XP);
   assert.deepEqual([d.notes, d.h.router.profile.current()], [[[PREVIEW(2), "warning"]], "local-first"]);
@@ -110,6 +117,17 @@ test("XR-2 API 3: a local-first spawn gets the request hooks with hookTimeoutMs"
   const cf = session({}, 3);
   const c = await cf.scout("k1");
   assert.deepEqual([c.beforeRequest, c.hookTimeoutMs], [undefined, undefined]);
+});
+
+test("XR-2 API 3 without the flag: local-first runs, its spawns placed with the hooks (LF12.T10)", async () => {
+  const s = session({ profile: "local-first" }, 3);
+  assert.deepEqual([s.notes, s.h.router.profile.current()], [[], "local-first"]);
+  const p = await s.scout("k1");
+  assert.equal(p.model, QWEN);
+  assert.deepEqual([typeof p.beforeRequest, p.hookTimeoutMs], ["function", 600_000]);
+  const c = session({}, 3);
+  await c.profile("local-first");
+  assert.deepEqual([c.notes, c.h.router.profile.current()], [[], "local-first"], "/profile at API 3 without the flag switches");
 });
 
 test("XR-2 fake API 3: held calls end per §2.6", async () => {

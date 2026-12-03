@@ -181,16 +181,17 @@ test("quotaFallback limits", () => {
   }
 });
 
-// LF3.T2 (spec PRO-9 a, D81): before 0.5.0 local-first needs `localFirst.experimental: true`; without it the settings'
-// profile is a problem and the session is cloud-first.
+// LF3.T2 (spec PRO-9 a, D81), ended by LF12.T10 (PRO-9 b): local-first needs no `localFirst.experimental` at any router version
+// (the gate is gone, not only open from 0.5.0); `experimental` keeps its API-2 preview meaning alone (XR-2, `lf-api3`).
 test("PRO-9", () => {
-  const gated = parseSettings({ profile: "local-first" }, PREVIEW);
-  assert.deepEqual(gated.problems, ["profile local-first is experimental before 0.5.0; set localFirst.experimental"]);
-  assert.equal(gated.settings.profile, "cloud-first");
-  assert.equal(parseSettings({ profile: "local-first", localFirst: { experimental: false } }, "0.4.9").settings.profile, "cloud-first");
-  assert.equal(parseSettings({ profile: "local-first", localFirst: { experimental: "yes" } }, PREVIEW).settings.profile, "cloud-first");
-  assert.equal(parseSettings({ profile: "local-first", ...XP }, "0.3.0").settings.profile, "local-first");
-  assert.equal(parseSettings({ profile: "local-first" }, "").settings.profile, "cloud-first", "an unreadable version stays gated");
+  for (const version of ["0.3.0", PREVIEW, "0.4.9", OPEN, "1.0.0", ""]) {
+    for (const raw of [{}, { localFirst: { experimental: false } }, XP]) {
+      const r = parseSettings({ profile: "local-first", ...raw }, version);
+      assert.deepEqual([r.problems, r.settings.profile], [[], "local-first"], JSON.stringify([version, raw]));
+    }
+  }
+  // a malformed flag is its own problem at most, never a gate
+  assert.equal(parseSettings({ profile: "local-first", localFirst: { experimental: "yes" } }, PREVIEW).settings.profile, "local-first");
 });
 
 // LF3.T2a (spec §2.1, PRO-10, D82, S34b): a card kind's placement in a local-first session, `profiles.<kind>.localFirst`.
