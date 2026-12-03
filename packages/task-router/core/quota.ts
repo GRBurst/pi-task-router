@@ -132,6 +132,8 @@ export function createQuota(d: QuotaDeps) {
     view: (provider: string): QuotaView => ({
       active: waits().filter((w) => w.provider === provider && isWindow(w.window)).map((w) => ({ provider: w.provider, window: w.window, resetAt: w.resetAt })),
       util: util(provider), cloudInFlight: 0, quotaWait: reg !== undefined }),
+    /** Q-3 (LF9.T5): session `sessionId` has an active wait (it is not stuck). */
+    waiting: (sessionId: string): boolean => waits().some((w) => w.sessionId === sessionId),
     /** Unsubscribes (session_shutdown). */
     close(): void { off?.(); off = undefined; reg = undefined; },
   };

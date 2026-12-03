@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import type { PolicyResult } from "../core/api.ts";
 import { parseSettings } from "../core/settings.ts";
 import { accepted, card, harness, provideSkills } from "./harness.ts";
+import { LF, treeRig } from "./tree-rig.ts";
 
 type Placed = Extract<PolicyResult, { model: string }>;
 const XP = { profile: "local-first", localFirst: { experimental: true } } as const;
@@ -214,4 +215,43 @@ test("Q-2 absent or version 2: one notice per process (two sessions, one notice)
   c.h.f.fire("before_agent_start", {}, { ...c.ctx, ui: { notify: (t: string) => void notes.push(t), setStatus: () => {} } });
   assert.deepEqual(notes, []);
   reset();
+});
+
+// LF9.T5 (spec Q-3; design §5.6): a child with an active quota wait is not stuck: its breakers count nothing and trip nothing, its
+// node's ladder answers `wait` (no hand-off, no stop message to the main; a local-first child has no tripwire alarm: those are the
+// legacy local mode's). Another session's wait does not hold it.
+test("Q-3 a waiting child: a turn-budget overrun trips nothing, the ladder waits, no message to the main", async () => {
+  reset();
+  const q = registry();
+  g.__quotaWait_v1 = q.r;
+  try {
+    const s = treeRig(LF, undefined, { apiExt: true, policyApi: 3 });
+    provideSkills(s.h, ["tdd-implementation-planner", "code-reviewer"]);
+    await s.start({ slug: "auth", goal: "add a login form", check: "true", estimate: { kind: "plan", lines: 0 } });
+    assert.equal((await s.call("split", { summary: "one package", children: [
+      { slug: "form", goal: "build the login form", files: ["lib/form/**"], estimate: { lines: 60, kind: "code" }, check: "true" }] } as never)).isError, undefined);
+    assert.equal((await s.start({ parent: "auth", child: "form" })).isError, undefined);
+    assert.equal((await s.h.a.api.spawn!({ name: "p1", systemPrompt: "sys", message: "do the form",
+      task: card({ kind: "implement", files: ["lib/form/a.ts"], package: "auth.form" } as never) })).ok, true);
+    const settle = async () => { await s.h.router.settled(); for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+    const toMain = () => [...s.h.a.sent.filter((m) => m.to === "main").map((m) => m.text),
+      ...s.h.f.sent.map((m) => (m.msg as { customType?: string }).customType)];
+    const sent0 = toMain().length;
+    q.active.push({ ...WAIT, sessionId: "s-p1" }); // p1's turn is held by quota-wait
+    for (let i = 0; i < 20; i++) s.h.a.emit({ type: "turn", name: "p1", ts: 0 });
+    await settle();
+    assert.deepEqual(s.h.lines().filter((l) => l.event === "hint" && l.trip === "turns"), [], "no breaker trip");
+    assert.deepEqual(s.h.lines().filter((l) => l.event === "ladder"), []);
+    assert.deepEqual((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "red" })).step, "wait");
+    assert.deepEqual(s.h.lines().filter((l) => l.event === "ladder"), [], "a wait takes no step");
+    assert.deepEqual(toMain().slice(sent0), [], "no message to the main");
+    assert.equal(s.h.a.killed.includes("p1"), false);
+    // another session's wait (the main's) does not hold p1's node
+    q.active.splice(0, 1, { ...WAIT, sessionId: "s-main" });
+    for (let i = 0; i < 12; i++) s.h.a.emit({ type: "turn", name: "p1", ts: 0 });
+    for (let i = 0; i < 100 && !s.h.lines().some((l) => l.event === "ladder"); i++) await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(s.h.lines().filter((l) => l.event === "hint" && l.trip === "turns").map((l) => [l.taskId, l.count]), [["p1", 12]],
+      "the turns of the wait were not counted");
+    assert.deepEqual(s.h.lines().filter((l) => l.event === "ladder").map((l) => [l.node, l.reason, l.trip]), [["auth.form", "breaker", "turns"]]);
+  } finally { reset(); }
 });

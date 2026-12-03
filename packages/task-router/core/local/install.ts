@@ -91,6 +91,8 @@ export type LocalDeps = {
   childCalls?(child: string): number;
   /** CON-4 (LF8.T8): the routed children working on package node `node` now, with their cards (the ladder's steps replace them). */
   packageChildren?(node: string): { name: string; card?: Card }[];
+  /** Q-3 (LF9.T5): the routed child `child` has an active quota wait; default never. */
+  waiting?(child: string): boolean;
 };
 
 const WRITERS = new Set(["edit", "write"]);
@@ -151,13 +153,13 @@ export function installLocal(pi: Pi, d: LocalDeps) {
   const stop = nodes && pkg && stopStep({ pkg, tree: nodes.tree, log: nodes.log, tier: () => nodes.strategy.sessionTier(nodes.arms()),
     tell: (content) => pi.sendMessage?.({ customType: LADDER_MESSAGE_TYPE, content, display: true }, { triggerTurn: true }) });
   const ladder = nodes && pkg && createLadderDrive({ tree: nodes.tree, strategy: nodes.strategy, arms: nodes.arms, log: nodes.log,
-    quotaWait: () => false, actions: { "retry-xhigh": retryStep(pkg), split: splitStep(pkg), ...(corrective && { corrective }), ...(handoff && { handoff }),
+    quotaWait: (node) => !!d.waiting && (d.packageChildren?.(node) ?? []).some((c) => d.waiting!(c.name)), actions: { "retry-xhigh": retryStep(pkg), split: splitStep(pkg), ...(corrective && { corrective }), ...(handoff && { handoff }),
       ...(stop && { stop }) } });
   // CON-5 (LF8.T7): the package children's breakers (API 3 events, the gate's red runs) enter the ladder
   // LF12.T8's child half: the uncached breaker is E14b's value (the session's arms), as the main's hint
   const breakers = ladder && nodes && createBreakers({ strategy: nodes.strategy, level: () => api3Of(d.api()).level,
     limits: () => ({ ...d.settings.localFirst.breakers, uncached: nodes.strategy.context(nodes.arms()).uncached }),
-    log: { hint: (taskId, trip, stage, n) => d.log.hint(taskId, trip, stage, n, d.sessionId()) }, enter: (x) => ladder.enter(x) });
+    log: { hint: (taskId, trip, stage, n) => d.log.hint(taskId, trip, stage, n, d.sessionId()) }, enter: (x) => ladder.enter(x), waiting: d.waiting });
   // CON-8 (LF8.T16): spot-checks run in the background, after a merge or an ungated child's end (`spotting`: those in flight)
   const spotting = new Set<Promise<unknown>>();
   const spotPorts = nodes && contacts && { overseer, contacts, share: () => d.settings.localFirst.spotCheckShare, now: d.now };

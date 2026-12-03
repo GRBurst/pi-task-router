@@ -223,6 +223,11 @@ export function install(pi: PiLike, deps: Deps) {
   const quota = createQuota({ now: nowMs, threshold: () => settings.localFirst.quotaFallback.q5hOpenEnded,
     on: () => profile.current() === "local-first", log: { quota: (i) => log.quota({ ...i, sessionId }) },
     nameOf: (sid) => (sid === sessionId ? "main" : listedSafe().find((a) => a.sessionId === sid)?.name) });
+  /** Q-3 (LF9.T5): a local-first session's child `name` has an active quota wait (quota-wait's registry, by its session). */
+  const waiting = (name: string): boolean => {
+    const sid = profile.current() === "local-first" ? listedSafe().find((a) => a.name === name)?.sessionId : undefined;
+    return sid !== undefined && quota.waiting(sid);
+  };
   /** API 3 (rv-lfb3 M3): a local-first child's `afterResponse` reads its headers, its provider the one of the model it runs (a
    *  cloud child keeps its cache warming: no `beforeRequest`). */
   const quotaHook = (model: string) => (profile.current() === "local-first" && api3Of(api()).level === 3 ? {
@@ -521,7 +526,7 @@ export function install(pi: PiLike, deps: Deps) {
     api, tickets, hex, now: nowMs, sleep: pd.sleep, onBudget: render, force: force.port, run: deps.run, policyOn: () => off.length > 0,
     placed: (n) => placed.has(n), local: () => profile.current() !== "cloud-first", childCalls: (n) => childTrips.calls(n),
     packageChildren: (node) => [...[...pd.children].filter(([, c]) => c.card.package === node).map(([name, c]) => ({ name, card: c.card })),
-      ...listedSafe().filter((x) => restoredPackage(x.name) === node).map((x) => ({ name: x.name }))],
+      ...listedSafe().filter((x) => restoredPackage(x.name) === node).map((x) => ({ name: x.name }))], waiting,
     ...(settings.localFirst.experimental && { nodes: { tree, localFirst: () => profile.current() === "local-first", caps: () => strategy.treeCaps(armMap()),
       strategy, arms: armMap, log: nodeLog,
       // LF14.T1: E3's unit is the review: the session's id, the node and the reviewed commit (the same node's same commit keeps its draw)

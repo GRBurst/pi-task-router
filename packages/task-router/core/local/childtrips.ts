@@ -64,6 +64,8 @@ export type BreakerDeps = {
   limits(): BreakerLimits; strategy: Pick<Strategy, "breaker">; level(): ApiLevel;
   log: { hint(taskId: string, trip: LoggedTrip, stage: "hint", count: number): void };
   enter(x: LadderEntry): Promise<{ detail: string }> | undefined;
+  /** Q-3 (LF9.T5): `child` has an active quota wait: its events count nothing and trip nothing (its held turns are the quota's). */
+  waiting?(child: string): boolean;
 };
 export type Breakers = {
   /** A package child's API event (its node `node`): `tool_result` (bash: a check run; edit/write: an apply), `usage`, `turn`. */
@@ -97,7 +99,7 @@ export function createBreakers(d: BreakerDeps): Breakers {
   };
   return {
     async observe(e, node) {
-      if (d.level() < 3 || !("name" in e)) return;
+      if (d.level() < 3 || !("name" in e) || d.waiting?.(e.name)) return;
       const k = kids.get(e.name) ?? { s: EMPTY_COUNTS, tripped: false };
       if (k.tripped) return;
       let ev: BreakerEvent | undefined, last = "";
