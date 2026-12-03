@@ -1324,6 +1324,12 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   root's = its branch record's; `SubmitSpec` gains `submit_plan_review` and `outcome(value)` (an amendment's review line is
   `revise`), `RunArgs` gains `prompt` and `invalidEnds`. Open: a session that ends during the review leaves the node pending
   (its children cannot start); no recovery yet.
+- As built (review rv-lf8 M1, test `lf-planreview` "M1: …"): `reviewSplit` records its contact in a `finally` (a run or an
+  amendment that throws: `error`, the plan stands; a contact a stale instance's store refuses is dropped). `installLocal`'s start
+  closes every restored `pendingPlanReview` (`closeInterrupted`): one `plan-review` contact `error` (the chosen reviewer,
+  `durationMs` 0) and one message to the main (`task-router: the plan review of <node> was interrupted (a restart); its plan
+  stands: …`, a steer without a turn). An amendment resolves the live instance's split deps (`liveSplit`, by `SplitDeps.session`)
+  and applies only while the live node is still pending, checked inside the serial section.
 
 #### LF8.T4c Amendments applied (CON-12 c) `[x] done`
 - Files: `core/local/planreview.ts`, `core/local/treestore.ts`; test `lf-planreview` "amend".

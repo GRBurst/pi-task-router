@@ -263,3 +263,69 @@ test("amend: property: for any verdict the tree keeps TREE-2 and TREE-3; a start
   assert.match(applyAmendment(replay([{ op: "add", node: node({ id: "auth", parent: undefined, depth: 0, state: "active", split: undefined }) }]), "auth", plan()).problem ?? "",
     /not split/);
 });
+
+// Review rv-lf8 M1: `pendingPlanReview` is saved, so a review a quit, crash or reload interrupts must not hold the node's children
+// back forever. The review records its contact whatever happens (a throw: `error`); session_start closes a pending review it
+// restores (one `contact` `outcome: error`, the plan stands, one notice to the main); a late amendment applies only while the
+// live tree still waits for it.
+test("M1: a review that throws counts one error contact and the plan stands", async () => {
+  const s = reviewed();
+  await s.start(ROOT);
+  (s.h.router.overseer as { run: unknown }).run = async () => { throw new Error("boom"); };
+  const split = await s.call("split", TWO as never);
+  assert.equal(split.isError, undefined, split.content[0]!.text);
+  assert.equal((split.details.review as { verdict: string }).verdict, "error");
+  assert.deepEqual(s.contacts().map((l) => [l.node, l.kind, l.outcome]), [["auth", "plan-review", "error"]]);
+  assert.equal(s.h.router.tree.tree().nodes.auth!.pendingPlanReview, undefined);
+  assert.equal((await s.start({ parent: "auth", child: "form" })).isError, undefined);
+});
+
+test("M1: a resume closes the review a quit interrupted: one error contact, the children start", async () => {
+  const s = reviewed();
+  await s.start(ROOT);
+  let snap: { type: string; data: unknown }[] = [];
+  s.hooks.during = async () => { snap = s.h.f.entries.map((e) => ({ type: e.type, data: structuredClone(e.data) })); };
+  await s.call("split", TWO as never);
+  assert.ok(snap.some((e) => (e.data as { review?: boolean }).review === true), "the snapshot holds the marked split op");
+  const s2 = treeRig(LF, () => snap, { apiExt: true, extra: { git: s.git } });
+  await s2.h.router.ready();
+  const auth = s2.h.router.tree.tree().nodes.auth!;
+  assert.equal(auth.pendingPlanReview, undefined);
+  assert.equal(auth.contacts["plan-review"], 1);
+  const c = s2.h.lines().filter((l) => l.event === "contact");
+  assert.deepEqual(c.map((l) => [l.node, l.kind, l.shape, l.member, l.class, l.round, l.durationMs, l.outcome]),
+    [["auth", "plan-review", "bounded", "sonnet", "standard", 1, 0, "error"]]);
+  const told = s2.h.f.sent.map((m) => String((m.msg as { content?: unknown }).content));
+  assert.equal(told.filter((t) => t.startsWith("task-router: the plan review of auth was interrupted")).length, 1, told.join("\n"));
+  assert.equal((await s2.start({ parent: "auth", child: "form" })).isError, undefined);
+  // a second resume replays the closing contact: nothing more
+  const s3 = treeRig(LF, () => [...snap, ...s2.h.f.entries.map((e) => ({ type: e.type, data: e.data }))], { apiExt: true, extra: { git: s.git } });
+  await s3.h.router.ready();
+  assert.deepEqual(s3.h.lines().filter((l) => l.event === "contact"), []);
+  assert.equal(s3.h.router.tree.tree().nodes.auth!.contacts["plan-review"], 1);
+});
+
+test("M1: a late amendment after a reload is not applied: the live tree's plan stands, no commit", async () => {
+  const s = reviewed();
+  await s.start(ROOT);
+  const wt = s.h.router.tree.tree().nodes.auth!.worktree;
+  let s2: ReturnType<typeof treeRig> | undefined, head = "";
+  s.verdicts.push({ verdict: "amend", amend: AMEND, reasons: ["the form needs its tests"] });
+  s.hooks.during = async () => {
+    head = s.r.git(["rev-parse", "HEAD"], wt);
+    const stale = () => { throw new Error("This extension ctx is stale after session replacement or reload."); };
+    const entries = s.h.f.entries.map((e) => ({ type: e.type, data: structuredClone(e.data) }));
+    Object.assign(s.h.f.pi, { appendEntry: stale, sendMessage: stale });
+    s2 = treeRig(LF, () => entries, { apiExt: true, extra: { git: s.git } }); // its start closes the review synchronously
+  };
+  const split = await s.call("split", TWO as never);
+  assert.equal(split.isError, undefined, split.content[0]!.text);
+  assert.equal((split.details.review as { verdict: string }).verdict, "error");
+  await s2!.h.router.ready();
+  assert.equal(s.r.git(["rev-parse", "HEAD"], wt), head, "no amendment commit");
+  const auth = s2!.h.router.tree.tree().nodes.auth!;
+  assert.deepEqual(auth.split, normalizeSplit(TWO));
+  assert.equal(auth.pendingPlanReview, undefined);
+  assert.deepEqual(s2!.ops().filter((o) => o.op === "split").map((o) => o.amend), [], "no op in the live session");
+  assert.equal(s2!.h.lines().filter((l) => l.event === "split" && l.reason === "review").length, 0);
+});

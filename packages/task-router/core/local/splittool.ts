@@ -14,13 +14,15 @@ import type { RiskClass, Strategy } from "../strategy/types.ts";
 import { createContacts } from "./contacts.ts";
 import type { OverseerPort } from "./merge.ts";
 import { settingsPolicy } from "./policyfile.ts";
-import { reviewSplit, type PlanReviewResult } from "./planreview.ts";
+import { interruptedReview, reviewSplit, type PlanReviewResult } from "./planreview.ts";
 import { amendedPlan, contractOf, nodeLine, nodeOf, rootOf, type Caps, type Node, type SplitPlan, type Tree } from "./tree.ts";
 
 /** `crossing`: SIZE-10, an accepted split whose rendering has more than `planLines` lines (its `crossing` line, kind `plan`).
  *  `review`: the plan-review contact's ports (CON-12); absent: no plan review. */
 export type SplitDeps = { git: Pick<Git, "commitPath"> & Partial<Pick<Git, "show" | "sha">>; branches: Pick<BranchStore, "active" | "all">; settings: RouterSettings; nodes: NodeDeps;
-  crossing?(n: Node, lines: number, budget: number): void; review?: SplitReviewPorts };
+  crossing?(n: Node, lines: number, budget: number): void; review?: SplitReviewPorts;
+  /** The main session's id (rv-lf8 M1: a late amendment resolves the live instance's deps by it, `liveSplit`). */
+  session?(): string | undefined };
 /** The overseer (a plan review runs only while it is ready), the clock and the main checkout (the reviewer's cwd). */
 export type SplitReviewPorts = { overseer: Pick<OverseerPort, "run" | "ready">; now(): number; base(): string };
 const CHILD = { type: "object", required: ["slug", "goal", "files", "estimate", "check"], properties: {
@@ -104,7 +106,11 @@ async function splitNow(d: SplitDeps, n: Node | undefined, p: Record<string, unk
   const goal = contract?.goal ?? d.branches.all().find((b) => b.branch === at.branch && b.worktree === at.worktree)?.goal;
   let amended: Omit<Split, "file"> | undefined;
   const amend = async (plan: SplitPlan) => {
-    const a = await serial(d.nodes.tree, () => amendSplit(d, at.id, inheritForbidden(plan, contract?.forbidden), caps));
+    // rv-lf8 M1: after a reload the live instance's tree decides (it closed a review it restored pending): never this closure's
+    let session: string | undefined;
+    try { session = d.session?.(); } catch { session = undefined; }
+    const live = liveSplit(session) ?? d;
+    const a = await serial(live.nodes.tree, () => amendSplit(live, at.id, inheritForbidden(plan, contract?.forbidden), caps));
     if (!a.ok) return a.errors.join("; ");
     amended = a.value;
     return undefined;
@@ -119,6 +125,7 @@ async function splitNow(d: SplitDeps, n: Node | undefined, p: Record<string, unk
 async function amendSplit(d: SplitDeps, id: string, plan: SplitPlan, caps: Caps): Promise<Result<Omit<Split, "file">>> {
   const n = nodeOf(d.nodes.tree.tree(), id);
   if (!n?.split) return { ok: false, errors: [`node ${id} has no split to amend`] };
+  if (!n.pendingPlanReview) return { ok: false, errors: [`the plan review of ${id} was closed meanwhile (a restart): its plan stands`] };
   const next = amendedPlan(n, plan), c = await commitSplit(d.git, n.worktree, d.settings.plans.dir, id, next);
   if (!c.ok) return c;
   const problem = d.nodes.tree.apply({ op: "split", node: id, plan: next, amend: true });
@@ -136,10 +143,30 @@ const record = (p: unknown): Record<string, unknown> => (typeof p === "object" &
  *  stale ..."), while a child's `submit_split` keeps the closure of the instance that spawned it. So the tool resolves the live
  *  instance's deps at call time, by the main session's id (globalThis: one process's instances share it; the last start wins). */
 const LIVE = "__taskRouterLiveSplit_v1";
-type LiveSplit = SplitDeps & { tell(text: string): void };
+type LiveSplit = SplitDeps & { tell(text: string, wake?: boolean): void };
 const lives = (): Map<string, () => LiveSplit> => ((globalThis as Record<string, unknown>)[LIVE] ??= new Map()) as Map<string, () => LiveSplit>;
 /** The live instance of session `session` (its start): its split deps. */
 export const setLiveSplit = (session: string, deps: () => LiveSplit): void => { lives().set(session, deps); };
+/** The live instance's split deps of session `session` (none: unknown). */
+export const liveSplit = (session: string | undefined): LiveSplit | undefined => (session === undefined ? undefined : lives().get(session)?.());
+
+/** Review rv-lf8 M1: at session_start, a plan review the restored tree still waits for (a quit, a crash, a reload interrupted it)
+ *  is closed: one `plan-review` contact `error` (its op clears `pendingPlanReview`; the plan stands, CON-12) and one notice to the
+ *  main naming the nodes. Total. */
+export function closeInterrupted(d: LiveSplit): void {
+  const open = Object.values(d.nodes.tree.tree().nodes).filter((n) => n.pendingPlanReview && n.split);
+  if (open.length === 0) return;
+  const contacts = createContacts(d.nodes.tree, d.nodes.log), tier = d.nodes.strategy.sessionTier(d.nodes.arms()), closed: string[] = [];
+  for (const n of open) {
+    try { if (contacts.record(interruptedReview(n, splitClass(d, n.split!), d.settings, tier)) === undefined) closed.push(n.id); } catch { /* best effort */ }
+  }
+  for (const id of closed) {
+    try {
+      d.tell(`task-router: the plan review of ${id} was interrupted (a restart); its plan stands: start its children with `
+        + `start_branch({parent: "${id}", child: <slug>}).`, false);
+    } catch { /* best effort */ }
+  }
+}
 
 /** TREE-13: a package child's `submit_split` for its node `node`; a valid split ends the child and sends `tell` one message
  *  naming the node (the main starts the children). An invalid one is an error the child may answer with another. `session`: the

@@ -94,21 +94,39 @@ export type PlanReviewResult = { outcome: ContactOutcome; plan: SplitPlan | null
 
 /** S49: one bounded ticket for node `n`'s committed split `plan` of class `cls`; one counted contact (its op clears the node's
  *  `pendingPlanReview`). An amendment is applied first (no child starts from the replaced plan); a failed or invalid review, or an
- *  amendment that cannot be applied (outcome `error`), leaves the plan as it is. */
+ *  amendment that cannot be applied (outcome `error`), leaves the plan as it is. Review rv-lf8 M1: the contact is recorded whatever
+ *  happens; a run or an amendment that throws is an `error` (the plan stands), and a contact the store refuses (a stale instance
+ *  after a reload: the live one closed the review at its start) is dropped. */
 export async function reviewSplit(n: Node, plan: SplitPlan, cls: RiskClass, goal: string | undefined, ctx: PlanReviewContext,
   p: PlanReviewPorts): Promise<PlanReviewResult> {
   const reviewer = planReviewer(cls), t0 = p.now();
   let tried = { member: reviewerMember(p.settings, reviewer), model: "" };
   tried.model = p.settings.models[tried.member]?.model ?? "";
-  const out = await p.overseer.run({ role: "plan-review", input: planReviewInput(n, plan, goal, ctx), cwd: p.cwd, prompt: PLAN_REVIEW_PROMPT,
-    submit: planReviewSubmit(n, ctx), invalidEnds: true, onAttempt: (a) => { tried = a; },
-    choice: { reviewer, binding: true, fresh: true, orthogonal: false }, line: { class: cls, tier: p.tier, reviewer, binding: true } });
-  let r: PlanReviewResult = out.ok ? { outcome: out.value.plan === null ? "approve" : "amend", plan: out.value.plan, reasons: out.value.reasons }
-    : { outcome: out.outcome === "timeout" || out.outcome === "invalid" ? out.outcome : "error", plan: null, reasons: [] };
-  const why = r.plan === null ? undefined : await p.amend(r.plan);
-  if (why !== undefined) r = { outcome: "error", plan: null, reasons: [...r.reasons, `the amendment was not applied: ${why}`] };
-  p.contacts.record({ node: n.id, kind: "plan-review", shape: "bounded", member: out.ok ? out.member : tried.member,
-    model: out.ok ? out.model : tried.model, class: cls === "inert" ? "standard" : cls, tier: p.tier, round: 1,
-    durationMs: Math.max(0, p.now() - t0), ...(out.ok && { reviewId: out.reviewId }), outcome: r.outcome });
+  let r: PlanReviewResult = { outcome: "error", plan: null, reasons: [] }, done: { member: string; model: string; reviewId: string } | undefined;
+  try {
+    const out = await p.overseer.run({ role: "plan-review", input: planReviewInput(n, plan, goal, ctx), cwd: p.cwd, prompt: PLAN_REVIEW_PROMPT,
+      submit: planReviewSubmit(n, ctx), invalidEnds: true, onAttempt: (a) => { tried = a; },
+      choice: { reviewer, binding: true, fresh: true, orthogonal: false }, line: { class: cls, tier: p.tier, reviewer, binding: true } });
+    if (out.ok) done = { member: out.member, model: out.model, reviewId: out.reviewId };
+    r = out.ok ? { outcome: out.value.plan === null ? "approve" : "amend", plan: out.value.plan, reasons: out.value.reasons }
+      : { outcome: out.outcome === "timeout" || out.outcome === "invalid" ? out.outcome : "error", plan: null, reasons: [] };
+    const why = r.plan === null ? undefined : await p.amend(r.plan);
+    if (why !== undefined) r = { outcome: "error", plan: null, reasons: [...r.reasons, `the amendment was not applied: ${why}`] };
+  } catch (e) {
+    r = { outcome: "error", plan: null, reasons: [...r.reasons, `the plan review failed: ${e instanceof Error ? e.message : String(e)}`] };
+  } finally {
+    try {
+      p.contacts.record({ node: n.id, kind: "plan-review", shape: "bounded", member: done?.member ?? tried.member, model: done?.model ?? tried.model,
+        class: cls === "inert" ? "standard" : cls, tier: p.tier, round: 1, durationMs: Math.max(0, p.now() - t0),
+        ...(done && { reviewId: done.reviewId }), outcome: r.outcome });
+    } catch { /* a stale instance's store (rv-lf8 M1): the live instance closed the review at its start */ }
+  }
   return r;
 }
+/** Review rv-lf8 M1: the contact that closes a plan review a quit, a crash or a reload interrupted (restored `pendingPlanReview`):
+ *  `error`, the chosen reviewer, no duration (CON-12: a failed review leaves the plan standing, one contact counted). */
+export const interruptedReview = (n: Node, cls: RiskClass, s: RouterSettings, tier: Tier) => {
+  const member = reviewerMember(s, planReviewer(cls));
+  return { node: n.id, kind: "plan-review" as const, shape: "bounded" as const, member, model: s.models[member]?.model ?? "",
+    class: cls === "inert" ? "standard" as const : cls, tier, round: 1, durationMs: 0, outcome: "error" as const };
+};

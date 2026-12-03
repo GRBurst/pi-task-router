@@ -13,7 +13,7 @@ import type { Card, RouterSettings } from "../types.ts";
 import { BRANCH_TYPE, createBranchStore } from "./branches.ts";
 import type { BranchRecord } from "./branches.ts";
 import { startBranchTool } from "./branchtool.ts";
-import { policyClass, setLiveSplit, SPLIT_MESSAGE_TYPE, splitTool, submitSplitTool } from "./splittool.ts";
+import { closeInterrupted, policyClass, setLiveSplit, SPLIT_MESSAGE_TYPE, splitTool, submitSplitTool } from "./splittool.ts";
 import { nodeOf, nodeOfBranch, openIn, openParents } from "./tree.ts";
 import type { Node } from "./tree.ts";
 import type { NodeDeps, RouterTool } from "./branchtool.ts";
@@ -231,8 +231,8 @@ export function installLocal(pi: Pi, d: LocalDeps) {
   /** A branch whose fixer this process did not spawn, or whose fixer is gone, is active again (review F5). */
   const fixerGone = (name: string | undefined): boolean => name === undefined || !ours(name) || ended.has(name) || !listed(name);
   /** TREE-13: a package child's split deps; `tell` wakes the main (a steer). */
-  const splitDeps = (nodes: NodeDeps) => ({ git, branches, settings: d.settings, nodes, crossing, review: planReview,
-    tell: (content: string) => pi.sendMessage?.({ customType: SPLIT_MESSAGE_TYPE, content, display: true }, { deliverAs: "steer", triggerTurn: true }) });
+  const splitDeps = (nodes: NodeDeps) => ({ git, branches, settings: d.settings, nodes, crossing, review: planReview, session: d.sessionId,
+    tell: (content: string, wake = true) => pi.sendMessage?.({ customType: SPLIT_MESSAGE_TYPE, content, display: true }, { deliverAs: "steer", triggerTurn: wake }) });
   const handle = {
     overseer, budget, branches, approvals, plans, ladder,
     start(ctx: any): void {
@@ -241,6 +241,8 @@ export function installLocal(pi: Pi, d: LocalDeps) {
       // review LF4 m9: this instance applies the splits of the package children spawned before a reload
       const sid = d.sessionId(), nodes = d.nodes;
       if (sid !== undefined && nodes) setLiveSplit(sid, () => splitDeps(nodes));
+      // rv-lf8 M1: a plan review the restored tree still waits for was interrupted (a quit, a crash, a reload): closed, the plan stands
+      if (sid !== undefined && nodes && !d.isChild(ctx)) closeInterrupted(splitDeps(nodes));
       let branch: unknown;
       try { branch = ctx?.sessionManager?.getBranch?.(); } catch { branch = undefined; }
       const entries = Array.isArray(branch) ? branch : [];
@@ -371,7 +373,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
       () => act().mergeGate ? checkRefs() : Promise.resolve(), d.nodes), () => act().worktrees);
     // split (local-first spec §2.3, S34a): with the work tree, live while the session is local-first
     const nodes = d.nodes;
-    if (x.worktrees && nodes) register(splitTool({ git, branches, settings: s, nodes, crossing, review: planReview }, () => ready), () => act().worktrees && nodes.localFirst());
+    if (x.worktrees && nodes) register(splitTool({ git, branches, settings: s, nodes, crossing, review: planReview, session: d.sessionId }, () => ready), () => act().worktrees && nodes.localFirst());
     // request_merge (design §3.4.1) while the merge gate is active; one set of ports per call, with its AbortSignal (D49).
     // PRO-6: a node merges under the profile it started in, so an open local-first node keeps request_merge and its gate after
     // a switch to cloud-first
