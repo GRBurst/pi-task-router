@@ -18,7 +18,7 @@ const LIST = { slug: "list", goal: "build the login list", files: ["src/list/**"
 export async function rig(raw: Record<string, unknown> = {}, o: { servingFetch?: unknown; registry?: unknown; second?: boolean; policyApi?: number } = {}) {
   const r = tempRepo();
   const git = createGit(gitRunner("git", r.env));
-  const full = { experiments: { cloudOnlyShare: 0 }, profile: "local-first", localFirst: { experimental: true }, ...raw };
+  const full = { experiments: { cloudOnlyShare: 0 }, profile: "local-first", localFirst: { experimental: true, spotCheckShare: 0 }, ...raw }; // no random spot-checks (tree-rig LF)
   const notes: string[] = [], usage = { tokens: 1000, percent: 10 };
   const h = harness({ apiExt: true, policyApi: o.policyApi ?? 3, extra: { git, settings: parseSettings(full, "9.9.9").settings, argv: ["--model"],
     ...(o.servingFetch !== undefined && { servingFetch: o.servingFetch }) } as never });

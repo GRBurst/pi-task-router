@@ -5,7 +5,9 @@ import { TREE_TYPE } from "../core/local/treestore.ts";
 import { harness } from "./harness.ts";
 import { tempRepo } from "./git-repo.ts";
 
-export const LF = { profile: "local-first", localFirst: { experimental: true } };
+/** A local-first session; no spot-checks (CON-8: their draw is by random review ids, so a sampled one would add review lines and
+ *  spawns at random; `lf-spotcheck` sets its share). */
+export const LF = { profile: "local-first", localFirst: { experimental: true, spotCheckShare: 0 } };
 export type Reply = { content: { text: string }[]; details: Record<string, any>; isError?: boolean };
 
 /** `stored(dir)`: the session's entries before its start (the repository's directory given). */
