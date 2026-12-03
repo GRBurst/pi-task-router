@@ -5,6 +5,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { breaker, type BreakerEvent, count, countAll, EMPTY_COUNTS } from "../core/strategy/breakers.ts";
 import type { BreakerLimits, Counters } from "../core/strategy/types.ts";
+import { localFirst } from "../core/strategy/local-first.ts";
+import { defaults } from "../core/settings.ts";
 import { seeded } from "./rand.ts";
 
 /** The settings' defaults (spec §2.1): 3, 2, 2, the turn budget, the uncached breaker. */
@@ -87,4 +89,9 @@ test("CON-5 property: diff-apply = the most failures of one path since its last 
     const tail = (p: string) => { let n = 0; for (const e of es) if (e.type === "apply" && e.path === p) n = e.ok ? 0 : n + 1; return n; };
     assert.equal(countAll(es).counters.diffApply, Math.max(...paths.map(tail)), JSON.stringify(es));
   }
+});
+
+test("CON-5 the composition's breaker (localFirst, D92)", () => {
+  const s = localFirst(defaults());
+  for (const c of [ZERO, { ...ZERO, verify: 2 }, { ...ZERO, sameTest: 3, uncached: 70000 }]) assert.equal(s.breaker(c, L), breaker(c, L));
 });
