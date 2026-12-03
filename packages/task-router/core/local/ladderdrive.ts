@@ -153,8 +153,9 @@ export const handoffStep = (p: HandoffPorts): NonNullable<LadderActions["handoff
   const old = await killKids(p.pkg, a, n), member = handoffMember(p.settings), name = `${slugOf(n)}-handoff-${p.pkg.hex(2)}`, t0 = p.now();
   const ask = `Take it over in its worktree ${n.worktree} (use absolute paths under it): make its check pass within the contract, commit `
     + "there, then report to main with send_message. Do not merge or push.";
+  const guard = p.guard?.(n.worktree);
   const r = await p.fixer({ worktree: n.worktree, reviewId: name, member, name, prompt: HANDOFF_PROMPT, node: n.id,
-    brief: c ? packageBrief(n, c) : "", message: ladderMessage(n, c, e, ask), ...(p.guard?.(n.worktree) && { toolGuard: p.guard(n.worktree) }) });
+    brief: c ? packageBrief(n, c) : "", message: ladderMessage(n, c, e, ask), ...(guard && { toolGuard: guard }) });
   p.contacts.record({ node: n.id, kind: "handoff", shape: "open", member, model: p.settings.models[member]?.model ?? "", class: cls,
     tier: p.tier(), round: 1, durationMs: Math.max(0, p.now() - t0), outcome: r.ok ? "done" : "error" });
   return r.ok ? { ok: true, detail: `${r.name} (${member}) takes over ${n.id}${old.length ? `; ${old.join(", ")} killed` : ""}` } : { ok: false, detail: r.reason };
