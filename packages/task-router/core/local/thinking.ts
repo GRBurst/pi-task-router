@@ -12,3 +12,40 @@ export const BUDGET_BUILD = 10964;
  *  or `"unknown"` (no injected `fetch`), is unsupported. */
 export const budgetSupported = (f: ServingFacts | "unknown" | undefined): boolean =>
   f !== undefined && f !== "unknown" && typeof f.build === "number" && f.build >= BUDGET_BUILD && f.templateEndTag !== undefined;
+
+/** The note (once per session) when a medium child's budget cannot be sent: the server's build or chat template does not support it. */
+export const BUDGET_UNSUPPORTED =
+  "task-router: budget-unsupported: the local server does not support a per-request thinking budget (llama.cpp b" + BUDGET_BUILD
+  + " or later, with a thinking end tag in the chat template); children at medium run without one";
+
+/** S46: the payload with `field` = `n`; anything but a plain object (never what pi sends) comes back as given. The input is not changed. */
+export const withBudget = (payload: unknown, field: string, n: number): unknown =>
+  payload !== null && typeof payload === "object" && !Array.isArray(payload) ? { ...(payload as Record<string, unknown>), [field]: n } : payload;
+
+/** What a rewrite reads: whether the model is a local member's, its server's facts (`serving.ts`), the model's budget field (X36,
+ *  `budgetField`), and where the note goes. */
+export type ThinkingDeps = {
+  local(model: string): boolean;
+  facts(model: string): Promise<ServingFacts | "unknown">;
+  field(model: string): string;
+  note(text: string): void;
+};
+/** LOC-3 b: `rewrite(payload, model, budget)` sets the budget field iff there is a budget (E13 `16k`/`32k`; none = `unbounded` or an
+ *  xhigh child) and `model` is local and its server is verified (`budgetSupported`); a verified-less server leaves the payload as
+ *  given and tells once per session (`reset`: the session's start). Total on its inputs: a facts failure counts as unsupported. */
+export function createThinking(d: ThinkingDeps) {
+  let told = false;
+  return {
+    async rewrite(payload: unknown, model: string, budget: number | undefined): Promise<unknown> {
+      if (budget === undefined || !d.local(model)) return payload;
+      let facts: ServingFacts | "unknown";
+      try { facts = await d.facts(model); } catch { facts = "unknown"; }
+      if (!budgetSupported(facts)) {
+        if (!told) { told = true; d.note(BUDGET_UNSUPPORTED); }
+        return payload;
+      }
+      return withBudget(payload, d.field(model), budget);
+    },
+    reset(): void { told = false; },
+  };
+}

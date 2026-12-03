@@ -296,7 +296,7 @@ factors with `enabled` by settings.
 | `lf-mqueue` / `-git` / `-shell` | the lock released before the ff | MQ-1 interleaving property | [ ] |
 | `lf-integration` | only the parent's check runs | TREE-8 | [ ] |
 | `lf-fit` | a `miss` refuses the merge | TREE-9 | [ ] |
-| `lf-thinking` | the field set without the build check | LOC-3 | [ ] |
+| `lf-thinking` | the field set without the build check | LOC-3 | [x] |
 | `lf-context` | the fold hint inside a package | LOC-5 | [ ] |
 | `lf-lean` | the lean brief drops the forbidden list | LOC-7 property | [ ] |
 | `lf-api3` | API 2 → a throw instead of the notice | XR-2 | [ ] |
@@ -1622,9 +1622,16 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - RED: `/props` fixtures: build 10964 + end tag → true; 10963, no tag, or unknown → false.
 - As built: `budgetSupported(facts)` (`core/local/thinking.ts`) reads LF10.T2's `ServingFacts`: `build ≥ BUDGET_BUILD` (10964) and a `templateEndTag`; `"unknown"` (no injected `fetch`, NR-5) or an absent fact → false. The fixtures go through `createServing`, so the `/props` parse is covered end to end. Red: `core/local/thinking.ts` missing.
 
-#### LF12.T3 Payload rewrite (LOC-3 b) `[ ] todo`
+#### LF12.T3 Payload rewrite (LOC-3 b) `[x] done`
 - Files: `core/local/thinking.ts`; test `lf-thinking` "payload".
 - RED: S46: `16k` → `thinking_budget_tokens: 16384` (field from the registry's compat, X36); `unbounded` → unchanged; unsupported → unchanged + one `budget-unsupported` note per session.
+- As built: `createThinking({local, facts, field, note})` → `rewrite(payload, model, budget)` and `reset()` (`core/local/thinking.ts`): no budget
+  (`unbounded`, an xhigh child) or a non-local model → the payload as given; else `withBudget` (S46: a copy with the field; anything but a plain object
+  comes back as given) iff `budgetSupported(facts)`; otherwise the payload as given and `BUDGET_UNSUPPORTED` through `note`, once per session. A
+  facts failure counts as unsupported. The field: `budgetField(registry, model)` (`core/facts.ts`, X36) = the registry model's
+  `compat.thinkingTokenBudgetField` when it is one of pi's three names, else `thinking_budget_tokens`. decision (lf12): the note is a user
+  notice (`ui.notify`, as the other `task-router:` notices), not an outcome-log line: no schema change. Plant seen: the support check
+  skipped → "LOC-3 payload: an unsupported server …" fails.
 
 #### LF12.T4 Wiring into `beforeRequest` (LOC-3 c) `[ ] todo`
 - Files: `core/local/package.ts`; test `lf-thinking` "LOC-3".

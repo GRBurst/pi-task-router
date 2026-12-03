@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import type { PolicyResult } from "../core/api.ts";
 import { createGit, gitRunner } from "../core/local/git.ts";
 import { createServing, type ServingFetch } from "../core/local/serving.ts";
-import { BUDGET_BUILD, budgetSupported } from "../core/local/thinking.ts";
+import { BUDGET_BUILD, BUDGET_UNSUPPORTED, budgetSupported, createThinking, withBudget } from "../core/local/thinking.ts";
+import { budgetField } from "../core/facts.ts";
 import { defaults, parseSettings } from "../core/settings.ts";
 import { localFirst } from "../core/strategy/local-first.ts";
 import { accepted, card, harness, provideSkills } from "./harness.ts";
@@ -103,4 +104,66 @@ test("LOC-3 supported: build 10964 and a thinking end tag → true; an older bui
   assert.equal(await supported("not json"), false, "a malformed body");
   assert.equal(budgetSupported("unknown"), false, "no injected fetch: nothing read (NR-5)");
   assert.equal(budgetSupported(undefined), false);
+});
+
+// LF12.T3 (LOC-3 b; plan S46, X36): the payload carries the model's budget field = the E13 budget iff the build is verified; the
+// field is `compat.thinkingTokenBudgetField` of the model in pi's registry, else llama.cpp's `thinking_budget_tokens`.
+const GOOD = { build_info: "b10964-b29c606", chat_template: TEMPLATE };
+const registryWith = (compat?: Record<string, unknown>) => ({ find: (p: string, id: string) => (p === "llama" && id === "qwen3.8" ? { reasoning: true, ...(compat && { compat }) } : undefined) });
+/** A rewrite over a server answering `props`. */
+function thinking(props: unknown, compat?: Record<string, unknown>, local = true) {
+  const notes: string[] = [], serving = createServing({ fetch: served(props), url: URL0 }), registry = registryWith(compat);
+  const t = createThinking({ local: () => local, facts: () => serving.facts(), field: (m) => budgetField(registry, m), note: (x) => notes.push(x) });
+  return { t, notes, reset: () => { serving.reset(); t.reset(); } };
+}
+const QWEN = "llama/qwen3.8";
+
+test("LOC-3 payload: 16k sets thinking_budget_tokens: 16384 on a verified build; the other fields stay; the payload given is not changed", async () => {
+  const x = thinking(GOOD), p = { model: "qwen3.8", messages: [{ role: "user", content: "hi" }], stream: true };
+  assert.deepEqual(await x.t.rewrite(p, QWEN, 16384), { ...p, thinking_budget_tokens: 16384 });
+  assert.deepEqual(await x.t.rewrite(p, QWEN, 32768), { ...p, thinking_budget_tokens: 32768 });
+  assert.deepEqual(p, { model: "qwen3.8", messages: [{ role: "user", content: "hi" }], stream: true }, "a copy is returned");
+  // pi sends the field itself when the model's compat names one: the E13 budget replaces it
+  assert.deepEqual(await x.t.rewrite({ ...p, thinking_budget_tokens: 8192 }, QWEN, 16384), { ...p, thinking_budget_tokens: 16384 });
+  assert.deepEqual(x.notes, []);
+  assert.deepEqual(withBudget({ a: 1 }, "thinking_budget", 5), { a: 1, thinking_budget: 5 });
+  // not an object (never what pi sends): untouched
+  for (const q of [null, undefined, "x", 3, [1]]) assert.equal(withBudget(q, "thinking_budget_tokens", 5), q);
+});
+
+test("LOC-3 payload: the field is the registry's compat.thinkingTokenBudgetField, else thinking_budget_tokens (X36)", async () => {
+  const reg = (compat?: Record<string, unknown>) => budgetField(registryWith(compat), QWEN);
+  assert.equal(reg(), "thinking_budget_tokens", "no compat: llama.cpp's");
+  assert.equal(reg({}), "thinking_budget_tokens");
+  assert.equal(reg({ thinkingTokenBudgetField: "thinking_budget" }), "thinking_budget");
+  assert.equal(reg({ thinkingTokenBudgetField: "thinking_token_budget" }), "thinking_token_budget");
+  assert.equal(reg({ thinkingTokenBudgetField: "my_field" }), "thinking_budget_tokens", "a value pi does not know: the default");
+  assert.equal(reg({ thinkingTokenBudgetField: 3 }), "thinking_budget_tokens");
+  assert.equal(budgetField(registryWith(), "llama/other"), "thinking_budget_tokens", "the model missing in the registry");
+  assert.equal(budgetField(undefined, QWEN), "thinking_budget_tokens", "no registry");
+  assert.equal(budgetField({ find: () => { throw new Error("not loaded"); } }, QWEN), "thinking_budget_tokens", "a registry that throws");
+  const x = thinking(GOOD, { thinkingTokenBudgetField: "thinking_budget" });
+  assert.deepEqual(await x.t.rewrite({ a: 1 }, QWEN, 16384), { a: 1, thinking_budget: 16384 });
+});
+
+test("LOC-3 payload: unbounded (no budget) → the payload unchanged; a non-local model → unchanged, no note", async () => {
+  const x = thinking(GOOD), p = { a: 1 };
+  assert.equal(await x.t.rewrite(p, QWEN, undefined), p);
+  assert.deepEqual(x.notes, []);
+  const cloud = thinking(GOOD, undefined, false);
+  assert.equal(await cloud.t.rewrite(p, "anthropic/claude-sonnet-5", 16384), p, "a hooked child retuned to the cloud");
+  assert.deepEqual(cloud.notes, [], "and no note");
+});
+
+test("LOC-3 payload: an unsupported server → the payload unchanged and one budget-unsupported note per session", async () => {
+  for (const props of [{ build_info: "b10963-0000000", chat_template: TEMPLATE }, { build_info: "b10964-b29c606", chat_template: "{{ messages }}" }, undefined]) {
+    const x = thinking(props), p = { a: 1 };
+    assert.equal(await x.t.rewrite(p, QWEN, 16384), p);
+    assert.equal(await x.t.rewrite(p, QWEN, 32768), p);
+    assert.deepEqual(x.notes, [BUDGET_UNSUPPORTED], "once");
+    assert.ok(BUDGET_UNSUPPORTED.startsWith("task-router: budget-unsupported:"), BUDGET_UNSUPPORTED);
+    x.reset(); // a new session
+    await x.t.rewrite(p, QWEN, 16384);
+    assert.deepEqual(x.notes, [BUDGET_UNSUPPORTED, BUDGET_UNSUPPORTED], "once per session");
+  }
 });
