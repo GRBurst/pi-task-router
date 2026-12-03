@@ -21,6 +21,8 @@ export type TicketRole = Role | "fixer";
 export type Ticket = { role: TicketRole; reviewId: string; member: string; model: string; effort: ThinkingLevel; cwd: string;
   tools?: string[]; childTools: ChildTool[]; toolGuard?: Guard; briefAppend?: string;
   forced?: { source: "command" | "settings"; routedModel: string; routedEffort: ThinkingLevel };
+  /** rv-lf8 M4: the node a hand-off works on, in its policy meta (the actor keeps it across a reload: `stop` kills it). */
+  node?: string;
   /** Set by `take`: the spawning caller's session (the spawn line's `parentSessionId`) and when (ms; the child holds a
    *  slot of `member` from then on while it is pending, like a routed child's reservation). */
   parentSession?: string; takenAt?: number };
@@ -66,7 +68,7 @@ export const overseerGuard = (allowed: readonly string[]): SyncGuard => (tool) =
 export const ticketPolicy = (t: Ticket): PolicyResult => ({
   model: t.model, thinkingLevel: t.effort, cwd: t.cwd, childTools: t.childTools,
   ...(t.tools && { tools: t.tools }), ...(t.toolGuard && { toolGuard: t.toolGuard }), ...(t.briefAppend && { briefAppend: t.briefAppend }),
-  meta: { taskId: t.reviewId, role: t.role },
+  meta: { taskId: t.reviewId, role: t.role, ...(t.node !== undefined && { node: t.node }) },
 });
 
 // ── Running an overseer (plan S20, design §3.2.2) ──
@@ -309,7 +311,8 @@ export function createOverseer(d: OverseerDeps) {
      *  `fixerMember`'s dailyCap and slots, and the policy refuses it on a capped or full member (L4 note, decided in L6).
      *  CON-4 (LF8.T11): the ladder's hand-off is this ticket on `member` (one tier up; its effort as a chosen reviewer's), with its
      *  own `name` and `prompt`. */
-    async fixer(x: { worktree: string; reviewId: string; brief: string; message: string; toolGuard?: Guard; member?: string; name?: string; prompt?: string }):
+    async fixer(x: { worktree: string; reviewId: string; brief: string; message: string; toolGuard?: Guard; member?: string; name?: string; prompt?: string;
+      node?: string }):
       Promise<{ ok: true; name: string } | { ok: false; reason: string }> {
       const a = d.api();
       if (!a || !hasSpawnApi(a) || !ready()) return { ok: false, reason: "the actor's spawn API is not available" };
@@ -318,7 +321,7 @@ export function createOverseer(d: OverseerDeps) {
       const f = d.force?.active(), own = member === g.fixerMember ? g.fixerEffort : memberEffort(d.settings, member);
       const model = f?.model ?? routed, effort = f?.thinkingLevel ?? own, name = x.name ?? `fixer-${d.hex(3)}`;
       const ticket = d.tickets.issue({ role: "fixer", reviewId: x.reviewId, member, model, effort, cwd: x.worktree, childTools: [],
-        ...(x.toolGuard && { toolGuard: x.toolGuard }), briefAppend: x.brief,
+        ...(x.toolGuard && { toolGuard: x.toolGuard }), briefAppend: x.brief, ...(x.node !== undefined && { node: x.node }),
         ...(f && { forced: { source: f.source, routedModel: routed, routedEffort: own } }) });
       try {
         const sp = await a.spawn({ name, systemPrompt: x.prompt ?? FIXER_PROMPT, message: x.message, task: { ticket } }, { by: "main", quiet: false })

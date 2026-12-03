@@ -275,7 +275,8 @@ export function install(pi: PiLike, deps: Deps) {
     lm.onEvent(e);
     if (e.type === "turn" && c?.card.package !== undefined) childContext.turn(e.name); // LOC-5 a (LF12.T5)
     if (e.type === "turn" && c?.card.package !== undefined) lm.packageTurn(e.name, c.card.package); // SIZE-5 child (D68)
-    if (c?.card.package !== undefined) lm.packageEvent(e, c.card.package); // CON-5 child (LF8.T7)
+    const pkgNode = c ? c.card.package : restoredPackage((e as { name?: string }).name ?? "");
+    if (pkgNode !== undefined) lm.packageEvent(e, pkgNode); // CON-5 child (LF8.T7); rv-lf8 M4: a restored one too
     // CON-8 (ii); rv-lf8 M3: the spot unit is the child's own session (its spawn event's), not its name
     if (e.type === "spawn" && c?.ungated && e.childSessionId) c.ungated.session = e.childSessionId;
     if (e.type === "kill" && c?.ungated) lm.ungatedEnded(e.name, { kind: c.card.kind, cwd: c.cwd, brief: c.ungated.brief, ...(c.ungated.session && { session: c.ungated.session }) });
@@ -466,6 +467,14 @@ export function install(pi: PiLike, deps: Deps) {
   };
   // CON-2 (LF8.T2): the node's contact counters, a view over the tree and the node log
   const contacts = createContacts(tree, nodeLog);
+  // rv-lf8 M4: a package child an earlier instance of this process placed (the actor restored it at a reload, listing its policy
+  // meta): its node, else undefined; the router's own tickets (a hand-off carries `node` too) are none.
+  const listedSafe = () => { try { return api()?.list() ?? []; } catch { return []; } };
+  function restoredPackage(name: string): string | undefined {
+    if (pd.children.has(name) || tickets.owner(name)) return undefined;
+    const m = listedSafe().find((x) => x.name === name)?.policyMeta as { node?: unknown; role?: unknown } | undefined;
+    return typeof m?.node === "string" && m.role === undefined ? m.node : undefined;
+  }
   // D116 (review rv-lf8 M2; TREE-6): a t2 package card goes to the cloud as one open-ended contact, `worker`, counted when the
   // policy accepts its spawn: the routed member, the class of its card's files by the settings' policy (never inert), `done`.
   function workerContact(name: string, node: string, model: string): void {
@@ -484,7 +493,8 @@ export function install(pi: PiLike, deps: Deps) {
   const lm = installLocal(pi, { settings, log, isChild, sessionId: () => sessionId, hash: deps.hash, detect: deps.detect, git: deps.git, onTrip: (t) => { hint = t; render(); },
     api, tickets, hex, now: nowMs, sleep: pd.sleep, onBudget: render, force: force.port, run: deps.run, policyOn: () => off.length > 0,
     placed: (n) => placed.has(n), local: () => profile.current() !== "cloud-first", childCalls: (n) => childTrips.calls(n),
-    packageChildren: (node) => [...pd.children].filter(([, c]) => c.card.package === node).map(([name, c]) => ({ name, card: c.card })),
+    packageChildren: (node) => [...[...pd.children].filter(([, c]) => c.card.package === node).map(([name, c]) => ({ name, card: c.card })),
+      ...listedSafe().filter((x) => restoredPackage(x.name) === node).map((x) => ({ name: x.name }))],
     ...(settings.localFirst.experimental && { nodes: { tree, localFirst: () => profile.current() === "local-first", caps: () => strategy.treeCaps(armMap()),
       strategy, arms: armMap, log: nodeLog,
       // LF14.T1: E3's unit is the review: the session's id, the node and the reviewed commit (the same node's same commit keeps its draw)

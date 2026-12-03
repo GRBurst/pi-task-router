@@ -266,3 +266,31 @@ test("CON-10", async () => {
   await on.settle();
   assert.equal(on.steers().length, 1);
 });
+
+// Review rv-lf8 M4: after a /reload the package children the actor restored (its list keeps their policy meta: `node`) are the
+// new instance's too: their events feed the breakers and a ladder step kills them before a fresh child starts (no two writers in
+// one worktree). The hand-off agent carries its node in its ticket's meta, so `stop` kills it.
+test("M4: after a reload a restored package child feeds the breakers and the ladder kills it", async () => {
+  const s = await pkgRig();
+  const s2 = treeRig(LF, () => s.h.f.entries.map((e) => ({ type: e.type, data: e.data })), { apiExt: true, policyApi: 3, extra: { git: s.git } });
+  provideSkills(s2.h, ["tdd-implementation-planner", "code-reviewer"]);
+  await s2.h.router.ready();
+  const p1 = s.h.a.agents.find((a) => a.name === "p1")!;
+  assert.equal((p1.policyMeta as { node?: string }).node, "auth.form");
+  s2.h.a.agents.push({ ...p1 });
+  for (let i = 0; i < 12; i++) s2.h.a.emit({ type: "turn", name: "p1", ts: 0 });
+  for (let i = 0; i < 100 && !s2.h.lines().some((l) => l.event === "ladder"); i++) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(s2.h.lines().filter((l) => l.event === "hint").map((l) => [l.taskId, l.trip]), [["p1", "turns"]]);
+  assert.deepEqual(s2.h.lines().filter((l) => l.event === "ladder").map((l) => [l.node, l.step, l.reason, l.trip]), [["auth.form", "split", "breaker", "turns"]]);
+  assert.ok(s2.h.a.killed.includes("p1"), JSON.stringify(s2.h.a.killed));
+});
+
+test("M4: stop kills the hand-off agent", async () => {
+  const s = await climbRig();
+  for (const f of ["f1", "f2", "f3"]) await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: f });
+  const ho = s.h.a.apiSpawns.at(-1)!.args.name;
+  assert.match(ho, /^form-handoff-/);
+  assert.equal((s.h.a.agents.find((a) => a.name === ho)?.policyMeta as { node?: string } | undefined)?.node, "auth.form");
+  assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f4" })).step, "stop");
+  assert.ok(s.h.a.killed.includes(ho), JSON.stringify(s.h.a.killed));
+});

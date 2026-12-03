@@ -69,7 +69,7 @@ export const LADDER_CHILD_PROMPT = "You work on one package of a local-first tas
 /** What the steps on a package need: the actor's spawn API, the node's package children now (the shell's routed children with
  *  `package` = the node, each with its card), the caps and fresh names. */
 export type PackagePorts = {
-  api(): SubagentsApiV1 | undefined; children(node: string): { name: string; card: Card }[]; caps(): Caps; hex(n: number): string;
+  api(): SubagentsApiV1 | undefined; children(node: string): { name: string; card?: Card }[]; caps(): Caps; hex(n: number): string;
   tree: Pick<TreeStore, "tree">;
 };
 const FAILURE_CHARS = 2000;
@@ -81,16 +81,19 @@ export function ladderMessage(n: Node, c: SplitChild | undefined, e: LadderEntry
 }
 /** The node's card: its last package child's, else one from its contract (t0 claims none: the placement decides the member);
  *  a `revised` package (CON-6) replaces its files, check and acceptance. */
-const cardOf = (n: Node, c: SplitChild | undefined, kids: { card: Card }[], revised?: SplitChild): Card => {
-  const base: Card = kids.at(-1)?.card ?? {
+const cardOf = (n: Node, c: SplitChild | undefined, kids: { card?: Card }[], revised?: SplitChild): Card => {
+  const base: Card = kids.filter((k) => k.card).at(-1)?.card ?? {
     kind: "implement", files: c?.files ?? [], check: c?.check, acceptance: c ? [c.goal] : [], package: n.id, t2: [],
     t0: { bounded: false, specified: false, verifiable: false, lowRisk: false, small: false, linear: false },
   };
   return revised ? { ...base, files: [...revised.files], check: revised.check, acceptance: [revised.goal], package: n.id } : base;
 };
-/** Kills the node's package children the actor lists (best effort: the next one works in the same worktree); their names. */
+/** Kills the node's package children the actor lists (best effort: the next one works in the same worktree); their names.
+ *  rv-lf8 M4: every listed agent whose policy meta names the node too (one an earlier instance placed, a hand-off). */
 async function killKids(p: PackagePorts, a: SubagentsApiV1, n: Node): Promise<string[]> {
-  const listed = new Set(a.list().map((x) => x.name)), old = p.children(n.id).map((k) => k.name).filter((x) => listed.has(x));
+  const all = a.list(), listed = new Set(all.map((x) => x.name));
+  const mine = all.filter((x) => (x.policyMeta as { node?: unknown } | undefined)?.node === n.id).map((x) => x.name);
+  const old = [...new Set([...p.children(n.id).map((k) => k.name), ...mine])].filter((x) => listed.has(x));
   if (old.length > 0) { try { await a.kill?.(old); } catch { /* best effort */ } }
   return old;
 }
@@ -135,7 +138,7 @@ export function handoffMember(s: RouterSettings): string {
 /** What the hand-off needs besides the package ports: the fixer ticket, the contacts, the class of a file set and the session's
  *  tier, the worktree's changed files, the clock and the worktree's guard (the git guard and the package's remote rule). */
 export type HandoffPorts = {
-  pkg: PackagePorts; fixer: (x: Parameters<FixerPort>[0] & { member: string; name: string; prompt: string; toolGuard?: Guard }) => ReturnType<FixerPort>;
+  pkg: PackagePorts; fixer: (x: Parameters<FixerPort>[0] & { member: string; name: string; prompt: string; toolGuard?: Guard; node: string }) => ReturnType<FixerPort>;
   contacts: Pick<Contacts, "record">; settings: RouterSettings; classify(files: Stat): RiskClass; tier(): Tier;
   git: Pick<Git, "diffStat">; now(): number; guard?(worktree: string): Guard | undefined;
 };
@@ -150,7 +153,7 @@ export const handoffStep = (p: HandoffPorts): NonNullable<LadderActions["handoff
   const old = await killKids(p.pkg, a, n), member = handoffMember(p.settings), name = `${slugOf(n)}-handoff-${p.pkg.hex(2)}`, t0 = p.now();
   const ask = `Take it over in its worktree ${n.worktree} (use absolute paths under it): make its check pass within the contract, commit `
     + "there, then report to main with send_message. Do not merge or push.";
-  const r = await p.fixer({ worktree: n.worktree, reviewId: name, member, name, prompt: HANDOFF_PROMPT,
+  const r = await p.fixer({ worktree: n.worktree, reviewId: name, member, name, prompt: HANDOFF_PROMPT, node: n.id,
     brief: c ? packageBrief(n, c) : "", message: ladderMessage(n, c, e, ask), ...(p.guard?.(n.worktree) && { toolGuard: p.guard(n.worktree) }) });
   p.contacts.record({ node: n.id, kind: "handoff", shape: "open", member, model: p.settings.models[member]?.model ?? "", class: cls,
     tier: p.tier(), round: 1, durationMs: Math.max(0, p.now() - t0), outcome: r.ok ? "done" : "error" });

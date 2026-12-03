@@ -1399,6 +1399,11 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - RED: `stop` → node `blocked`, one message to the main (node, steps, last failure; prefix-asserted), no later contact for the node (property over further events).
 - As built: `stopStep` is the ladder's `stop` action: the tree op `state: blocked` and its `node` line, the node's package children killed, one message to the main (`LADDER_MESSAGE_TYPE` `task-router/ladder`, `triggerTurn`): `task-router: node <id> is blocked: the ladder stopped (CON-7); …`, `Steps taken: …`, `Last failure: …` (≤ 2000 characters), what stays (branch, worktree). The ladder line is `stop … done`.
 - As built: "no further contact" holds in three places: the driver takes no step for a stopped node (LF8.T8), the tree op `contact` is refused for a node whose ladder holds `stop` (`tree.ts`; so `Contacts.record` writes no line), and `request_merge` of a stopped node is refused `blocked` before its checks and review (`merge.ts`).
+- As built (review rv-lf8 M4, test `lf-ladder-shell` "M4: …"): a step kills every agent the actor lists whose policy meta
+  names the node (`killKids`): the package children an earlier instance placed (kept by the actor across a `/reload`) and the
+  hand-off, whose ticket now carries `node` in its meta (`Ticket.node`, `fixer({node})`). The shell treats a listed agent with
+  `policyMeta.node` and no `role` that its policy did not place as that node's package child (`restoredPackage`): its events feed
+  the breakers, `packageChildren` lists it (no card: a fresh child takes the last known card, else the contract's).
 
 #### LF8.T13 Steer only as an arm (CON-10) `[x] done`
 - Files: `core/local/steer.ts`; test `lf-ladder-shell` "CON-10".

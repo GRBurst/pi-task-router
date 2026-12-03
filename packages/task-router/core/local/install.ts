@@ -90,7 +90,7 @@ export type LocalDeps = {
   /** The calls of a routed child its guard saw (the shell's child tripwires); default 0. */
   childCalls?(child: string): number;
   /** CON-4 (LF8.T8): the routed children working on package node `node` now, with their cards (the ladder's steps replace them). */
-  packageChildren?(node: string): { name: string; card: Card }[];
+  packageChildren?(node: string): { name: string; card?: Card }[];
 };
 
 const WRITERS = new Set(["edit", "write"]);
