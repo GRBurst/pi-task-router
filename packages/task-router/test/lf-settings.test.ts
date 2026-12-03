@@ -138,6 +138,31 @@ test("localQueue.hookTimeoutSec", () => {
   }
 });
 
+// rv-lf10 m1: `mainHoldSec` bounds every wait of the main (D115) and `affinitySec` arms the queue's timer: both are node timers
+// (2^31 − 1 ms at most; a longer one fires after 1 ms). A main bound ≤ 0 would let the main pass at once; an affinity of 0 hands
+// the stream over at a request's end.
+test("localQueue.mainHoldSec and affinitySec", () => {
+  const q = (localQueue: Record<string, number>) => parseSettings({ localFirst: { localQueue } });
+  for (const ok of [0.5, 600, 2147483.647]) {
+    const r = q({ mainHoldSec: ok });
+    assert.deepEqual([r.settings.localFirst.localQueue.mainHoldSec, r.problems], [ok, []], String(ok));
+  }
+  for (const bad of [0, -5, 2147484, 1e9]) {
+    const r = q({ mainHoldSec: bad });
+    assert.deepEqual([r.settings.localFirst.localQueue.mainHoldSec, r.problems],
+      [600, ["localFirst.localQueue.mainHoldSec: must be a number in (0, 2147483.647]; default kept"]], String(bad));
+  }
+  for (const ok of [0, 0.5, 10, 2147483.647]) {
+    const r = q({ affinitySec: ok });
+    assert.deepEqual([r.settings.localFirst.localQueue.affinitySec, r.problems], [ok, []], String(ok));
+  }
+  for (const bad of [-1, 2147484, 1e9]) {
+    const r = q({ affinitySec: bad });
+    assert.deepEqual([r.settings.localFirst.localQueue.affinitySec, r.problems],
+      [10, ["localFirst.localQueue.affinitySec: must be a number in [0, 2147483.647]; default kept"]], String(bad));
+  }
+});
+
 // LF3.T2 (spec PRO-9 a, D81): before 0.5.0 local-first needs `localFirst.experimental: true`; without it the settings'
 // profile is a problem and the session is cloud-first.
 test("PRO-9", () => {

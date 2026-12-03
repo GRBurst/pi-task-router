@@ -91,6 +91,10 @@ export function validateLocal(s: RouterSettings, base: RouterSettings, problems:
   // LF7 review M1 (spec §2.6): the actor waits hookTimeoutSec × 1000 ms; it reads ≤ 0 as its default and caps at node's largest timer
   const hook = s.localFirst.localQueue.hookTimeoutSec;
   if (!(hook > 0 && hook * 1000 <= MAX_TIMER_MS)) reset("localFirst.localQueue.hookTimeoutSec", `must be a number in (0, ${MAX_TIMER_MS / 1000}]`);
+  // rv-lf10 m1: the main's bound (D115) and the affinity are the router's own node timers; a main bound ≤ 0 would let it pass at once
+  const { mainHoldSec: hold, affinitySec: aff } = s.localFirst.localQueue;
+  if (!(hold > 0 && hold * 1000 <= MAX_TIMER_MS)) reset("localFirst.localQueue.mainHoldSec", `must be a number in (0, ${MAX_TIMER_MS / 1000}]`);
+  if (!(aff >= 0 && aff * 1000 <= MAX_TIMER_MS)) reset("localFirst.localQueue.affinitySec", `must be a number in [0, ${MAX_TIMER_MS / 1000}]`);
   // An overseer audits and must not write (design §3.2, P13 Q11): its tools are read-only.
   const writer = s.overseer.tools.find((t) => WRITERS.includes(t));
   if (writer !== undefined) reset("overseer.tools", `${writer} can write`);

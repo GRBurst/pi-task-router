@@ -335,6 +335,9 @@ pause or error of a child holder hands the stream over at once.
   one). With `slots` above 1 on the local member, several local children
   run, and the queue serialises their requests.
 - *Off.* `localFirst.localQueue.enabled = false`: no request waits.
+  `mainHoldSec` is a number in (0, 2147483.647] and `affinitySec` one in
+  [0, 2147483.647] (node's largest timer); another value is reported and
+  the default kept.
 - *Lines.* Each wait writes one `lqueue` line (who waited behind whom, how
   long, and whether it was granted, aborted or timed out); see
   `docs/outcome-log.md`.
