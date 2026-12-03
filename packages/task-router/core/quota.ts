@@ -82,6 +82,8 @@ export function createQuota(d: QuotaDeps) {
   const live = (r: QuotaReading): boolean => Date.parse(r.resetAt) > d.now();
   const raw = (): unknown => (d.registry ? d.registry() : (globalThis as { __quotaWait_v1?: unknown }).__quotaWait_v1);
   let reg: QuotaWaitRegistryV1 | undefined, off: (() => void) | undefined;
+  /** rv-lf9 m2: set by `close` (session_shutdown), cleared by `open` (the next session start): no subscription in between. */
+  let closed = false;
   /** One quota-wait event: its line, the session named when known (else its id); a malformed one is dropped. */
   /** REV-9 b (LF9.T8): who awaits quota-wait's next `end` event. */
   let ends: (() => void)[] = [];
@@ -97,7 +99,7 @@ export function createQuota(d: QuotaDeps) {
   };
   /** quota-wait v1 now (subscribed once per registry), else undefined. */
   const detect = (): QuotaWaitRegistryV1 | undefined => {
-    const r = registryV1(raw());
+    const r = closed ? undefined : registryV1(raw());
     if (r !== reg) {
       off?.();
       off = undefined;
@@ -140,8 +142,10 @@ export function createQuota(d: QuotaDeps) {
     nextEnd: (): Promise<void> => new Promise<void>((res) => { ends.push(res); }),
     /** Q-3 (LF9.T5): session `sessionId` has an active wait (it is not stuck). */
     waiting: (sessionId: string): boolean => waits().some((w) => w.sessionId === sessionId),
-    /** Unsubscribes (session_shutdown). */
-    close(): void { off?.(); off = undefined; reg = undefined; },
+    /** Unsubscribes for good (session_shutdown): nothing subscribes again before `open`; who awaits the next `end` is released. */
+    close(): void { closed = true; off?.(); off = undefined; reg = undefined; const w = ends; ends = []; for (const f of w) f(); },
+    /** A session starts (rv-lf9 m2): `detect` may subscribe again. */
+    open(): void { closed = false; },
   };
 }
 export type Quota = ReturnType<typeof createQuota>;

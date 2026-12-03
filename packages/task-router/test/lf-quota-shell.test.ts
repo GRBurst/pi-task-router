@@ -410,3 +410,30 @@ test("Q-4 the queue is first come, first served: mixed signals, a late arrival b
   assert.deepEqual(x.told, ["a queue", "b queue", "c queue", "e queue", "late queue"]);
   void c;
 });
+
+// review rv-lf9 m2: `session_shutdown` ends the subscription for good: a later view, wait list or detect (a gate re-check, a queued
+// spot-check, a T8 poll) does not subscribe again (the ended instance would log every event beside the next session's router);
+// a waiter for the next `end` is released. The next session start subscribes again.
+test("Q-2 shutdown is final until the next session start (rv-lf9 m2)", async () => {
+  reset();
+  const q = registry();
+  g.__quotaWait_v1 = q.r;
+  try {
+    const s = session(XP, 3);
+    assert.equal(q.fns.size, 1);
+    let ended = false;
+    void s.h.router.quota.nextEnd().then(() => { ended = true; });
+    s.h.f.fire("session_shutdown", {}, s.ctx);
+    await flush();
+    assert.equal(ended, true, "the waiter for the next end is released");
+    s.h.router.quota.view("anthropic");
+    s.h.router.quota.waits();
+    s.h.router.quota.detect();
+    s.h.router.quota.waiting("s-k2");
+    assert.equal(q.fns.size, 0, "nothing subscribes after the shutdown");
+    q.emit({ ...base, type: "skip", sessionId: "s-x", reason: "no-reset" });
+    assert.deepEqual(s.quota(), []);
+    s.h.f.fire("session_start", { reason: "new" }, s.ctx);
+    assert.equal(q.fns.size, 1, "the next session start subscribes again");
+  } finally { reset(); }
+});

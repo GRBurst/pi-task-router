@@ -475,6 +475,7 @@ export function install(pi: PiLike, deps: Deps) {
   // the first local-first start or switch, as the main's hold (AC-N3: the default mode's hooks stay)
   let quotaOn = false;
   const attachQuota = (): void => {
+    quota.open(); // rv-lf9 m2: a start (or a switch) ends a shutdown's close
     quota.detect(); // Q-2 (LF9.T4, D121): quota-wait v1 now, else again at before_agent_start and at each view
     if (quotaOn) return;
     quotaOn = true;
