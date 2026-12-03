@@ -425,14 +425,16 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     const why = refusal({ isMain, state: rec?.state, dirty: false, behind: false });
     return blockedOf(refuse(why ?? "no-worktree", { ...x, fixer: rec?.fixer ?? "" }));
   }
-  const commit = await git.sha(wt.dir, "HEAD");
-  if (commit === undefined) return gitError(`cannot read HEAD of ${wt.dir}`);
-  // ── 2 refuse ──
-  const why = refusal({ isMain, state: rec?.state, dirty: await git.dirty(wt.dir), behind: !(await git.isAncestor(repo, target.sha, commit)) });
-  if (why) return blockedOf(refuse(why, { ...x, worktree: wt.dir, fixer: rec?.fixer ?? "" }, commit));
-  // review M1 (D65): a node with a started child not merged yet is blocked by it (no reason of its own: the closed lists, R14)
+  const tip = await git.sha(wt.dir, "HEAD");
+  if (tip === undefined) return gitError(`cannot read HEAD of ${wt.dir}`);
+  let commit: string = tip; // MQ-2: the rebased commit after the rebase
   const self = p.nodes && nodeOfBranch(p.nodes.tree.tree(), branch), open = self ? openChildren(self) : [];
   const lf = self?.profile === "local-first"; // the local-first gate (LF5, LF6): no size refusal, the reviewer by class and size
+  // ── 2 refuse ── (MQ-2: a local-first node behind its target is rebased below, after the cheap refusals, not refused)
+  const behind = !(await git.isAncestor(repo, target.sha, commit)), rebase = lf && behind && git.rebase !== undefined;
+  const why = refusal({ isMain, state: rec?.state, dirty: await git.dirty(wt.dir), behind: behind && !rebase });
+  if (why) return blockedOf(refuse(why, { ...x, worktree: wt.dir, fixer: rec?.fixer ?? "" }, commit));
+  // review M1 (D65): a node with a started child not merged yet is blocked by it (no reason of its own: the closed lists, R14)
   // CON-7 (LF8.T12): a node its ladder stopped takes no further contact: its merge is refused before the checks and the review
   const stopped = (n: Node | undefined): MergeResult | undefined => n?.ladder.includes("stop")
     ? { ...refuse("blocked", x, commit), detail: `${branch} is blocked: the ladder stopped node ${n.id} (${n.ladder.join(", ")}); decide with the user how to go on` }
@@ -450,6 +452,21 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     if (there && await git.dirty(there.dir)) {
       return target.parent ? refuse("dirty", { ...x, worktree: there.dir }, commit) : refuse("main-dirty", { checkout: there.dir }, commit);
     }
+  }
+  // MQ-2 (LF11.T4; S45): the rebase onto the target's tip, in the node's worktree; a new commit and tree are reviewed again (the
+  // approval is keyed by both). A conflict is aborted and refused (`conflict`).
+  let rebased = false;
+  if (rebase) {
+    const rb = await git.rebase!(wt.dir, target.sha);
+    if (!rb.ok) {
+      await git.rebaseAbort?.(wt.dir);
+      return rb.conflicts.length ? refuse("conflict", { ...x, paths: rb.conflicts.join(", ") }, commit)
+        : gitError(`cannot rebase ${branch} onto ${target.name}: ${rb.err}`, commit);
+    }
+    const now = await git.sha(wt.dir, "HEAD");
+    if (now === undefined) return gitError(`cannot read HEAD of ${wt.dir}`);
+    commit = now;
+    rebased = true;
   }
   // ── plan-bound (L7): the plan at the commit has the approved skeleton ──
   let bound: Bound | undefined;
@@ -598,7 +615,7 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     const out = await p.overseer.run({ role: "merge", input: text, onAttempt: (a) => { tried = a; }, cwd: p.branches.facts.mainCheckout.get(repo) ?? repo, worktree: wt.dir,
       submit: verdictSubmit(new Set(paths)), commit, branch, signal: p.signal, ...(overCap && { overCap }),
       ...(Object.keys(drawn).length > 0 && { arms: armsToLines(drawn) }), ...(lf && { retryTransient: true }), ...(choice && { choice }),
-      ...(line && { line: since === undefined ? line : { ...line, rereview: true } }) });
+      ...(line && { line: since === undefined && !(rebased && last !== undefined) ? line : { ...line, rereview: true } }) });
     // CON-2 (LF8.T3): a local-first review is a counted contact on its node; a verdict carries the reviewed commit into the tree
     if (counted && (out.ok || tried !== undefined)) {
       createContacts(p.nodes!.tree, p.nodes!.log).record({ node: self!.id, kind: "review", shape: "bounded", ...counted, round,

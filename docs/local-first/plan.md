@@ -1685,10 +1685,17 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - Files: `core/local/mqueue.ts` (new); test `lf-mqueue` (new) "MQ-1".
 - RED: property over random interleavings of acquire/release/abort across 3 targets: ≤ 1 holder per target; FIFO per target; an aborted waiter never becomes holder.
 
-#### LF11.T2 Persisted waiters (MQ-4) `[ ] todo`
+#### LF11.T2 Persisted waiters (MQ-4) `[x] done`
 - Files: `core/local/mqueue.ts`, `core/shell.ts` (restore); test `lf-mqueue` "MQ-4".
 - RED: entries replayed after a resume → the same waiters in order; a holder recorded without `release` → released at `session_start` (one `mqueue` line `outcome: "aborted"`).
 - GREEN: `MQUEUE_TYPE = "task-router/mqueue"` exported.
+- As built (D118): `createMergeQueue({append, now})` writes one entry per change (`enqueue` on a wait, `acquire` on a
+  grant, `release`, `leave` on a waiter's abort); `restore(branch, live)` replays them, writes a `release` for each
+  stale holder (a second restore finds the lock free) and returns them (`{target, node, waitMs}`); the waiters come back
+  as dormant reservations (`snapshot().dormant`), dropped with a `leave` entry when `live` denies their node (the
+  shell: absent from the tree, merged or abandoned). The shell restores after the tree and writes the `mqueue` lines
+  (`log.mqueue`); the queue is on the shell's return (`mqueue`) for T5. A node abandoned during the session keeps its
+  dormant reservation until the next restore (it blocks nobody).
 
 #### LF11.T3 `mqueue` builder (MQ-5 a) `[x] done`
 - Files: `core/outcome.ts`; test `lf-outcome` "mqueue".
@@ -1700,9 +1707,18 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   `ENUMS_V2["mqueue.outcome"]` = the spec's five + D119's `revise`, `refused`, `error`; `reasonText` gains the two
   reasons' texts (pinned in `local-merge-refuse`); `docs/outcome-log.md` gains the `mqueue` row. No writer yet (T5, T7).
 
-#### LF11.T4 Rebase and re-review (MQ-2) `[ ] todo`
+#### LF11.T4 Rebase and re-review (MQ-2) `[x] done`
 - Files: `core/local/merge.ts`, `core/local/gitcmd.ts` (`rebase`, `rebaseAbort` ports); test `lf-mqueue-git` (new) "MQ-2".
 - RED: real git: the parent moved after an approval → rebase → new tree → a second review (`rereview: true`); parent unchanged → the approval reused (no ticket).
+- As built: the ports are on the git port `core/local/git.ts` (`gitcmd.ts` is the command classifier), optional like
+  `rootCommit`: `rebase(dir, onto)` (`git rebase -q onto`; a failure returns the unmerged paths) and `rebaseAbort(dir)`.
+  A local-first node behind its target is no longer refused `behind`: after the cheap refusals (stopped, open children,
+  REV-8's dirty target) it is rebased in its worktree onto the target's tip, and the pipeline goes on with the rebased
+  commit; a conflict is aborted and refused `conflict` (T6 adds the fix). The review line has `rereview: true` for a
+  rebased node reviewed before (`node.reviewed`), as for CON-1's re-review. The approval key is unchanged (`commit`,
+  `tree`). Test change: `lf-merge-target` "TREE-7 second sibling behind" keeps the `behind` text through a git port
+  without `rebase`, then the sibling is rebased and merged. The parent moves in the test while the first review runs
+  (as a sibling's merge would before T5's lock), so the approval stands and the ff fails.
 
 #### LF11.T5 The queue in `request_merge` (MQ-1 b) `[ ] todo`
 - Files: `core/local/merge.ts`; test `lf-mqueue-git` "MQ-1 ff".

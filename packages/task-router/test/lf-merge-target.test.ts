@@ -196,14 +196,22 @@ test("TREE-7 open children", async () => {
 });
 
 test("TREE-7 second sibling behind", async () => {
-  // review M2: the second sibling is behind its parent after the first merged; the text names the parent, not main
+  // review M2: the second sibling is behind its parent after the first merged; the text names the parent, not main (a git port
+  // without a rebase); MQ-2 (LF11.T4): with one, the sibling is rebased onto its parent's tip and merged
   const x = nodeRig();
   const { root, form, docs } = await twoKids(x);
   assert.equal((await x.merge({ branch: form.branch })).status, "merged");
+  const git = x.ports.git, formTip = x.r.git(["rev-parse", root.branch]);
+  x.ports.git = { ...git, rebase: undefined };
   const r = await x.merge({ branch: docs.branch });
   assert.deepEqual([r.status, r.reason], ["refused", "behind"], r.detail);
   assert.equal(r.detail, reasonText("behind", { main: root.branch }));
   assert.ok(r.detail.startsWith(`${root.branch} is not an ancestor`), r.detail);
+  x.ports.git = git;
+  const m = await x.merge({ branch: docs.branch });
+  assert.equal(m.status, "merged", m.detail);
+  assert.equal(x.r.git(["rev-parse", `${m.commit}~1`]), formTip);
+  assert.equal(x.r.git(["rev-parse", root.branch]), m.commit);
 });
 
 test("TREE-14", async () => {
