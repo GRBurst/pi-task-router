@@ -63,7 +63,7 @@ a coordinator whose local children do the work, one fresh child per package;
 its mechanism arrives over the next releases, so it is a preview: before 0.5.0
 it needs `"localFirst": {"experimental": true}`. It also needs the actor's
 request hooks (spawn policy API 3; "Hard dependency", below): below them it
-is refused, or under the flag a degraded preview. Without it the settings check
+is refused, or under the flag a degraded preview. Without the flag the settings check
 reports `profile local-first is experimental before 0.5.0; set
 localFirst.experimental` and drops the key, and `/profile local-first` answers
 with the same notice.
@@ -1257,10 +1257,15 @@ with one notice per process ("task-router: local-first on the actor's spawn
 policy API 2 is a degraded preview: no child gating, budgets, breakers from
 results or contextFiles"): spawns are placed, without request hooks. At API 3
 a local placement's policy result carries the hooks, `hookTimeoutMs` =
-`localFirst.localQueue.hookTimeoutSec` × 1000, whatever its role (the router's
+`localFirst.localQueue.hookTimeoutSec` × 1000 (a number in (0, 2147483.647],
+the actor's cap; another value is reported and 600 kept), whatever its role (the router's
 own overseer reviews and fixers on a local member too); a cloud placement gets
 none, since the actor stops cache warming for a hooked child (a local model is
-never warmed). Without Nix (`pi install`), a missing
+never warmed). The hooks are decided at spawn: a failover retune that moves
+a child to the other route, or the actor's restore of a child after a restart
+(no policy call), does not change them; the local queue (LF10) therefore
+decides per request from the request's model and returns at once for a cloud
+model. Without Nix (`pi install`), a missing
 actor is reported once at `session_start` ("task-router: needs
 pi-actor-subagents with the spawn-policy API (__subagentsApi_v1), which is
 not loaded; task-router routing is off …"): no `task_verdict`, no

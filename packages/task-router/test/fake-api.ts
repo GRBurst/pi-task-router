@@ -8,7 +8,9 @@ export type ApiSpawn = { args: SpawnArgs; opts?: { by?: string; quiet?: boolean 
 /** One provider request of a child (§2.6): `sent` (the hook resolved, or none), or the hook's `timeout`/`error` (sent with the payload
  *  unchanged) or `aborted` (not sent); `payload` is the one sent, or the unchanged one. */
 export type ApiRequest = { name: string; requestId: string; outcome: "sent" | "timeout" | "error" | "aborted"; payload: unknown };
-const HOOK_TIMEOUT_MS = 600_000;
+/** The actor's `hookTimeout` (pi-setup's request-hooks patch): ≤ 0 or not finite → its default; capped at node's largest timer. */
+const hookTimeout = (ms: number | undefined): number =>
+  typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? Math.min(ms, 2_147_483_647) : 600_000;
 
 export function fakeApi(o: { ext?: boolean; policyApi?: number } = {}) {
   let policy: SpawnPolicy | undefined;
@@ -83,7 +85,7 @@ export function fakeApi(o: { ext?: boolean; policyApi?: number } = {}) {
     if (hooks.beforeRequest) {
       const ac = new AbortController(), t0 = Date.now();
       holds.set(requestId, ac);
-      const timer = setTimeout(() => ac.abort("timeout"), control.hookTimeoutMs ?? hooks.hookTimeoutMs ?? HOOK_TIMEOUT_MS);
+      const timer = setTimeout(() => ac.abort("timeout"), hookTimeout(control.hookTimeoutMs ?? hooks.hookTimeoutMs));
       const stopped = new Promise<"timeout" | "aborted">((res) =>
         ac.signal.addEventListener("abort", () => res(ac.signal.reason === "timeout" ? "timeout" : "aborted"), { once: true }));
       const call = (async () => hooks.beforeRequest!(payload, { name, model, requestId, signal: ac.signal }))()

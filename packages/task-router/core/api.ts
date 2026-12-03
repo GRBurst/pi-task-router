@@ -1,7 +1,7 @@
 // Types of the actor-subagents API (plan S6, patch api.ts) as the router sees it. Types only: erased at load time.
 // spawn-api patch (spawnPolicyApi 2, plan S16): ChildTool, SpawnResult, PolicyResult.childTools/cwd, spawn?/kill?.
 // request-hooks patch (policyApi 3): RequestInfo, PolicyResult's request hooks, contextFiles and systemPrompt, the tool_result/usage/hook
-// events, the actor `by` of pause/resume/kill (optional here: the router never reads it, its test fixtures omit it). Types only: the router wires none of it yet.
+// events, the actor `by` of pause/resume/kill (optional here: the router never reads it, its test fixtures omit it). The router wires `beforeRequest`/`hookTimeoutMs` (LF7.T2); the rest is types only.
 import type { Guard } from "./toolguard.ts";
 import type { ThinkingLevel } from "./types.ts";
 

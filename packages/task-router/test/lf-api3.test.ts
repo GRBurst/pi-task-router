@@ -63,7 +63,7 @@ test("XR-2", async () => {
   const p = await d.scout("k1");
   assert.equal(p.model, QWEN);
   assert.deepEqual([p.beforeRequest, p.hookTimeoutMs, p.afterResponse], [undefined, undefined, undefined]);
-  // one notice per session: a switch back and forth tells nothing new
+  // one notice per process: a switch back and forth tells nothing new
   d.profile("cloud-first");
   d.profile("local-first");
   assert.deepEqual(d.notes.filter(([t]) => t === PREVIEW(2)).length, 1);
@@ -153,4 +153,17 @@ test("XR-2 fake API 3: held calls end per §2.6", async () => {
     { type: "usage", name: "c", requestId: "r2", input: 10, cacheRead: 0, cacheWrite: 0, output: 2 },
     { type: "tool_result", name: "c", requestId: "r2", toolName: "bash", isError: false, command: "ls" },
   ]);
+});
+
+test("XR-2 fake API 3: the timeout as the actor reads it (LF7 review M1)", async () => {
+  // ≤ 0 → 600 000 ms; above node's largest timer → capped there (node would fire a longer one after 1 ms): still held a moment later
+  const f = fakeApi({ ext: true, policyApi: 3 });
+  const held: PolicyResult = { model: "m/x", thinkingLevel: "high", beforeRequest: () => new Promise(() => {}) };
+  for (const hookTimeoutMs of [0, -1, 2 ** 31 + 5]) {
+    const p = f.request("c", { ...(held as object), hookTimeoutMs } as PolicyResult, { p: 0 });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(f.held().length, 1, String(hookTimeoutMs));
+    f.abort();
+    assert.equal((await p).outcome, "aborted", String(hookTimeoutMs));
+  }
 });

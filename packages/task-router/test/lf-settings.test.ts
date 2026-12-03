@@ -124,6 +124,20 @@ test("localFirst defaults", () => {
   assert.deepEqual(parseSettings({ localFirst: { experimental: true, tree: { maxDepth: 2 } } }).settings.localFirst.tree, { maxDepth: 2, maxChildren: 5, planLines: 150 });
 });
 
+// LF7 review M1 (spec §2.6): the actor waits `hookTimeoutSec` × 1000 ms; it reads ≤ 0 as its default and caps at node's largest
+// timer (2^31 − 1 ms), so a value outside (0, 2147483.647] is reported and the default kept.
+test("localQueue.hookTimeoutSec", () => {
+  for (const ok of [0.5, 600, 2147483.647]) {
+    const r = parseSettings({ localFirst: { localQueue: { hookTimeoutSec: ok } } });
+    assert.deepEqual([r.settings.localFirst.localQueue.hookTimeoutSec, r.problems], [ok, []], String(ok));
+  }
+  for (const bad of [0, -5, 2147484, 1e9]) {
+    const r = parseSettings({ localFirst: { localQueue: { hookTimeoutSec: bad } } });
+    assert.deepEqual([r.settings.localFirst.localQueue.hookTimeoutSec, r.problems],
+      [600, ["localFirst.localQueue.hookTimeoutSec: must be a number in (0, 2147483.647]; default kept"]], String(bad));
+  }
+});
+
 // LF3.T2 (spec PRO-9 a, D81): before 0.5.0 local-first needs `localFirst.experimental: true`; without it the settings'
 // profile is a problem and the session is cloud-first.
 test("PRO-9", () => {

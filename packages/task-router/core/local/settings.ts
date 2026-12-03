@@ -31,6 +31,8 @@ const ENUMS: [string, readonly string[], string?][] = [
 /** Number leaves of the local sections that are ranges, not counts: path, upper bound (the lower bound 0 is exclusive). */
 const RANGES: [string, number][] = [["hints.errorSimilarity", 1], ["hints.contextPercent", 100]];
 /** Counts that may be 0: Opus never used, no steering, no resubmits, no fixer (review F11). */
+/** Node's largest timer delay (ms): the actor caps `hookTimeoutMs` there (pi-setup's request-hooks patch, `hookTimeout`). */
+export const MAX_TIMER_MS = 2_147_483_647;
 const ZERO_OK = ["overseer.budget", "overseer.steerBudget", "overseer.resubmits", "mergeGate.fixerRounds"];
 const SECTIONS = ["hints", "overseer", "mergeGate", "plans"] as const;
 const isStr = (x: unknown): x is string => typeof x === "string";
@@ -86,6 +88,9 @@ export function validateLocal(s: RouterSettings, base: RouterSettings, problems:
   if (!(pos(t.small) && pos(t.standard) && pos(t.large) && t.small <= t.standard && t.standard <= t.large)) {
     reset("localFirst.tiers", "must be positive integers with small ≤ standard ≤ large");
   }
+  // LF7 review M1 (spec §2.6): the actor waits hookTimeoutSec × 1000 ms; it reads ≤ 0 as its default and caps at node's largest timer
+  const hook = s.localFirst.localQueue.hookTimeoutSec;
+  if (!(hook > 0 && hook * 1000 <= MAX_TIMER_MS)) reset("localFirst.localQueue.hookTimeoutSec", `must be a number in (0, ${MAX_TIMER_MS / 1000}]`);
   // An overseer audits and must not write (design §3.2, P13 Q11): its tools are read-only.
   const writer = s.overseer.tools.find((t) => WRITERS.includes(t));
   if (writer !== undefined) reset("overseer.tools", `${writer} can write`);
