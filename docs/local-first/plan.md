@@ -366,7 +366,9 @@ Not reached by the checks: a real llama-server, a real actor, real provider head
   utilization; else fix D73's constant.
 - **G14 a two-level tree**: one request split into two packages, one further split; `node`/`split`/`merge`
   lines form the tree; the main branch gets one ff merge.
-- **G15 lean child**: E18 forced `lean`; the child's session shows no context files and ≤ 12 tools.
+- **G15 lean child**: E18 forced `lean`; the child's session shows no context files and ≤ 12 tools. Under `lean` a package child with
+  depth below the cap can call `submit_split` (the child tool is admitted by the tools allowlist), and its do-or-split line
+  is followed (rv-lf13 m3); the live run shows the child's tool list.
 - **G16 merge queue**: two siblings request merges into one parent in one turn; one `rereview: true`.
 - **G17 abort while held**: a local package child held in the local queue behind the main; Esc in the main,
   then `kill` of the held child: the held request never reaches llama-server (its `/slots` shows one task),
