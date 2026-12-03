@@ -1568,12 +1568,21 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   the review id or the hand-off's name) carries the `outcome`. The deny test also covers the ladder: the hand-off's step fails, `stop`.
   Consumers: PE-3 (the `quota` line's `kind: fallback` lines start to appear, `outcome` as built in T2; no new key or enum value).
 
-#### LF9.T8 Reviews wait out a quota-wait episode (REV-9 b) `[ ] todo`
+#### LF9.T8 Reviews wait out a quota-wait episode (REV-9 b) `[x] done`
 - Files: `core/local/overseer.ts`; test `lf-reviewer-gate` "REV-9 wait".
 - RED: a ticket's attempt errors while `__quotaWait_v1.waits()` lists the provider → the ticket waits for `end`, then retries; never `fallback: "error"` for it.
+- As built: `OverseerDeps.episodes` (the shell's quota state through `LocalDeps.episodes`: `waits()` and `nextEnd()`, which resolves
+  at quota-wait's next `end` event). With `retryTransient` (REV-9's flag, the local-first gate's reviews), an attempt ending in any
+  `error` (transient or not: an exhausted window's text need not match `isTransient`) while `waits()` lists its member's provider
+  waits until none is listed (re-checked at each `end` and every `EPISODE_RECHECK_MS` = 60 s; an Esc ends the run `aborted`), then
+  reruns its step on the same member: no retry spent, no `fallback`, its `attempt` one higher; a spent retry that errs during an
+  episode is not `fallback: transient`. No new line or key (the episode's `start`/`end` are T4's `quota` lines).
 
-#### LF9.T9 Docs `[ ] todo`
+#### LF9.T9 Docs `[x] done`
 - Files: `docs/task-router.md` (quota, the fallback, quota-wait as optional).
+- As built: `docs/task-router.md` "Quota (local-first)" (the readings, quota-wait as optional and its notice, Q-3, REV-9 b, the
+  fallback with the hand-off's exclusion from `maxCloud`, D124); also `docs/outcome-log.md` (the `quota` row, the v2 list, `taskId`
+  and `sessionId` notes: the line was built in T2 without its doc) and spec Q-4's row (D124, the shell test).
 
 ### LF10 — The local queue and model facts (design §5.7; gaps 21, 22)
 

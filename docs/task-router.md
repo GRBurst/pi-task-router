@@ -477,6 +477,62 @@ Every time the router asks a cloud model about a node on its own behalf is a
   the parent's merge until the parent fixes it. With E4 off (the default)
   each leaf is reviewed at its merge.
 
+### Quota (local-first)
+
+A subscription's usage windows (Anthropic's 5-hour and 7-day limits) are
+shared by the main, its children and the router's own reviews. The router
+watches them in a local-first session; the waiting itself belongs to a
+separate, optional extension, *quota-wait* (local-first spec Q-1 to Q-4,
+REV-9; design `docs/local-first/design.md` §5.6).
+
+- *Readings.* The router reads Anthropic's rate-limit headers
+  (`anthropic-ratelimit-unified-{5h,7d}-{utilization,reset,status}`) of the
+  main's responses and, through the actor's `afterResponse` hook (API 3), of
+  each child's. One reading per provider and window is kept until its reset;
+  a window `rejected` counts as exhausted. Other providers send none. A 5h or
+  7d reading crossing `localFirst.quotaFallback.q5hOpenEnded` (0.8) upward
+  writes one `quota` line `kind: threshold`.
+- *quota-wait, optional.* When pi-quota-wait (its registry
+  `globalThis.__quotaWait_v1`, version 1) is loaded, it holds a request that
+  hit an exhausted window until the window resets, and resumes it. The
+  router reads its registry lazily (at each local-first main's
+  `before_agent_start`) and logs each wait's `start`, `end` and `skip` as
+  `quota` lines (`source: quota-wait`). A child loads quota-wait only when
+  the actor's `childExtensions` lists it. Without it (or another version),
+  the first local-first main of the process gets one notice and the
+  fallback below is on.
+- *A waiting child is not stuck.* While quota-wait lists a package child's
+  session as waiting, the child's breakers count nothing and trip nothing
+  (its held turns are the quota's), and its node's ladder takes no step
+  (`wait`: no hand-off, no stop, no message to the main). Another session's
+  wait (the main's) holds nothing.
+- *Reviews wait out an episode.* A local-first gate review whose attempt
+  fails while quota-wait waits on the reviewer's provider waits until no
+  wait is listed (each `end`, re-checked every 60 s; an Esc ends it), then
+  runs the same step again: no retry spent, no fallback member.
+- *The fallback (without quota-wait).* Each overseer attempt on a cloud
+  member (leaf and integration reviews, plan reviews, spot-checks,
+  correctives, steers) first asks the fallback rule, with the provider's
+  readings:
+  - at most `quotaFallback.maxCloud` (2) of them run at once; the next
+    waits for one to end, first come first served;
+  - a window exhausted (≥ 1): an elevated review waits until the reading
+    resets (re-checked every 60 s); a standard review drops one reviewer
+    tier of `localFirst.reviewers` (Opus → Sonnet → Haiku). Its `review`
+    line names the reviewer that ran and keeps the review's E3 arm;
+  - the 5h window at `q5hOpenEnded` or above: no open-ended contact. The
+    ladder's hand-off is the one: it is refused (unless its node's card
+    claims a `t2` trigger), its step cannot run and the ladder stops the
+    node (the main is told). The hand-off asks only at its start and
+    never counts toward `maxCloud`: it lives until it is killed, so a slot
+    it held would hold every review.
+  Each contact the rule does not let go writes one `quota` line
+  `kind: fallback` with its `outcome` (`queue`, `deny`, `wait`,
+  `downgrade`); its `taskId` is the attempt's review id or the hand-off's
+  name. With quota-wait the rule lets every contact go.
+- *Settings.* `localFirst.quotaFallback = { maxCloud, q5hOpenEnded }`; a
+  cloud-first session reads no header and writes no `quota` line.
+
 ## Local mode
 
 The milestones L1–L7 below, then a reference (switch, settings, tools, session
