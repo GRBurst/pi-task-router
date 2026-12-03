@@ -41,6 +41,9 @@ test("LOC-1 thinking levels as pi offers them (getSupportedThinkingLevels)", () 
   assert.deepEqual(levels({ contextWindow: 1, reasoning: true }), ["off", "minimal", "low", "medium", "high"], "xhigh and max are opt-in");
   assert.deepEqual(levels({ contextWindow: 1, reasoning: true, thinkingLevelMap: { off: null, xhigh: "xhigh", max: "max" } }),
     ["minimal", "low", "medium", "high", "xhigh", "max"]);
+  // rv-lf10 n4 (pi's models.md): `xhigh` and `max` are offered "only when the map gives them a string"
+  assert.deepEqual(levels({ contextWindow: 1, reasoning: true, thinkingLevelMap: { xhigh: 1, max: true } }), ["off", "minimal", "low", "medium", "high"],
+    "a non-string value opts in nothing");
 });
 
 test("LOC-1 a registry entry's unusable field falls back to the member's, field by field", () => {

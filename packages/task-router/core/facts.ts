@@ -15,11 +15,11 @@ export type ModelFacts = { source: "registry" | "member"; contextWindow: number;
 const positive = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x) && x > 0;
 
 /** pi's `getSupportedThinkingLevels` (pi 1.4): no reasoning → `off`; else every level the map does not hide (`null`), `xhigh` and
- *  `max` only when the map gives them a value (opt-in). */
+ *  `max` only when the map gives them a string (opt-in; pi's models.md, review rv-lf10 n4). */
 const levelsOf = (m: RegistryModel): ThinkingLevel[] => {
   if (m.reasoning !== true) return ["off"];
   const map = m.thinkingLevelMap ?? {};
-  return EFFORTS.filter((l) => map[l] !== null && (l !== "xhigh" && l !== "max" || map[l] !== undefined));
+  return EFFORTS.filter((l) => map[l] !== null && (l !== "xhigh" && l !== "max" || typeof map[l] === "string"));
 };
 
 /** The registry's model for a reference `provider/id` (split at its first slash, as pi's `--model`), or none. */
