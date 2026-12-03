@@ -9,7 +9,8 @@ import type { ChainStore } from "../core/chainstore.ts";
 import { T0_ALL, card, harness, provideSkills } from "./harness.ts";
 import { seeded } from "./rand.ts";
 import { assign } from "../core/strategy/arms.ts";
-import { defaults } from "../core/settings.ts";
+import { defaults, parseSettings } from "../core/settings.ts";
+import { createArmStore } from "../core/armstore.ts";
 import type { Card, T2 } from "../core/types.ts";
 import { ROUTER_VERSION, atLeast } from "../core/settings.ts";
 import { verifyT0 } from "../core/verify.ts";
@@ -155,6 +156,26 @@ test("MEAS-2 resume: a session started under 0.4.0 stays v1 when resumed under 0
     assert.ok(first.sessions()[0]!.localMembers !== undefined, id);
     assert.equal(again.h.router.arms.version(), "0.4.0", id);
   }
+});
+
+// ---- LF20 review M6 (D104 amended): router main may be deployed before its 0.5.0 release, so the 0.5 default share is E0 v2's only.
+// An unset share is filled when the session's snapshot is taken, by the design that snapshot runs: 0.1 for E0 v1 (a router before
+// 0.5.0, as at 0.4.0), 0.5 for E0 v2. A share the owner set is kept in both. ----
+test("D104 default by design: an unset share snapshots 0.1 under a router before 0.5.0 (E0 v1), 0.5 from 0.5.0 (E0 v2)", () => {
+  const unset = parseSettings({}).settings.experiments, set = parseSettings({ experiments: { cloudOnlyShare: 0.3 } }).settings.experiments;
+  for (const [v, want] of [["0.4.0", 0.1], ["0.5.0", 0.5]] as const) {
+    const st = createArmStore(() => {});
+    st.start("s-m6", [], unset, v);
+    assert.equal(st.snapshot()?.cloudOnlyShare, want, `unset at ${v}`);
+    const kept = createArmStore(() => {});
+    kept.start("s-m6", [], set, v);
+    assert.equal(kept.snapshot()?.cloudOnlyShare, 0.3, `set at ${v}`);
+  }
+  // through the shell: the settings leave the share unset (an `experiments` value that is no object keeps the defaults)
+  const v1 = begin("s-m6-v1", { settings: { experiments: null } as never, routerVersion: "0.4.0" });
+  assert.deepEqual(v1.sessions().map((l) => ["localMembers" in l, l.cloudOnlyShare]), [[true, 0.1]]);
+  const v2s = begin("s-m6-v2", { settings: { experiments: null } as never, routerVersion: V2 });
+  assert.deepEqual(v2s.sessions().map((l) => ["localMembers" in l, l.cloudOnlyShare]), [[false, 0.5]]);
 });
 
 // ---- T6a: a triggered spawn drawn cloud-only runs on the cloud table (MEAS-7); one drawn as-used runs as today (NR-1) ----

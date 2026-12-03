@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { T0_ALL, accepted, card, harness, provideSkills } from "./harness.ts";
 import { seeded } from "./rand.ts";
-import { defaults, parseSettings } from "../core/settings.ts";
+import { defaultShare, defaults, parseSettings } from "../core/settings.ts";
 import { profileFor } from "../core/profile.ts";
 import type { Card, T2 } from "../core/types.ts";
 import { assign } from "../core/strategy/arms.ts";
@@ -430,12 +430,13 @@ test("MEAS-4 a triggered spawn refused at the selection writes no spawn line", a
 });
 
 // LF20.T5b (E0 v2, RND-5 extended, D104): the 0.5 default reaches only sessions first started under 0.5.0. A session whose snapshot a
-// 0.4.0 router wrote at s = 0.1, resumed by a 0.5.0 router whose settings leave the share to the default, draws E0 from its snapshot:
-// each id's level is the snapshot's draw and the cloud-only frequency stays 0.1 (±2 %; 3 000 ids keep the case fast, 2 % > 4σ).
+// 0.4.0 router wrote at s = 0.1, resumed by a 0.5.0 router whose settings carry the share a new session of it takes (0.5), draws E0
+// from its snapshot: each id's level is the snapshot's draw and the cloud-only frequency stays 0.1 (±2 % ≈ 3.6σ over 3 000 ids, which
+// keep the case fast; the ids are fixed, so the case is deterministic).
 test("RND-5 v1 share", () => {
   const dir = mkdtempSync(join(tmpdir(), "task-router-rnd5-")); // one outcome file for every session, read once
-  const N = 3000, fresh = parseSettings({}).settings;
-  assert.equal(fresh.experiments.cloudOnlyShare, defaults().experiments.cloudOnlyShare, "the resumed process runs on the default share");
+  const N = 3000, fresh = parseSettings({ experiments: { cloudOnlyShare: defaultShare("0.5.0") } }).settings;
+  assert.equal(fresh.experiments.cloudOnlyShare, 0.5, "the resumed process runs on the share of a new E0 v2 session");
   const want: Record<string, string> = {};
   for (let i = 0; i < N; i++) {
     const id = `s-rnd5-${i}`;

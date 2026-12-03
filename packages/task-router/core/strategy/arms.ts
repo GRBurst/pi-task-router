@@ -57,7 +57,7 @@ export const FACTORS: Readonly<Record<FactorId, Factor>> = {
  *  weights. Settings have no levels; an absent `levels` reads the registry's (the release that draws). */
 export type SnapshotFactor = { enabled?: boolean; levels?: readonly string[]; weights?: readonly number[] };
 /** What a draw reads: the session's snapshot (spec §2.2) or settings of the same shape. */
-export type ExperimentsSnapshot = Omit<ExperimentsSettings, "factors"> & { factors: Record<string, SnapshotFactor> };
+export type ExperimentsSnapshot = Omit<ExperimentsSettings, "factors" | "cloudOnlyShare"> & { cloudOnlyShare: number; factors: Record<string, SnapshotFactor> };
 
 /** A factor's effective switch and weights: the snapshot's, else the registry's; E0's and E0b's from the share s: on while s > 0,
  *  weights [1 − s, s] (spec §2.8). */

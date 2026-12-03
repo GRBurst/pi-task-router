@@ -93,9 +93,10 @@ export function defaults(): Settings {
     // T5.21/T5.22: off by default; the user's Home Manager config switches them on.
     randomize: { enabled: false, share: 0.2 },
     spotCheck: { enabled: false, share: 0.1 },
-    // Local-first spec §2.1: E0 (cloud-only sessions) runs from the first release (D64); 0 turns it off. 0.5 from 0.5.0 (E0 v2,
-    // D104, owner Q1) until the E0b gate is met; a running session keeps the share of its snapshot (RND-5).
-    experiments: { seed: "task-router", cloudOnlyShare: 0.5, factors: {} },
+    // Local-first spec §2.1: E0 (cloud-only sessions) runs from the first release (D64); 0 turns it off. An unset share is filled
+    // when the session's snapshot is taken, by its design (`defaultShare`): 0.5 for E0 v2 (D104, owner Q1, until the E0b gate is
+    // met), 0.1 for E0 v1 (review M6: main may run before its 0.5.0 release); a running session keeps its snapshot's (RND-5).
+    experiments: { seed: "task-router", factors: {} },
     // Local-first spec §2.1: read only in a local-first session; `breakers.turns` follows `plans.taskTurns` unless set.
     localFirst: {
       experimental: false, startMember: "qwen-local", tiers: { small: 60, standard: 150, large: 300 }, tree: { maxDepth: 3, maxChildren: 5, planLines: 150 },
@@ -424,9 +425,13 @@ function validate(s: Settings, base: Settings, problems: string[], raw: Record<s
     s.experiments.seed = base.experiments.seed;
     problems.push("experiments.seed: must be a string; default kept");
   }
-  if ("cloudOnlyShare" in ex && !(typeof ex.cloudOnlyShare === "number" && ex.cloudOnlyShare >= 0 && ex.cloudOnlyShare <= 1)) {
-    s.experiments.cloudOnlyShare = base.experiments.cloudOnlyShare;
-    problems.push("experiments.cloudOnlyShare: must be a number from 0 to 1; default kept");
+  // the share has no code default (`defaultShare` fills it at the snapshot), so `merge` cannot carry it: it is copied here
+  if ("cloudOnlyShare" in ex) {
+    if (typeof ex.cloudOnlyShare === "number" && ex.cloudOnlyShare >= 0 && ex.cloudOnlyShare <= 1) s.experiments.cloudOnlyShare = ex.cloudOnlyShare;
+    else {
+      delete s.experiments.cloudOnlyShare; // the default: unset, filled by the session's design
+      problems.push("experiments.cloudOnlyShare: must be a number from 0 to 1; default kept");
+    }
   }
   if ("factors" in ex && !isObj(ex.factors)) {
     s.experiments.factors = structuredClone(base.experiments.factors);
@@ -462,6 +467,11 @@ export const atLeast = (version: string, from: string): boolean => {
   const i = a.findIndex((x, j) => x !== b[j]);
   return i < 0 || a[i]! > b[i]!;
 };
+
+/** The share an unset `experiments.cloudOnlyShare` takes when a session's snapshot is taken (D104 as amended by the LF20 review M6):
+ *  0.5 for an E0 v2 session (a snapshot taken by router 0.5.0 or later), else 0.1, E0 v1's default as at 0.4.0, so a router run
+ *  from main before its 0.5.0 release keeps v1 at 0.1. */
+export const defaultShare = (routerVersion: string): number => (atLeast(routerVersion, "0.5.0") ? 0.5 : 0.1);
 
 /** `experiments.factors` (spec §2.1, §2.8): known ids only (E0 and E0b run by the share), `{enabled?, weights?}` with one
  *  non-negative weight per level, not all 0; enabling a factor before its release is a problem and keeps it disabled. */

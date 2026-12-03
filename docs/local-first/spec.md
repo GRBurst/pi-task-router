@@ -60,7 +60,7 @@ Unknown keys and invalid values go to the problem list (today's rule) and take t
 | `localFirst.quotaFallback` | `{maxCloud, q5hOpenEnded}` | `{2, 0.8}` | §5.6 |
 | `localFirst.overCapBytes` | integer | `60000` | §5.3 |
 | `experiments.seed` | string | `"task-router"` | §6, §8 |
-| `experiments.cloudOnlyShare` | number in [0, 1] | `0.5` from 0.5.0 (plan D104; `0.1` before): the share of triggered task chains drawn cloud-only (E0b); in a session whose snapshot predates 0.5.0, of eligible sessions (E0, v1); 0 turns it off | §6 E0, E0b |
+| `experiments.cloudOnlyShare` | number in [0, 1] | unset: the session's snapshot fills it by its design, `0.5` for E0 v2 (plan D104), `0.1` for E0 v1 (as before 0.5.0; D104 as amended by the LF20 review M6). The share of triggered task chains drawn cloud-only (E0b); in a session whose snapshot predates 0.5.0, of eligible sessions (E0, v1); 0 turns it off | §6 E0, E0b |
 | `experiments.factors.<id>` | `{enabled?: boolean, weights?: number[]}` | every factor disabled, in every release | §6; the owner enables a factor after E0b and E1 have data; `E0` and `E0b` are ignored with a problem ("E0b runs while experiments.cloudOnlyShare is above 0; ignored") |
 
 The levels of each factor are fixed in the registry (§2.8); settings enable a factor and weight its levels,

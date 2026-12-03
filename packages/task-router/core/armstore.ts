@@ -4,6 +4,7 @@
 // session. Each factor carries its levels as well as its weights: the weights are positional.
 import { FACTORS, armsOf, assign, effective } from "./strategy/arms.ts";
 import type { ExperimentsSnapshot, FactorId, FactorUnit, Registry } from "./strategy/arms.ts";
+import { defaultShare } from "./settings.ts";
 import type { ExperimentsSettings } from "./types.ts";
 
 export const ARMS_TYPE = "task-router/arms";
@@ -37,8 +38,10 @@ export function createArmStore(append: (type: string, data: unknown) => void, fa
       ver = mine ? (typeof mine.routerVersion === "string" ? mine.routerVersion : "") : undefined;
       if (snap || !sessionId) return;
       const ids = Object.keys(factors) as FactorId[];
-      const x: ExperimentsSnapshot = { seed: settings.seed, cloudOnlyShare: settings.cloudOnlyShare, factors: Object.fromEntries(ids.map((id) => {
-        const e = effective(settings, id, factors);
+      // an unset share takes the default of the design this snapshot runs (D104, LF20 review M6): 0.5 for E0 v2, 0.1 for v1
+      const share = settings.cloudOnlyShare ?? defaultShare(routerVersion), xs = { ...settings, cloudOnlyShare: share };
+      const x: ExperimentsSnapshot = { seed: settings.seed, cloudOnlyShare: share, factors: Object.fromEntries(ids.map((id) => {
+        const e = effective(xs, id, factors);
         return [id, { enabled: e.enabled, levels: [...factors[id].levels], weights: [...e.weights] }];
       })) };
       snap = x;

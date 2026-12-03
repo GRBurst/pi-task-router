@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { draw, pick } from "../core/strategy/draw.ts";
 import { FACTORS, armsOf, assign, effective } from "../core/strategy/arms.ts";
 import { createChainStore, e0Unit } from "../core/chainstore.ts";
-import type { ExperimentsSettings } from "../core/types.ts";
+import type { ExperimentsSnapshot } from "../core/strategy/arms.ts"; // a draw reads a snapshot (its share set: D104, review M6)
 import { seeded } from "./rand.ts";
 
 const word = (rnd: (n: number) => number): string => Array.from({ length: 1 + rnd(12) }, () => "ab-_0Z\u00e9 \u0000"[rnd(9)]).join("");
@@ -88,8 +88,8 @@ test("RND-1", () => {
 });
 
 test("RND-4", () => {
-  const off: ExperimentsSettings = { seed: "task-router", cloudOnlyShare: 0, factors: {} };
-  const on: ExperimentsSettings = { ...off, factors: { E2: { enabled: true, weights: [0, 1, 0] } } };
+  const off: ExperimentsSnapshot = { seed: "task-router", cloudOnlyShare: 0, factors: {} };
+  const on: ExperimentsSnapshot = { ...off, factors: { E2: { enabled: true, weights: [0, 1, 0] } } };
   const units = Array.from({ length: 300 }, (_, i) => `s-${i}`);
   // disabled (the code default, or switched off with weights) → the first level for every unit, and in no unit's arms
   for (const x of [off, { ...off, factors: { E2: { enabled: false, weights: [0, 1, 0] } } }])
@@ -100,14 +100,14 @@ test("RND-4", () => {
   const eq = { ...off, factors: { E2: { enabled: true } } };
   assert.deepEqual(new Set(units.map((u) => assign(eq, "E2", u))), new Set(["standard", "small", "large"]));
   // a unit's arms: its kind's enabled factors, `id=level`, sorted
-  const two: ExperimentsSettings = { ...off, factors: { E2: { enabled: true, weights: [0, 1, 0] }, E4: { enabled: true, weights: [0, 1] }, E3: { enabled: true } } };
+  const two: ExperimentsSnapshot = { ...off, factors: { E2: { enabled: true, weights: [0, 1, 0] }, E4: { enabled: true, weights: [0, 1] }, E3: { enabled: true } } };
   assert.deepEqual(armsOf(two, "session", "s-1"), ["E2=small", "E4=on"]);
   assert.deepEqual(armsOf(two, "review", "r-1"), [`E3=${assign(two, "E3", "r-1")}`]);
 });
 
 test("RND-3", () => {
   // two factors drawn for the same units: their joint frequencies are the product of their marginals (the id is in the hash)
-  const x: ExperimentsSettings = { seed: "task-router", cloudOnlyShare: 0, factors: { E2: { enabled: true, weights: [1, 1, 1] }, E4: { enabled: true, weights: [1, 1] } } };
+  const x: ExperimentsSnapshot = { seed: "task-router", cloudOnlyShare: 0, factors: { E2: { enabled: true, weights: [1, 1, 1] }, E4: { enabled: true, weights: [1, 1] } } };
   const N = 20_000, joint = new Map<string, number>(), a = new Map<string, number>(), b = new Map<string, number>();
   const bump = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1);
   for (let i = 0; i < N; i++) {
@@ -124,7 +124,7 @@ test("RND-3", () => {
 // without levels (settings-shaped) takes the levels of the registry it is read with.
 test("RND-5 levels", () => {
   const snap = { seed: "task-router", cloudOnlyShare: 0, factors: { E2: { enabled: true, levels: ["small", "standard", "large"], weights: [0, 1, 0] } } };
-  for (let i = 0; i < 20; i++) assert.equal(assign(snap as ExperimentsSettings, "E2", `s-${i}`), "standard", `s-${i}`);
+  for (let i = 0; i < 20; i++) assert.equal(assign(snap as ExperimentsSnapshot, "E2", `s-${i}`), "standard", `s-${i}`);
   const moved = { ...FACTORS, E2: { ...FACTORS.E2, levels: ["small", "standard", "large"] } };
   const settingsShaped = { seed: "task-router", cloudOnlyShare: 0, factors: { E2: { enabled: true, weights: [0, 1, 0] } } };
   assert.equal(assign(settingsShaped, "E2", "s-1", moved), "standard");
@@ -135,7 +135,7 @@ test("RND-5 levels", () => {
 // share ([1 − s, s], on iff s > 0), and no unit's `armsOf` lists it: only a triggered spawn of an E0 v2 session draws it.
 test("RND-1 E0b: weights from the share; never in armsOf", () => {
   for (const s of [0, 0.1, 0.5, 1]) {
-    const x: ExperimentsSettings = { seed: "task-router", cloudOnlyShare: s, factors: { E0b: { enabled: s === 0, weights: [1, 0] } } };
+    const x: ExperimentsSnapshot = { seed: "task-router", cloudOnlyShare: s, factors: { E0b: { enabled: s === 0, weights: [1, 0] } } };
     assert.deepEqual(effective(x, "E0b"), { enabled: s > 0, weights: [1 - s, s] }, `share ${s}`);
     for (const k of ["session", "review", "child", "request", "node", "package", "ladder", "chain"] as const)
       assert.ok(!armsOf(x, k, "s-1:t1").some((a) => a.startsWith("E0b=")), `share ${s} ${k}`);
@@ -148,7 +148,7 @@ test("RND-2 E0b", () => {
   const none = createChainStore(() => undefined);
   const N = 20_000;
   for (const s of [0.1, 0.5]) {
-    const x: ExperimentsSettings = { seed: "task-router", cloudOnlyShare: s, factors: {} };
+    const x: ExperimentsSnapshot = { seed: "task-router", cloudOnlyShare: s, factors: {} };
     let cloud = 0;
     const joint = new Map<string, number>();
     for (let i = 0; i < N; i++) {

@@ -156,7 +156,8 @@ export function install(pi: PiLike, deps: Deps) {
       refuse: (r, level) => log.refuse({ ...r, sessionId: mainSid ?? "" }, [`E0b=${level}`]),
       chain: (taskId, attemptOf) => {
         const u = e0Unit(mainSid ?? "", taskId, attemptOf, chains), prior = attemptOf !== undefined ? chains.get(attemptOf)?.e0b : undefined;
-        return { u, root: rootOf(taskId, attemptOf, chains), level: assign(arms.snapshot() ?? settings.experiments, "E0b", u) as E0bLevel,
+        const x = arms.snapshot(); // an E0 v2 session always has one (D108)
+        return { u, root: rootOf(taskId, attemptOf, chains), level: (x ? assign(x, "E0b", u) : "as-used") as E0bLevel,
           ...(prior ? { prior } : {}) };
       } },
     rng: deps.rng ?? Math.random, home: deps.home ?? homedir(),
@@ -325,7 +326,7 @@ export function install(pi: PiLike, deps: Deps) {
     // The experiments snapshot (RND-5), read by every draw of the session: a main session with an id only, and not in legacy
     // local mode, which draws nothing and keeps its entries (NR-7).
     arms.start(local ? undefined : sid, branch, settings.experiments, routerVersion);
-    const x = arms.snapshot() ?? settings.experiments;
+    const x = arms.snapshot() ?? { ...settings.experiments, cloudOnlyShare: 0 }; // no snapshot: no E0 (legacy local mode draws none)
     const eligible = settings.routing && active && enabled(settings.models).some((m) => m.route !== "local");
     // E0 v2 (D99, D108): a snapshot taken before 0.5.0 keeps E0 v1 (drawn here, per session); from 0.5.0 E0b draws per triggered task
     // chain at its spawns (the policy); without a snapshot or with an unparsable version, no E0 at all.

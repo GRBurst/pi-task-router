@@ -128,7 +128,9 @@ export type RouterSettings = {
  *  factors' switches and weights (`factors`: known ids only, validated against the registry, `core/strategy/arms.ts`). */
 export type ExperimentsSettings = {
   seed: string;
-  cloudOnlyShare: number;
+  /** Unset = the default of the design the session runs, filled when its snapshot is taken (`defaultShare`, D104 as amended by the
+   *  LF20 review M6): 0.1 for E0 v1, 0.5 for E0 v2. */
+  cloudOnlyShare?: number;
   factors: Record<string, { enabled?: boolean; weights?: number[] }>;
 };
 

@@ -981,7 +981,7 @@ could set `routing`, `verifyGate`, `autoEscalate`, `freshOnCold` and
 | Key | Default | Unit, values | Effect |
 |---|---|---|---|
 | `experiments.seed` | `"task-router"` | string | the draws' seed |
-| `experiments.cloudOnlyShare` | 0.5 (0.1 before 0.5.0) | share of triggered task chains drawn cloud-only (E0b); in a session first started before 0.5.0, of cloud-first sessions (E0 v1); [0, 1] | the cloud-only arm; 0 turns E0 and E0b off. The default is 0.5 until the owner's gate (≥ 30 E0b units per arm) is met; lowering it afterwards is the owner's settings change |
+| `experiments.cloudOnlyShare` | unset: 0.5 for an E0 v2 session, 0.1 for E0 v1 (the session's snapshot fills it) | share of triggered task chains drawn cloud-only (E0b); in a session first started before 0.5.0, of cloud-first sessions (E0 v1); [0, 1] | the cloud-only arm; 0 turns E0 and E0b off. The default is 0.5 until the owner's gate (≥ 30 E0b units per arm) is met; lowering it afterwards is the owner's settings change |
 | `experiments.factors.<id>` | none: every factor off | `{enabled?: boolean, weights?: number[]}` | switches a factor of the registry on and weights its levels |
 
 **Factors.** The registry `FACTORS` (`packages/task-router/core/strategy/arms.ts`)
@@ -1117,7 +1117,7 @@ is up and the same plan without the local members succeeds: the `triggered`
 of its `spawn` line (below), computed the same way whatever the arm. A
 triggered spawn in a cloud-first profile draws its chain's level from the
 seed and the unit: `cloud-only` with probability `cloudOnlyShare`, else
-`as-used`. The share defaults to 0.5 from 0.5.0 (until the owner's gate is
+`as-used`. An unset share is 0.5 in an E0 v2 session (until the owner's gate is
 met); `"experiments": {"cloudOnlyShare": 0}` turns E0b off for new sessions.
 A chain drawn `cloud-only` is planned again on the table without the local
 members, with the as-used plan's random draws replayed, so the two plans
@@ -1149,10 +1149,11 @@ remains (the analysis clusters by main session).
 `session_start`, while the snapshot's `cloudOnlyShare` is above 0, the
 router draws the session's arm through the registry from the seed and the
 session id: `cloud-only` with probability `cloudOnlyShare`, else `as-used`.
-The share defaulted to 0.1 before 0.5.0, so a default install wrote a
-`session` line per session and routed one session in ten to cloud members
-only; with the share at 0 there is no draw, no `session` line, routing as
-before. A session resumed from before
+An unset share is 0.1 for a v1 session (also under a router built from main
+before its 0.5.0 release), so a default install writes a `session` line per
+session and routes one session in ten to cloud members only; with the share
+at 0 there is no draw, no `session` line, routing as before.
+A session resumed from before
 keeps the share of its snapshot ("The snapshot"): it stays cloud-only or
 as-used, and keeps writing its `session` line, whatever the settings say. In a `cloud-only` session
 the router routes no spawn to a `route: "local"` member: the plan, the
