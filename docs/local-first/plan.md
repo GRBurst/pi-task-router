@@ -290,7 +290,7 @@ factors with `enabled` by settings.
 | `lf-batching` | an elevated leaf batched | CON-9 | [ ] |
 | `lf-quota` / `-shell` | the notice repeats per session | Q-2 | [ ] |
 | `lf-facts` | the member copy wins over the registry | LOC-1 | [x] |
-| `lf-serving` | a global `fetch` used | NR-5 | [ ] |
+| `lf-serving` | a global `fetch` used | NR-5 | [x] |
 | `lf-lqueue` | the affinity extends to another session | LOC-6 (no two holders) | [x] |
 | `lf-mqueue` / `-git` / `-shell` | the lock released before the ff | MQ-1 interleaving property | [ ] |
 | `lf-integration` | only the parent's check runs | TREE-8 | [ ] |
@@ -1435,9 +1435,15 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   registry field without a usable value keeps the member's, field by field. No reader yet: the policy's `contextFit` and the
   context guard keep the member copy until a consumer (LF12's budget field, X36) reads the facts with a session's registry.
 
-#### LF10.T2 Serving facts (LOC-8, NR-5) `[ ] todo`
+#### LF10.T2 Serving facts (LOC-8, NR-5) `[x] done`
 - Files: `core/local/serving.ts` (new); test `lf-serving` (new).
 - RED: injected fake `fetch` for `http://localhost:8080/{health,props,slots}` → `{live, build, templateEndTag, slots}`, one fetch per path per session; without an injected `fetch` → `unknown`, zero calls to `globalThis.fetch` (stubbed to throw).
+- As built: `createServing({fetch?, url, timeoutMs?}) → {facts(), reset()}`; `live` = `/health` 200; `build` = the number of
+  `/props` `build_info` ("b<build>-<commit>", llama-server's README); `templateEndTag` = the first of `THINK_END_TAGS`
+  (`</think>`, design §5.7's qwen3.8 template) in `/props` `chat_template`; `slots` = the length of `/slots`' array; a field the
+  server does not give (down, 501 `--no-slots`, a malformed body) is absent. The three paths are read in parallel, each once until
+  `reset` (a session's start). No reader yet: the shell passes `deps.fetch` (none from `index.ts` today), so the consumer (LF12.T2's
+  `budgetSupported`, LF18.T6) decides whether `index.ts` injects pi's `fetch`.
 
 #### LF10.T3 The queue, pure (LOC-6 a) `[x] done`
 - Files: `core/local/lqueue.ts` (new); test `lf-lqueue` (new) "LOC-6".
