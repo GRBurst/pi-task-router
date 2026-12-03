@@ -33,8 +33,8 @@ export interface ClassifyContext {
 }
 /** The classifier's result: the class, whether the change is inert-like (CLS-4), every proxy that fired (`classBy`). */
 export interface Classification { cls: RiskClass; inertLike: boolean; why: string[] }
-/** What a node's contact points read (S49, S50). */
-export interface NodeFacts { depth: number; kind: NodeKind; children: number; cls: RiskClass }
+/** What a node's contact points read (S49, S50); `lines`: the combined diff's size (added + deleted, `target..node tip`), read where the node has merged children (S45, S50). */
+export interface NodeFacts { depth: number; kind: NodeKind; children: number; cls: RiskClass; lines: number }
 export type LadderStep = "retry-xhigh" | "split" | "corrective" | "handoff" | "steer" | "stop";
 export interface LadderState { effort: "xhigh" | "medium"; taken: readonly LadderStep[]; mergedChildren: number; state: string; depth: number; maxDepth: number; quotaWait: boolean }
 /** A child node's breaker counters (S42) and their limits. */

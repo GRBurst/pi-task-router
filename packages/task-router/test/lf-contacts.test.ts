@@ -7,6 +7,8 @@ import assert from "node:assert/strict";
 import { INTEGRATION_LINES, points } from "../core/strategy/points.ts";
 import type { Arms, RiskClass } from "../core/strategy/types.ts";
 import { FACTORS } from "../core/strategy/arms.ts";
+import { localFirst } from "../core/strategy/local-first.ts";
+import { defaults } from "../core/settings.ts";
 import { seeded } from "./rand.ts";
 
 type Facts = Parameters<typeof points>[0];
@@ -68,5 +70,12 @@ test("CON-3 property: the points as the spec's row says", () => {
       integrationReview: a.E8 === "on" && (n.lines > 150 || n.cls === "elevated"),
       rounds: Number(a.E10),
     }, JSON.stringify({ n, a }));
+  }
+});
+
+test("CON-3 the composition's points (localFirst, D92)", () => {
+  const s = localFirst(defaults());
+  for (const n of [node(), node({ children: 2 }), node({ depth: 1, cls: "elevated", lines: 151 })]) {
+    for (const a of [{}, { E7: "off", E9: "off" }, { E8: "off", E10: "1" }] as Arms[]) assert.deepEqual(s.points(n, a), points(n, a));
   }
 });

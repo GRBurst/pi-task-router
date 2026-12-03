@@ -10,13 +10,10 @@ import type { Arms, NodeFacts } from "./types.ts";
 /** Design §5.5: an integration whose combined diff exceeds this many lines (added + deleted) is reviewed (E8 on). */
 export const INTEGRATION_LINES = 150;
 
-/** `lines`: the combined diff's size (`target..node tip`, S50); read only where the node has merged children (S45). */
-export type PointFacts = NodeFacts & { lines: number };
-
 const on = (level: string | undefined): boolean => level !== "off";
 const rounds = (level: string | undefined): number => (level === "1" ? 1 : 2);
 
-export function points(n: PointFacts, a: Arms): { planReview: boolean; integrationReview: boolean; rounds: number } {
+export function points(n: NodeFacts, a: Arms): { planReview: boolean; integrationReview: boolean; rounds: number } {
   const elevated = n.cls === "elevated";
   return {
     planReview: (n.children > 1 || elevated) && ((n.depth === 0 && on(a.E7)) || on(a.E9)),
