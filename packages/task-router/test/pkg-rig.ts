@@ -17,11 +17,11 @@ export async function rig(raw: Record<string, unknown> = {}, o: { servingFetch?:
   const r = tempRepo();
   const git = createGit(gitRunner("git", r.env));
   const full = { experiments: { cloudOnlyShare: 0 }, profile: "local-first", localFirst: { experimental: true }, ...raw };
-  const notes: string[] = [];
+  const notes: string[] = [], usage = { tokens: 1000, percent: 10 };
   const h = harness({ apiExt: true, policyApi: 3, extra: { git, settings: parseSettings(full, "9.9.9").settings, argv: ["--model"],
     ...(o.servingFetch !== undefined && { servingFetch: o.servingFetch }) } as never });
   provideSkills(h, ["tdd-implementation-planner", "code-reviewer"]);
-  const ctx = { hasUI: true, cwd: r.dir, ui: { notify: (t: string) => notes.push(t), setStatus: () => {} }, ...(o.registry !== undefined && { modelRegistry: o.registry }),
+  const ctx: Record<string, unknown> = { hasUI: true, cwd: r.dir, getContextUsage: () => usage, ui: { notify: (t: string) => notes.push(t), setStatus: () => {} }, ...(o.registry !== undefined && { modelRegistry: o.registry }),
     sessionManager: { getSessionId: () => "s-main", getBranch: () => [] } };
   h.f.fire("session_start", { reason: "startup" }, ctx);
   const call = async (tool: string, params: Record<string, unknown>) => (await h.f.callTool(tool, params, ctx)) as { isError?: boolean; content: { text: string }[] };
@@ -34,5 +34,15 @@ export async function rig(raw: Record<string, unknown> = {}, o: { servingFetch?:
     const p = accepted(await h.a.spawn({ name, task: card({ kind: "implement", files: ["src/form/a.ts"], package: "auth.form" } as never) } as never)) as Placed;
     return p;
   };
-  return { h, r, ctx, notes, call, pkg };
+  /** The main session's tool call and its result (pi fires both; the hints annotate the result): the result's extra content blocks. */
+  let n = 0;
+  const pair = (toolName = "read", input: unknown = { path: "a.ts" }): string[] => {
+    const id = `tc${++n}`;
+    h.f.fire("tool_call", { toolName, toolCallId: id, input }, ctx);
+    const out = h.f.fire("tool_result", { toolName, toolCallId: id, input, content: [{ type: "text", text: "ok" }], isError: false }, ctx).find((x) => x !== undefined) as
+      { content: { type: string; text: string }[] } | undefined;
+    return (out?.content ?? []).slice(1).map((c) => c.text);
+  };
+  const hints = () => h.lines().filter((l) => l.event === "hint" && l.taskId === "main").map((l) => [l.trip, l.stage, l.count]);
+  return { h, r, ctx, notes, call, pkg, usage, pair, hints };
 }

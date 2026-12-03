@@ -20,7 +20,7 @@ import type { NodeDeps, RouterTool } from "./branchtool.ts";
 import { createGit, gitRunner } from "./git.ts";
 import { type PolicyGit, policyGit } from "./policyfile.ts";
 import type { Git } from "./git.ts";
-import { block, createHintEngine } from "./hints.ts";
+import { block, createHintEngine, mainSoftText } from "./hints.ts";
 import { createChildSizes, createSizeHints, sizeBlock } from "./sizehints.ts";
 import type { Delivery } from "./hints.ts";
 import { activeSet, componentOn, isLocal } from "./mode.ts";
@@ -449,8 +449,15 @@ export function installLocal(pi: Pi, d: LocalDeps) {
       } while (again);
     })().catch(() => undefined).finally(() => { sizing = undefined; });
   };
+  /** LOC-5 (LF12.T6): the session is local-first now: its main's context values are the strategy's (E14), not `hints.contextSoftTokens`
+   *  (the legacy local mode keeps that). */
+  const lfMain = (): boolean => !!d.nodes && d.nodes.localFirst();
+  const context = () => d.nodes!.strategy.context(d.nodes!.arms());
+  /** The main's `context-soft` hint in a local-first session names no fold (the router names it, LOC-5 c). */
+  const lfSoft = (ds: Delivery[]): Delivery[] =>
+    lfMain() ? ds.map((x) => (x.trip === "context-soft" && x.stage === "hint" ? { ...x, text: mainSoftText(context().mainSoft) } : x)) : ds;
   const soft = (ctx: any): Trip[] => {
-    const r = contextSoft(armed, ctx?.getContextUsage?.()?.tokens, h);
+    const r = contextSoft(armed, ctx?.getContextUsage?.()?.tokens, lfMain() ? { ...h, contextSoftTokens: context().mainSoft } : h);
     armed = r.armed;
     return r.fire ? ["context-soft"] : [];
   };
@@ -492,7 +499,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
       if (trips.includes("risky-path") && r.path !== undefined) seen.add(r.path); // once per path
     }
     trips.push(...soft(ctx));
-    out.push(...engine.detected(trips, call));
+    out.push(...lfSoft(engine.detected(trips, call)));
     if (!out.length && !sizes.length) return undefined;
     const cwd = ctx?.cwd ?? process.cwd(), blocks: string[] = [...sizes];
     for (const x of out) {
@@ -517,7 +524,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
       stall = st.stall;
       progressed = false;
       const trips = [...soft(ctx), ...(st.fire ? ["context-stall" as const] : [])];
-      if (trips.length) queue.push(...engine.detected(trips, call));
+      if (trips.length) queue.push(...lfSoft(engine.detected(trips, call)));
     });
     return undefined;
   };

@@ -1663,9 +1663,15 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   (`kLabel`: 98304 → "96k", 65536 → "64k"; the legacy 32000 stays "32k"). Test `lf-context` "LOC-5 context(arms)", "LOC-5 child soft …" (new
   `test/pkg-rig.ts`: a local-first session at API 3 with a package node; `lf-thinking` uses it too).
 
-#### LF12.T6 The main's soft hint (LOC-5 b) `[ ] todo`
+#### LF12.T6 The main's soft hint (LOC-5 b) `[x] done`
 - Files: `core/local/install.ts`; test `lf-context` "main soft".
 - RED: local-first main → hint at 96k (not `hints.contextSoftTokens` 32000, which legacy local mode keeps).
+- As built: `install.ts` `soft()` reads the limit from the strategy (`context(arms).mainSoft`, E14m: 96k, or 64k) while the session is
+  local-first (`d.nodes.localFirst()`), else `hints.contextSoftTokens` (legacy local mode, unchanged text and value). decision (lf12, spec
+  silent): the local-first main's `context-soft` text names no fold ("Context is above 96k tokens. Finish the package in hand; the router
+  names the point to fold.", `mainSoftText`): the legacy text says "Fold finished work", which LOC-5 c forbids inside a package; the trip and
+  the `hint` line are the same. The engine's own cooldown (`hints.cooldownCalls`) and count (`n` = detections since progress) apply.
+  Test `lf-context` "LOC-5 main soft …" (red: the hint came at 32k; E14m ignored).
 
 #### LF12.T7 The fold hint (LOC-5 c) `[ ] todo`
 - Files: `core/local/install.ts`; test `lf-context` "fold".

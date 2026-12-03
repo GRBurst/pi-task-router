@@ -56,3 +56,8 @@ export function createHintEngine(h: HintSettings, p: RouterSettings["plans"]): {
     progress() { count.clear(); },
   };
 }
+
+/** LOC-5 b (local-first): the soft hint of a local-first main at E14m's value. It names no fold: the main folds only where the router
+ *  says (`context-fold`, LOC-5 c). */
+export const mainSoftText = (tokens: number): string =>
+  `Context is above ${kLabel(tokens)}k tokens. Finish the package in hand; the router names the point to fold.`;
