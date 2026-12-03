@@ -95,6 +95,10 @@ export function validateLocal(s: RouterSettings, base: RouterSettings, problems:
   const { mainHoldSec: hold, affinitySec: aff } = s.localFirst.localQueue;
   if (!(hold > 0 && hold * 1000 <= MAX_TIMER_MS)) reset("localFirst.localQueue.mainHoldSec", `must be a number in (0, ${MAX_TIMER_MS / 1000}]`);
   if (!(aff >= 0 && aff * 1000 <= MAX_TIMER_MS)) reset("localFirst.localQueue.affinitySec", `must be a number in [0, ${MAX_TIMER_MS / 1000}]`);
+  // rv-lf9 m1 (Q-4): `maxCloud` 0 or a fraction queues every cloud contact for good; `q5hOpenEnded` is a utilization fraction
+  const { maxCloud, q5hOpenEnded } = s.localFirst.quotaFallback;
+  if (!(Number.isInteger(maxCloud) && maxCloud >= 1)) reset("localFirst.quotaFallback.maxCloud", "must be a positive integer");
+  if (!(q5hOpenEnded > 0 && q5hOpenEnded <= 1)) reset("localFirst.quotaFallback.q5hOpenEnded", "must be a number in (0, 1]");
   // An overseer audits and must not write (design §3.2, P13 Q11): its tools are read-only.
   const writer = s.overseer.tools.find((t) => WRITERS.includes(t));
   if (writer !== undefined) reset("overseer.tools", `${writer} can write`);

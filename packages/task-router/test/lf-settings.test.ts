@@ -163,6 +163,24 @@ test("localQueue.mainHoldSec and affinitySec", () => {
   }
 });
 
+// review rv-lf9 m1 (Q-4, S43): `maxCloud` 0 or a fraction would queue every cloud contact for good (only a contact's end wakes the
+// queue); `q5hOpenEnded` is a utilization fraction.
+test("quotaFallback limits", () => {
+  const q = (quotaFallback: Record<string, number>) => parseSettings({ localFirst: { quotaFallback } });
+  for (const ok of [1, 2, 7]) assert.deepEqual([q({ maxCloud: ok }).settings.localFirst.quotaFallback.maxCloud, q({ maxCloud: ok }).problems], [ok, []], String(ok));
+  for (const bad of [0, -1, 1.5]) {
+    const r = q({ maxCloud: bad });
+    assert.deepEqual([r.settings.localFirst.quotaFallback.maxCloud, r.problems],
+      [2, ["localFirst.quotaFallback.maxCloud: must be a positive integer; default kept"]], String(bad));
+  }
+  for (const ok of [0.05, 0.8, 1]) assert.deepEqual([q({ q5hOpenEnded: ok }).settings.localFirst.quotaFallback.q5hOpenEnded, q({ q5hOpenEnded: ok }).problems], [ok, []], String(ok));
+  for (const bad of [0, -0.5, 1.2, 80]) {
+    const r = q({ q5hOpenEnded: bad });
+    assert.deepEqual([r.settings.localFirst.quotaFallback.q5hOpenEnded, r.problems],
+      [0.8, ["localFirst.quotaFallback.q5hOpenEnded: must be a number in (0, 1]; default kept"]], String(bad));
+  }
+});
+
 // LF3.T2 (spec PRO-9 a, D81): before 0.5.0 local-first needs `localFirst.experimental: true`; without it the settings'
 // profile is a problem and the session is cloud-first.
 test("PRO-9", () => {

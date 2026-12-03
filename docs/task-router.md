@@ -533,8 +533,10 @@ REV-9; design `docs/local-first/design.md` §5.6).
   `kind: fallback` with its `outcome` (`queue`, `deny`, `wait`,
   `downgrade`); its `taskId` is the attempt's review id or the hand-off's
   name. With quota-wait the rule lets every contact go.
-- *Settings.* `localFirst.quotaFallback = { maxCloud, q5hOpenEnded }`; a
-  cloud-first session reads no header and writes no `quota` line.
+- *Settings.* `localFirst.quotaFallback = { maxCloud, q5hOpenEnded }`
+  (`maxCloud` a positive integer, `q5hOpenEnded` a number in (0, 1]; else
+  a problem and the default); a cloud-first session reads no header and
+  writes no `quota` line.
 
 ## Local mode
 
