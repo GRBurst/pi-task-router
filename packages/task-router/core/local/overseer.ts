@@ -6,7 +6,9 @@ import type { ChildTool, PolicyResult, SubagentsApiV1 } from "../api.ts";
 import type { Guard, SyncGuard } from "../toolguard.ts";
 import type { RouterSettings, ThinkingLevel } from "../types.ts";
 import type { ReviewFields, ReviewInput } from "../outcome.ts";
-import type { ReviewerChoice, ReviewerName } from "../strategy/types.ts";
+import type { ContactKind, ReviewerChoice, ReviewerName, RiskClass } from "../strategy/types.ts";
+import type { ContactGate } from "./contacts.ts";
+import { providerOf } from "../members.ts";
 import type { ForcePort } from "../forceinstall.ts";
 import type { Schema } from "./schema.ts";
 import { approve, inconsistent, VERDICT_SCHEMA, validateVerdict, type Verdict } from "./verdict.ts";
@@ -121,7 +123,15 @@ export type OverseerDeps = {
   log: { review(i: ReviewInput, arms?: readonly string[]): void };
   /** The force override (design §3.6.3): the fixer runs under an active force (D47); overseers never do (AC-F6). */
   force?: ForcePort;
+  /** Q-4 b (LF9.T7): the quota fallback at the start of each attempt and hand-off on a cloud member; absent: every one goes. */
+  gate?: ContactGate;
 };
+/** Q-4 b (LF9.T7): a role's contact kind for the quota fallback (S43's reviews: a leaf's or an integration's, a plan's, a spot-check). */
+const CONTACT_KIND: Record<RunRole, ContactKind> = { merge: "review", delta: "plan-review", "plan-review": "plan-review", spot: "spot",
+  corrective: "corrective", steer: "worker", "plan-author": "worker" };
+/** D123: a review a tier down by `localFirst.reviewers` (Opus → Sonnet → Haiku); none below Haiku or for another member. */
+const tierDown = (s: RouterSettings, member: string): Exclude<ReviewerName, "qwen" | "opus"> | undefined =>
+  member === s.localFirst.reviewers.opus ? "sonnet" : member === s.localFirst.reviewers.sonnet ? "haiku" : undefined;
 /** The fixer's system prompt (Q18). */
 export const FIXER_PROMPT = "You fix a branch that a merge review rejected. Work only in the worktree you are given, change what the blocking findings name, commit there, and report to main. Nothing merges without a new review.";
 
@@ -312,7 +322,9 @@ export function createOverseer(d: OverseerDeps) {
      *  CON-4 (LF8.T11): the ladder's hand-off is this ticket on `member` (one tier up; its effort as a chosen reviewer's), with its
      *  own `name` and `prompt`. */
     async fixer(x: { worktree: string; reviewId: string; brief: string; message: string; toolGuard?: Guard; member?: string; name?: string; prompt?: string;
-      node?: string }):
+      node?: string;
+      /** Q-4 b (D124): the ladder's hand-off, an open-ended contact: its class and whether its card claims a `t2` trigger. */
+      ask?: { cls: RiskClass; t2: boolean } }):
       Promise<{ ok: true; name: string } | { ok: false; reason: string }> {
       const a = d.api();
       if (!a || !hasSpawnApi(a) || !ready()) return { ok: false, reason: "the actor's spawn API is not available" };
@@ -320,6 +332,13 @@ export function createOverseer(d: OverseerDeps) {
       if (!routed) return { ok: false, reason: `${x.member === undefined ? "mergeGate.fixerMember " : ""}${member} is no member` };
       const f = d.force?.active(), own = member === g.fixerMember ? g.fixerEffort : memberEffort(d.settings, member);
       const model = f?.model ?? routed, effort = f?.thinkingLevel ?? own, name = x.name ?? `fixer-${d.hex(3)}`;
+      // D124: the quota fallback at the hand-off's start (deny, or a queue for a slot); it holds no slot (its life is open-ended)
+      const m = d.settings.models[member]!;
+      if (x.ask && d.gate && m.route !== "local") {
+        const adm = await d.gate.enter({ name, provider: providerOf(m), ask: { kind: "handoff", open: true, ...x.ask }, hold: false, canDrop: false });
+        if (adm.decision === "deny") return { ok: false, reason: "the quota fallback denies an open-ended contact while the 5h window is at "
+          + `quotaFallback.q5hOpenEnded (${d.settings.localFirst.quotaFallback.q5hOpenEnded}) or above (Q-4)` };
+      }
       const ticket = d.tickets.issue({ role: "fixer", reviewId: x.reviewId, member, model, effort, cwd: x.worktree, childTools: [],
         ...(x.toolGuard && { toolGuard: x.toolGuard }), briefAppend: x.brief, ...(x.node !== undefined && { node: x.node }),
         ...(f && { forced: { source: f.source, routedModel: routed, routedEffort: own } }) });
@@ -352,31 +371,44 @@ export function createOverseer(d: OverseerDeps) {
       const whys: string[] = [];
       /** One attempt on `p`'s member, held and charged against the Opus budget unless a fallback or chosen, and its line. */
       /** `spent`: the last retry of a run that ends with it; a transient error then gets `fallback: transient` on its line. */
-      const once = async (p: { member: string; effort: ThinkingLevel; fallback?: "budget" | "error" | "transient"; chosen?: true }, model: string,
+      const once = async (p0: { member: string; effort: ThinkingLevel; fallback?: "budget" | "error" | "transient"; chosen?: true }, model0: string,
         no: number, spent = false): Promise<Settled<T> & { reviewId: string }> => {
-        const steer = r.role === "steer" ? 1 : 0;
-        const free = !!p.fallback || "chosen" in p || !capped(); // CON-11: a chosen reviewer and a local-first session are outside it
-        let holding = !free;
-        const unhold = (): void => { if (holding) { holding = false; held.opus -= 1; held.steer -= steer; } };
-        if (holding) { held.opus += 1; held.steer += steer; }
-        const charge = (): void => {
-          if (free) return;
-          unhold();
-          d.budget.opusUsed += 1;
-          if (r.role === "steer") d.budget.steerUsed += 1;
-          d.append(BUDGET_TYPE, { opusUsed: d.budget.opusUsed, steerUsed: d.budget.steerUsed });
-        };
-        const reviewId = `rv-${d.hex(4)}`, t0 = d.now();
-        r.onAttempt?.({ member: p.member, model });
-        const o = await attempt(a, r, no, p.member, model, p.effort, reviewId, charge).finally(unhold);
-        // The line's outcome: a verdict's approval (V2), else how the attempt ended; an aborted attempt is an `error`.
-        const v = o.kind === "ok" && r.submit.name === "submit_verdict" ? o.value as Verdict : undefined;
-        const fallback = spent && o.kind === "error" && o.transient ? "transient" as const : p.fallback;
-        d.log.review({ reviewId, role: r.role, member: p.member, model, attempt: no, durationMs: d.now() - t0, fallback,
-          outcome: o.kind === "ok" ? (v ? (approve(v.findings) ? "approve" : "revise") : r.submit.outcome?.(o.value) ?? "approve") : o.kind === "aborted" || o.kind === "unrouted" ? "error" : o.kind,
-          ...(v && { findings: v.findings.length, blocking: v.findings.filter((f) => f.blocking).length, ...(inconsistent(v) && { inconsistent: true }) }),
-          commit: r.commit, branch: r.branch, ...(r.overCap && { overCap: true }), ...r.line }, r.arms);
-        return { ...o, reviewId };
+        const reviewId = `rv-${d.hex(4)}`;
+        // Q-4 b (LF9.T7, D123): the quota fallback on a cloud member: a queue for a slot, a wait for the reset, or a tier down
+        const m0 = d.settings.models[p0.member], down = tierDown(d.settings, p0.member);
+        const adm = d.gate && m0 && m0.route !== "local" ? await d.gate.enter({ name: reviewId, provider: providerOf(m0), hold: true, signal: r.signal,
+          ask: { kind: CONTACT_KIND[r.role], open: false, cls: (r.line?.class ?? "standard") as RiskClass, t2: false },
+          canDrop: down !== undefined && !!d.settings.models[d.settings.localFirst.reviewers[down]]?.model }) : undefined;
+        if (adm?.decision === "aborted") return { kind: "aborted", reviewId };
+        if (adm?.decision === "deny") return { kind: "error", why: "the quota fallback denied the contact", reviewId };
+        const dropped = adm?.decision === "downgrade" ? down : undefined, lower = dropped && d.settings.localFirst.reviewers[dropped];
+        const p = lower ? { ...p0, member: lower, effort: memberEffort(d.settings, lower) } : p0, model = lower ? d.settings.models[lower]!.model : model0;
+        try {
+          const steer = r.role === "steer" ? 1 : 0;
+          const free = !!p.fallback || "chosen" in p || !capped(); // CON-11: a chosen reviewer and a local-first session are outside it
+          let holding = !free;
+          const unhold = (): void => { if (holding) { holding = false; held.opus -= 1; held.steer -= steer; } };
+          if (holding) { held.opus += 1; held.steer += steer; }
+          const charge = (): void => {
+            if (free) return;
+            unhold();
+            d.budget.opusUsed += 1;
+            if (r.role === "steer") d.budget.steerUsed += 1;
+            d.append(BUDGET_TYPE, { opusUsed: d.budget.opusUsed, steerUsed: d.budget.steerUsed });
+          };
+          const t0 = d.now();
+          r.onAttempt?.({ member: p.member, model });
+          const o = await attempt(a, r, no, p.member, model, p.effort, reviewId, charge).finally(unhold);
+          // The line's outcome: a verdict's approval (V2), else how the attempt ended; an aborted attempt is an `error`.
+          const v = o.kind === "ok" && r.submit.name === "submit_verdict" ? o.value as Verdict : undefined;
+          const fallback = spent && o.kind === "error" && o.transient ? "transient" as const : p.fallback;
+          d.log.review({ reviewId, role: r.role, member: p.member, model, attempt: no, durationMs: d.now() - t0, fallback,
+            outcome: o.kind === "ok" ? (v ? (approve(v.findings) ? "approve" : "revise") : r.submit.outcome?.(o.value) ?? "approve") : o.kind === "aborted" || o.kind === "unrouted" ? "error" : o.kind,
+            ...(v && { findings: v.findings.length, blocking: v.findings.filter((f) => f.blocking).length, ...(inconsistent(v) && { inconsistent: true }) }),
+            commit: r.commit, branch: r.branch, ...(r.overCap && { overCap: true }), ...r.line,
+            ...(dropped && r.line?.reviewer !== undefined && { reviewer: dropped }) }, r.arms); // D123: the reviewer that ran, the E3 arm kept
+          return { ...o, reviewId };
+        } finally { adm?.leave(); }
       };
       const backoff = r.retryTransient ? RETRY_MS : [];
       let retries = 0, gaveUp = false;

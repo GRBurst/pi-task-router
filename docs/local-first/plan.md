@@ -112,6 +112,7 @@ Shape of the diff:
 | D121 | The router follows quota-wait's published v1 (`docs/events.md` of its repository; LF9.T4; owner): the types it reads are copied into `core/quota.ts` (a subset: unknown fields ignored); `__quotaWait_v1` is read lazily, at `session_start`, at `before_agent_start` and at each view until found, never only in the router's `session_start`; events through the registry's `subscribe` (unsubscribed at `session_shutdown`), never also the session bus; absent at the first `before_agent_start` (or `version` ≠ 1) → one notice per process, the fallback on | quota-wait's v1 is frozen and differs from D91: pi's bus is per session (a child's events never reach the main's), the registry appears at quota-wait's own `session_start` (load order not fixed), `skip` has no `waitId` and optional window fields | D91 as proposed (the bus: a child's waits unseen, the main's counted twice with `subscribe`); a change of quota-wait (frozen) |
 | D122 | The `quota` line (LF9.T2–T4; owner): `taskId` = the session it concerns (`"main"`, the child's name, else the quota-wait event's `sessionId`), `sessionId` the main session's; `resetAt` (ISO), `waitedMs` from an `end`, `utilization` on a header line; `window` absent on a `skip` without one; `threshold`: one line per provider and window when a reading crosses `quotaFallback.q5hOpenEnded` upward (both windows), re-armed by a reading below it | spec §2.4 names the fields, not their sources | a threshold per window of its own (no setting for 7d) |
 | D123 | `kind: "fallback"` (LF9.T7; owner): one `quota` line per contact the fallback rule does not let `go`, with `outcome: queue \| deny \| wait \| downgrade` (`ENUMS_V2["quota.outcome"]`, appended), `window` and `utilization` of the deciding reading (5h for `deny`, the exhausted one for `wait`, `downgrade`; none for `queue`); T7's "`fallback` recorded" is this line, no new `FALLBACKS` value; a downgraded review keeps its E3 arm, its `reviewer` is the one that ran | without `outcome`, `wait` and `downgrade` are told apart only by a join | `FALLBACKS` += `quota` |
+| D124 | The quota fallback's reach (LF9.T7; owner, Q4): it gates every overseer attempt on a cloud member (`route` ≠ `local`) of a local-first session (leaf and integration reviews, plan reviews, spot-checks, correctives, steers; `ask.open` false), in flight from the attempt's start to its end, queued first come first served; the ladder's hand-off, the open-ended contact, only at its start (`deny` → its step fails and the ladder's next step, `stop`, tells the main; `queue` → it waits for a slot), never counted in flight; a `downgrade` is one tier of `localFirst.reviewers` (Opus → Sonnet → Haiku; none below: `go`, no line); an elevated review's `wait` re-checks the view every 60 s (an Esc ends it); a `fallback` line's `taskId` is the contact's id (the attempt's review id, the hand-off's name) | spec Q-4 counts every cloud contact, but a hand-off lives until it is killed: counted, an idle one would hold a slot and queue every review | count the hand-off until its kill; leave the hand-off ungated (`deny` would never fire) |
 
 D94–D111 are the E0 v2 decisions (owner, 2026-11-28; milestone LF20). C1, C2, I1–I9 and M1–M9 cite the findings of
 its plan review (e0v2-r2), kept with the plan; "changelog M1" is its minor M1 (`level` is the running plan's, so not
@@ -1541,17 +1542,31 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   version) at a local-first main's `before_agent_start`: one notice per process (`warnOnce`, key `quota-wait:task-router`;
   `quotaWaitNotice` names the fallback's limits); a cloud-first session tells nothing. Spec §2.5 and Q-2 follow D121.
 
-#### LF9.T5 Waiting is not stuck (Q-3) `[ ] todo`
+#### LF9.T5 Waiting is not stuck (Q-3) `[x] done`
 - Files: `core/local/ladderdrive.ts`, `core/local/childtrips.ts`; test `lf-quota-shell` "Q-3".
 - RED: an active wait for the child's session → a turn-budget overrun trips nothing, the ladder returns `wait`, no message to the main.
+- As built: "waiting" is quota-wait's `waits()` listing the child's session (`quota.waiting(sessionId)`; the shell maps a listed
+  child's name to its session, local-first only). A waiting package child's API events neither count nor trip (`BreakerDeps.waiting`:
+  its held turns are the quota's, so the turn budget resumes where it stood); the ladder's `quotaWait(node)` is true while one of the
+  node's package children waits (the main's or another node's wait holds nothing). The tripwires' "looks stuck" alarm is the legacy
+  local mode's only (`policy.ts` composes it under `mode: "local"`), so a local-first child has none to silence. No new line or key.
 
 #### LF9.T6 Fallback rule (Q-4 a) `[x] done`
 - Files: `core/strategy/quota-rule.ts` (new), `core/strategy/local-first.ts`; test `lf-quota` "Q-4".
 - RED: S43's table (in-flight 2 → queue; q5h 0.85 + open-ended standard → deny; elevated review or `t2` → go; exhausted: elevated → wait, standard review → downgrade); `quotaWait` present → always go.
 
-#### LF9.T7 Fallback in the contacts (Q-4 b) `[ ] todo`
+#### LF9.T7 Fallback in the contacts (Q-4 b) `[x] done`
 - Files: `core/local/contacts.ts`, `core/local/overseer.ts`; test `lf-quota-shell` "Q-4".
 - RED: three concurrent review tickets without quota-wait → the third waits until one ends; an exhausted window → a standard review on Sonnet (`fallback` recorded), the assigned arm kept on the line.
+- As built (D123, D124): `createContactGate` (`contacts.ts`) holds the in-flight count (S43's `cloudInFlight`) and the queue; the
+  shell builds it over `quota.view` and `strategy.quota`, on in a local-first session (with quota-wait the rule lets every contact go),
+  and the overseer (`OverseerDeps.gate`, through `LocalDeps.contactGate`) asks it before each attempt on a cloud member (the role's
+  kind: `merge` a review, `plan-review`/`delta` a plan review, `spot`, `corrective`, the rest `worker`; the class from the review's
+  line) and before the ladder's hand-off (`fixer`'s `ask`: the node's class, `t2` when a package child's card claims one).
+  The hand-off holds no slot (D124: excluded from `maxCloud`). A downgraded attempt runs the lower reviewer at its effort; its review
+  line names it (`member`, `reviewer`) and keeps the review's E3 arm; the `quota` line (`source: headers`, `kind: fallback`, `taskId`
+  the review id or the hand-off's name) carries the `outcome`. The deny test also covers the ladder: the hand-off's step fails, `stop`.
+  Consumers: PE-3 (the `quota` line's `kind: fallback` lines start to appear, `outcome` as built in T2; no new key or enum value).
 
 #### LF9.T8 Reviews wait out a quota-wait episode (REV-9 b) `[ ] todo`
 - Files: `core/local/overseer.ts`; test `lf-reviewer-gate` "REV-9 wait".

@@ -31,6 +31,7 @@ import { activeSet, componentOn, isLocal, opusLeft, statusText } from "./local/m
 import { installLocal } from "./local/install.ts";
 import { createTreeStore } from "./local/treestore.ts";
 import { createContacts } from "./local/contacts.ts";
+import { createContactGate } from "./local/contacts.ts";
 import { policyClass } from "./local/splittool.ts";
 import { createChildTrips } from "./local/childtrips.ts";
 import { createTickets, hasSpawnApi, NO_SPAWN_API } from "./local/overseer.ts";
@@ -223,6 +224,10 @@ export function install(pi: PiLike, deps: Deps) {
   const quota = createQuota({ now: nowMs, threshold: () => settings.localFirst.quotaFallback.q5hOpenEnded,
     on: () => profile.current() === "local-first", log: { quota: (i) => log.quota({ ...i, sessionId }) },
     nameOf: (sid) => (sid === sessionId ? "main" : listedSafe().find((a) => a.sessionId === sid)?.name) });
+  // Q-4 b (LF9.T7, D123, D124): the quota fallback at the overseer's cloud contacts in a local-first session (S43 decides; with
+  // quota-wait every contact goes); a contact it does not let go: one `quota` line `kind: fallback`, `taskId` the contact's id
+  const contactGate = createContactGate({ on: () => profile.current() === "local-first", view: (p) => quota.view(p), rule: (q, a) => strategy.quota(q, a),
+    sleep: (ms) => pd.sleep(ms), log: (i) => log.quota({ ...i, source: "headers", kind: "fallback", sessionId }) });
   /** Q-3 (LF9.T5): a local-first session's child `name` has an active quota wait (quota-wait's registry, by its session). */
   const waiting = (name: string): boolean => {
     const sid = profile.current() === "local-first" ? listedSafe().find((a) => a.name === name)?.sessionId : undefined;
@@ -526,7 +531,7 @@ export function install(pi: PiLike, deps: Deps) {
     api, tickets, hex, now: nowMs, sleep: pd.sleep, onBudget: render, force: force.port, run: deps.run, policyOn: () => off.length > 0,
     placed: (n) => placed.has(n), local: () => profile.current() !== "cloud-first", childCalls: (n) => childTrips.calls(n),
     packageChildren: (node) => [...[...pd.children].filter(([, c]) => c.card.package === node).map(([name, c]) => ({ name, card: c.card })),
-      ...listedSafe().filter((x) => restoredPackage(x.name) === node).map((x) => ({ name: x.name }))], waiting,
+      ...listedSafe().filter((x) => restoredPackage(x.name) === node).map((x) => ({ name: x.name }))], waiting, contactGate,
     ...(settings.localFirst.experimental && { nodes: { tree, localFirst: () => profile.current() === "local-first", caps: () => strategy.treeCaps(armMap()),
       strategy, arms: armMap, log: nodeLog,
       // LF14.T1: E3's unit is the review: the session's id, the node and the reviewed commit (the same node's same commit keeps its draw)

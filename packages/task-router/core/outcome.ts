@@ -369,7 +369,7 @@ export type QuotaOutcome = (typeof QUOTA_OUTCOMES)[number];
 export type QuotaInput = { now: Date; name: string; provider: string; window?: QuotaWindow; source: QuotaSource; kind: QuotaKind;
   utilization?: number; waitedMs?: number; resetAt?: string; outcome?: QuotaOutcome; sessionId?: string };
 /** One quota line (spec §2.4, Q-1, Q-3; D122, D123): `taskId` is the session it concerns ("main", a child's name, else the quota-wait
- *  event's session id); `window` absent on a `skip` without one and on a `queue`; `waitedMs` whole ms (≥ 0); `resetAt` an ISO string
+ *  event's session id), on a `fallback` the contact's id (a review id, a hand-off's name: D124); `window` absent on a `skip` without one and on a `queue`; `waitedMs` whole ms (≥ 0); `resetAt` an ISO string
  *  (an unreadable time is dropped); `sessionId` the main session's. Never a header, a model or an error text. */
 export const quotaEvent = (i: QuotaInput) => {
   const reset = i.resetAt === undefined ? undefined : new Date(i.resetAt);

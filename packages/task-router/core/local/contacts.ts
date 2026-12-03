@@ -2,8 +2,8 @@
 // behalf (a review round, a plan review, an integration review, a corrective, a hand-off, a spot-check, a fit) is counted on the
 // node through one tree op `contact` (a `task-router/tree` entry: the count survives a resume, S36) and written as one `contact`
 // line. The counter is a view over the tree store and the log: it holds no state of its own.
-import type { ContactInput } from "../outcome.ts";
-import type { ContactKind } from "../strategy/types.ts";
+import type { ContactInput, QuotaOutcome } from "../outcome.ts";
+import type { ContactAsk, ContactKind, QuotaDecision, QuotaView, QuotaWindow } from "../strategy/types.ts";
 import type { TreeStore } from "./treestore.ts";
 
 /** A contact as its caller knows it; the log adds the time and the main session's id. `commit`: the commit a review contact
@@ -26,5 +26,67 @@ export function createContacts(tree: Pick<TreeStore, "tree" | "apply">, log: Con
       return problem;
     },
     count: (node, kind) => (Object.hasOwn(tree.tree().nodes, node) ? tree.tree().nodes[node]!.contacts[kind] ?? 0 : 0),
+  };
+}
+
+// ── the quota fallback at a contact's start (local-first spec Q-4 b; plan S43, LF9.T7, D123, D124) ──
+
+/** What the gate needs: whether it is on (a local-first session), the quota state's view of a provider (its `cloudInFlight` is
+ *  the gate's own count), the strategy's rule, the `quota` line and the clock's sleep. */
+export type GatePorts = {
+  on(): boolean; view(provider: string): QuotaView; rule(q: QuotaView, ask: ContactAsk): QuotaDecision; sleep(ms: number): Promise<void>;
+  log(i: { name: string; provider: string; outcome: QuotaOutcome; window?: QuotaWindow; utilization?: number }): void;
+};
+/** How a contact may start: `go`, `downgrade` (a tier down), `deny`, `aborted` (Esc while it waited); `leave` at its end. */
+export type Admission = { decision: "go" | "downgrade" | "deny" | "aborted"; leave(): void };
+/** `name`: the contact's line id (a review attempt's review id, a hand-off's name); `hold`: it counts in flight until `leave`
+ *  (D124: a hand-off does not, its life is open-ended); `canDrop`: a tier below exists (else a `downgrade` is a `go`, no line). */
+export type GateAsk = { name: string; provider: string; ask: ContactAsk; hold: boolean; canDrop: boolean; signal?: AbortSignal };
+export type ContactGate = { enter(x: GateAsk): Promise<Admission>; inFlight(): number };
+/** An elevated review's `wait` re-checks the view this often (D123). */
+export const QUOTA_RECHECK_MS = 60_000;
+
+/** The reading that decided (D123): the 5h window for `deny`, the exhausted one for `wait` and `downgrade`, none for `queue`. */
+const deciding = (o: QuotaOutcome, q: QuotaView): { window?: QuotaWindow; utilization?: number } => {
+  const at = o === "deny" ? [...q.util].find(([w]) => w === "5h") : o === "queue" ? undefined : [...q.util].find(([, u]) => u >= 1);
+  return at ? { window: at[0], utilization: at[1] } : {};
+};
+/** `p`, or the abort of `signal`, whichever comes first. */
+const until = (p: Promise<unknown>, signal?: AbortSignal): Promise<unknown> => {
+  if (!signal) return p;
+  let stop = (): void => undefined;
+  const abort = new Promise<void>((res) => { stop = res; signal.addEventListener("abort", stop, { once: true }); });
+  return Promise.race([p, abort]).finally(() => signal.removeEventListener("abort", stop));
+};
+const NOTHING = (): void => undefined;
+
+/** S43 at a cloud contact's start: `queue` waits for a contact in flight to leave (first come first served), `wait` re-checks every
+ *  `QUOTA_RECHECK_MS`, `deny` and `downgrade` return; one `quota` line per contact and outcome the rule does not let go. Off: `go`. */
+export function createContactGate(p: GatePorts): ContactGate {
+  let inFlight = 0, waiters: (() => void)[] = [];
+  const wake = (): void => { const w = waiters; waiters = []; for (const f of w) f(); };
+  return {
+    inFlight: () => inFlight,
+    async enter(x) {
+      const told = new Set<QuotaOutcome>();
+      const tell = (o: QuotaOutcome, q: QuotaView): void => {
+        if (!told.has(o)) { told.add(o); p.log({ name: x.name, provider: x.provider, outcome: o, ...deciding(o, q) }); }
+      };
+      for (;;) {
+        if (x.signal?.aborted) return { decision: "aborted", leave: NOTHING };
+        if (!p.on()) return { decision: "go", leave: NOTHING };
+        const q: QuotaView = { ...p.view(x.provider), cloudInFlight: inFlight };
+        let d = p.rule(q, x.ask);
+        if (d === "queue") { tell(d, q); await until(new Promise<void>((res) => waiters.push(res)), x.signal); continue; }
+        if (d === "wait") { tell(d, q); await until(p.sleep(QUOTA_RECHECK_MS), x.signal); continue; }
+        if (d === "deny") { tell(d, q); return { decision: d, leave: NOTHING }; }
+        if (d === "downgrade" && !x.canDrop) d = "go";
+        if (d === "downgrade") tell(d, q);
+        if (!x.hold) return { decision: d, leave: NOTHING };
+        inFlight += 1;
+        let left = false;
+        return { decision: d, leave: () => { if (!left) { left = true; inFlight -= 1; wake(); } } };
+      }
+    },
   };
 }

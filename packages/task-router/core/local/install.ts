@@ -46,6 +46,7 @@ import type { FixerPort, LadderEntry } from "./merge.ts";
 import { correctedChild, createLadderDrive, handoffStep, LADDER_MESSAGE_TYPE, retryStep, splitStep, stopStep } from "./ladderdrive.ts";
 import { correctiveStep } from "./corrective.ts";
 import { createContacts } from "./contacts.ts";
+import type { ContactGate } from "./contacts.ts";
 import { createBreakers } from "./childtrips.ts";
 import { lastReport, spotCheck, spotInput, type SpotUnit } from "./spot.ts";
 import { api3Of } from "./api3.ts";
@@ -93,6 +94,8 @@ export type LocalDeps = {
   packageChildren?(node: string): { name: string; card?: Card }[];
   /** Q-3 (LF9.T5): the routed child `child` has an active quota wait; default never. */
   waiting?(child: string): boolean;
+  /** Q-4 b (LF9.T7): the quota fallback at the overseer's cloud contacts; absent: none. */
+  contactGate?: ContactGate;
 };
 
 const WRITERS = new Set(["edit", "write"]);
@@ -132,6 +135,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     policyOn: d.policyOn, force: d.force, warn: (text) => console.warn(text), base: () => base ?? process.cwd(),
     capped: () => !d.nodes?.localFirst(), // CON-11: a local-first session has no session cap
     append: (type, data) => { pi.appendEntry?.(type, data); if (type === BUDGET_TYPE) d.onBudget?.(); },
+    ...(d.contactGate && { gate: d.contactGate }),
   });
   // CON-12 (LF8.T4b): the plan-review contact's ports, for the main's split and a child's submit_split
   const planReview = { overseer, now: d.now, base: () => base ?? process.cwd() };

@@ -139,7 +139,8 @@ export function handoffMember(s: RouterSettings): string {
 /** What the hand-off needs besides the package ports: the fixer ticket, the contacts, the class of a file set and the session's
  *  tier, the worktree's changed files, the clock and the worktree's guard (the git guard and the package's remote rule). */
 export type HandoffPorts = {
-  pkg: PackagePorts; fixer: (x: Parameters<FixerPort>[0] & { member: string; name: string; prompt: string; toolGuard?: Guard; node: string }) => ReturnType<FixerPort>;
+  pkg: PackagePorts; fixer: (x: Parameters<FixerPort>[0] & { member: string; name: string; prompt: string; toolGuard?: Guard; node: string;
+    ask?: { cls: RiskClass; t2: boolean } }) => ReturnType<FixerPort>;
   contacts: Pick<Contacts, "record">; settings: RouterSettings; classify(files: Stat): RiskClass; tier(): Tier;
   git: Pick<Git, "diffStat">; now(): number; guard?(worktree: string): Guard | undefined;
 };
@@ -151,12 +152,13 @@ export const handoffStep = (p: HandoffPorts): NonNullable<LadderActions["handoff
   const c = contractOf(p.pkg.tree.tree(), n), stat = await p.git.diffStat(n.worktree, n.base);
   const files = stat.length > 0 ? stat : (c?.files ?? []).map((path) => ({ path, added: 0, deleted: 0 }));
   const k = p.classify(files), cls = k === "inert" ? "standard" : k;
+  const t2 = p.pkg.children(n.id).some((x) => (x.card?.t2?.length ?? 0) > 0); // Q-4 (D124): a t2 card's hand-off passes the 5h rule
   const old = await killKids(p.pkg, a, n), member = handoffMember(p.settings), name = `${slugOf(n)}-handoff-${p.pkg.hex(2)}`, t0 = p.now();
   const ask = `Take it over in its worktree ${n.worktree} (use absolute paths under it): make its check pass within the contract, commit `
     + "there, then report to main with send_message. Do not merge or push.";
   const guard = p.guard?.(n.worktree);
   const r = await p.fixer({ worktree: n.worktree, reviewId: name, member, name, prompt: HANDOFF_PROMPT, node: n.id,
-    brief: c ? packageBrief(n, c) : "", message: ladderMessage(n, c, e, ask), ...(guard && { toolGuard: guard }) });
+    brief: c ? packageBrief(n, c) : "", message: ladderMessage(n, c, e, ask), ...(guard && { toolGuard: guard }), ask: { cls: k, t2 } });
   p.contacts.record({ node: n.id, kind: "handoff", shape: "open", member, model: p.settings.models[member]?.model ?? "", class: cls,
     tier: p.tier(), round: 1, durationMs: Math.max(0, p.now() - t0), outcome: r.ok ? "done" : "error" });
   return r.ok ? { ok: true, detail: `${r.name} (${member}) takes over ${n.id}${old.length ? `; ${old.join(", ")} killed` : ""}` } : { ok: false, detail: r.reason };

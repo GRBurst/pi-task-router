@@ -128,7 +128,8 @@ export function createQuota(d: QuotaDeps) {
     /** What the process registry holds now (the notice names another version). */
     found: raw,
     waits,
-    /** S43's view for a contact on `provider`: its live readings, its active waits, whether quota-wait is there. */
+    /** S43's view for a contact on `provider`: its live readings, its active waits, whether quota-wait is there (`cloudInFlight`:
+     *  the contact gate's count, LF9.T7). */
     view: (provider: string): QuotaView => ({
       active: waits().filter((w) => w.provider === provider && isWindow(w.window)).map((w) => ({ provider: w.provider, window: w.window, resetAt: w.resetAt })),
       util: util(provider), cloudInFlight: 0, quotaWait: reg !== undefined }),

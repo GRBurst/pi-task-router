@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { PolicyResult } from "../core/api.ts";
 import { parseSettings } from "../core/settings.ts";
+import { verdictSubmit } from "../core/local/overseer.ts";
 import { accepted, card, harness, provideSkills } from "./harness.ts";
 import { LF, treeRig } from "./tree-rig.ts";
 
@@ -254,4 +255,113 @@ test("Q-3 a waiting child: a turn-budget overrun trips nothing, the ladder waits
       "the turns of the wait were not counted");
     assert.deepEqual(s.h.lines().filter((l) => l.event === "ladder").map((l) => [l.node, l.reason, l.trip]), [["auth.form", "breaker", "turns"]]);
   } finally { reset(); }
+});
+
+// LF9.T7 (spec Q-4 b; S43; D123, D124): without quota-wait the fallback runs at each cloud contact of a local-first session: at
+// most `maxCloud` overseer attempts in flight (the rest queue, first come first served), an exhausted window drops a standard
+// review a tier (Opus → Sonnet: the reviewer that ran on its line, its E3 arm kept) and holds an elevated one until the reading
+// leaves the view. Each contact the rule does not let go writes one `quota` line `kind: fallback` with its `outcome`.
+const OPUS_CHOICE = { reviewer: "opus", binding: true, fresh: true, orthogonal: false } as const;
+const VERDICT = { verdict: "APPROVE", summary: "fine", findings: [] };
+function reviews(s: ReturnType<typeof session>) {
+  const run = (cls: "standard" | "elevated") => s.h.router.overseer.run({ role: "merge", input: "review this", cwd: "/work", submit: verdictSubmit(),
+    choice: OPUS_CHOICE, line: { class: cls, reviewer: "opus" }, arms: ["E3=opus"], retryTransient: true });
+  const spawns = () => s.h.a.apiSpawns.filter((x) => x.args.name.startsWith("ovs-"));
+  const submit = (i: number) => void (spawns()[i]!.policy as Placed).childTools![0]!.execute(VERDICT as never);
+  const lines = () => s.h.lines().filter((l) => l.event === "review").map((l) => [l.taskId, l.member, l.reviewer, l.outcome, l.arms]);
+  return { run, spawns, submit, lines };
+}
+
+test("Q-4 three concurrent reviews without quota-wait: the third waits until one ends", async () => {
+  reset();
+  const s = session(XP, 3), r = reviews(s);
+  let queuedAt: number | undefined;
+  s.h.hooks.onSleep = () => {
+    if (queuedAt === undefined && s.quota().some((l) => l.outcome === "queue")) { queuedAt = r.spawns().length; r.submit(0); }
+    else if (queuedAt !== undefined && r.spawns().length === 3) { r.submit(1); r.submit(2); }
+  };
+  const out = await Promise.all([r.run("standard"), r.run("standard"), r.run("standard")]);
+  assert.deepEqual(out.map((o) => o.ok), [true, true, true]);
+  assert.equal(queuedAt, 2, "the third attempt spawned only after one ended");
+  const third = r.lines().find((l) => l[0] === s.quota()[0]?.taskId);
+  assert.ok(third, JSON.stringify([s.quota(), r.lines()]));
+  assert.deepEqual(s.quota(), [{ event: "quota", taskId: third[0], sessionId: "s-x", provider: "anthropic", source: "headers", kind: "fallback", outcome: "queue" }]);
+  // quota-wait present: no queue
+  const q = registry();
+  g.__quotaWait_v1 = q.r;
+  try {
+    const t = session(XP, 3), w = reviews(t);
+    let most = 0;
+    t.h.hooks.onSleep = () => { most = Math.max(most, w.spawns().length); if (w.spawns().length === 3) for (const i of [0, 1, 2]) w.submit(i); };
+    assert.deepEqual((await Promise.all([w.run("standard"), w.run("standard"), w.run("standard")])).map((o) => o.ok), [true, true, true]);
+    assert.equal(most, 3);
+    assert.deepEqual(t.quota(), []);
+  } finally { reset(); }
+});
+
+test("Q-4 an exhausted window: a standard review on Sonnet, its E3 arm kept; an elevated one waits for the reset", async () => {
+  reset();
+  const s = session(XP, 3), r = reviews(s);
+  s.main(hdr("5h", 1.0));
+  s.h.hooks.onSleep = () => { if (r.spawns().length === 1) r.submit(0); };
+  const out = await r.run("standard");
+  assert.equal(out.ok, true);
+  assert.equal((r.spawns()[0]!.policy as Placed).model, "anthropic/claude-sonnet-5-5");
+  const [line] = r.lines();
+  assert.deepEqual(line!.slice(1, 4), ["sonnet", "sonnet", "approve"]);
+  assert.ok((line![4] as string[]).includes("E3=opus"), JSON.stringify(line));
+  const fallback = s.quota().filter((l) => l.kind === "fallback");
+  assert.deepEqual(fallback, [{ event: "quota", taskId: line![0], sessionId: "s-x", provider: "anthropic", window: "5h", source: "headers", kind: "fallback",
+    utilization: 1, outcome: "downgrade" }]);
+  // elevated: waits (re-checking every 60 s) until the exhausted reading's reset, then runs on Opus
+  const t0 = s.h.clock.t, sleeps0 = s.h.sleeps.length;
+  s.h.hooks.onSleep = () => { if (r.spawns().length === 2) r.submit(1); };
+  assert.equal((await r.run("elevated")).ok, true);
+  assert.equal((r.spawns()[1]!.policy as Placed).model, "anthropic/claude-opus-5-5");
+  assert.ok(s.h.clock.t - t0 >= 3_600_000, "it waited for the reset");
+  assert.ok(s.h.sleeps.slice(sleeps0).includes(60_000), JSON.stringify(s.h.sleeps.slice(sleeps0, sleeps0 + 3)));
+  const waited = s.quota().filter((l) => l.kind === "fallback").at(-1);
+  assert.deepEqual(waited, { event: "quota", taskId: r.lines()[1]![0], sessionId: "s-x", provider: "anthropic", window: "5h", source: "headers",
+    kind: "fallback", utilization: 1, outcome: "wait" });
+});
+
+// D124: the hand-off is the open-ended contact: at the 5h window's `q5hOpenEnded` it is denied (unless its card claims a `t2`
+// trigger): the ladder's step cannot run and the next one (stop) tells the main. It never counts in flight.
+async function climb(t2: string[]) {
+  const s = treeRig(LF, undefined, { apiExt: true });
+  provideSkills(s.h, ["tdd-implementation-planner", "code-reviewer"]);
+  await s.start({ slug: "auth", goal: "add a login form", check: "true", estimate: { kind: "plan", lines: 0 } });
+  const form = { slug: "form", goal: "build the login form", files: ["lib/form/**"], estimate: { lines: 60, kind: "code" }, check: "true" };
+  assert.equal((await s.call("split", { summary: "one package", children: [form] } as never)).isError, undefined);
+  assert.equal((await s.start({ parent: "auth", child: "form" })).isError, undefined);
+  assert.equal((await s.h.a.api.spawn!({ name: "p1", systemPrompt: "sys", message: "do the form",
+    task: card({ kind: "implement", files: ["lib/form/a.ts"], package: "auth.form", t2 } as never) })).ok, true);
+  let answered = 0;
+  s.h.hooks.onSleep = () => {
+    const ovs = s.h.a.apiSpawns.filter((x) => x.args.name.startsWith("ovs-corrective-"));
+    if (ovs.length <= answered) return;
+    void (ovs[answered++]!.policy as Placed).childTools![0]!.execute({ rootCause: "no fixture", card: { ...form, goal: "the form with a fixture" } } as never);
+  };
+  for (const f of ["f1", "f2"]) await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: f });
+  s.h.router.quota.read("main", "anthropic", hdr("5h", 0.85));
+  const r = await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f3" });
+  const fallback = s.h.lines().filter((l) => l.event === "quota" && l.kind === "fallback").map(({ ts, v, arms, ...l }) => l);
+  return { s, r, fallback, handoffs: s.h.a.apiSpawns.filter((x) => /-handoff-/.test(x.args.name)) };
+}
+
+test("Q-4 the hand-off at q5h ≥ q5hOpenEnded: denied, the ladder stops; a t2 card's goes", async () => {
+  reset();
+  const x = await climb([]);
+  assert.equal(x.r.step, "stop", x.r.detail);
+  assert.deepEqual(x.s.h.lines().filter((l) => l.event === "ladder").slice(-2).map((l) => [l.step, l.outcome]), [["handoff", "error"], ["stop", "done"]]);
+  assert.deepEqual(x.handoffs, []);
+  assert.equal(x.fallback.length, 1, JSON.stringify(x.fallback));
+  assert.match(x.fallback[0]!.taskId, /^form-handoff-/);
+  assert.deepEqual({ ...x.fallback[0], taskId: "" }, { event: "quota", taskId: "", sessionId: "s-main", provider: "anthropic", window: "5h",
+    source: "headers", kind: "fallback", utilization: 0.85, outcome: "deny" });
+  assert.ok(x.s.h.f.sent.some((m) => (m.msg as { customType?: string }).customType === "task-router/ladder"), "the main is told");
+  const y = await climb(["interface-change"]);
+  assert.equal(y.r.step, "handoff", y.r.detail);
+  assert.equal(y.handoffs.length, 1);
+  assert.deepEqual(y.fallback, []);
 });
