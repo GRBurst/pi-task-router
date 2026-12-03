@@ -187,8 +187,8 @@ export function install(pi: PiLike, deps: Deps) {
   // LOC-6 b, c (LF10.T5, T6): the local queue's holds: the main on a local model, the hooked children and qwen reviews (a ticket
   // child other than a fixer); its lines name the main session.
   const lqs = settings.localFirst.localQueue;
-  const holds = createHolds({ now: nowMs, sleep: pd.sleep, affinityMs: () => lqs.affinitySec * 1000,
-    queued: (model) => lqs.enabled && byModel(settings.models, model)?.route === "local",
+  const localQueued = (model: string): boolean => lqs.enabled && byModel(settings.models, model)?.route === "local";
+  const holds = createHolds({ now: nowMs, sleep: pd.sleep, affinityMs: () => lqs.affinitySec * 1000, queued: localQueued,
     roleOf: (sid) => (sid === "main" ? "main" : (tickets.owner(sid)?.role ?? "fixer") === "fixer" ? "child" : "review"),
     log: (i) => log.lqueue({ ...i, sessionId }) });
   const policy: SpawnPolicy = async (args, caller) => {
@@ -433,7 +433,7 @@ export function install(pi: PiLike, deps: Deps) {
   // back with it. Nothing changes while the set stays (the legacy local mode, a cloud-first session).
   let idle: string[] = [];
   const attachMainHold = mainHold(pi, holds, { on: (ctx) => profile.current() === "local-first" && !isChild(ctx),
-    queued: (model) => lqs.enabled && byModel(settings.models, model)?.route === "local", boundMs: () => lqs.mainHoldSec * 1000 });
+    queued: localQueued, boundMs: () => lqs.mainHoldSec * 1000 });
   const ensureLocalTools = (): void => {
     if (profile.current() !== "cloud-first") lm.attach();
     if (profile.current() === "local-first") attachMainHold(); // LOC-6 b (LF10.T5)

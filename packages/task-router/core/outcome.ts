@@ -219,10 +219,10 @@ const ACTUAL_TIERS = ["small", "standard", "large", "over"] as const;
 type ActualTier = (typeof ACTUAL_TIERS)[number];
 const REVIEWERS = ["haiku", "sonnet", "opus", "qwen"] as const;
 const SAMPLES = ["inert", "ungated", "shadow"] as const;
-/** The classifier's proxies (`core/strategy/classify.ts`) and the gate's fail-closed `error` (S38, CLS-2). */
 /** Who waits in or holds the local queue (LOC-6): the main session on a local model, a local child, a router's review ticket. */
 const LQUEUE_ROLES = ["main", "child", "review"] as const;
 const LQUEUE_OUTCOMES = ["granted", "aborted", "timeout"] as const;
+/** The classifier's proxies (`core/strategy/classify.ts`) and the gate's fail-closed `error` (S38, CLS-2). */
 const CLASS_BY = ["risk", "ci", "policy-edit", "gate-config", "public-api", "weakened-tests", "coupled", "multi-component-config", "error"] as const;
 /** Every v2 enumerated field's values, by `"<event>.<field>"` (LOG-4); the lists only grow. A key in `ARRAY_FIELDS_V2` is a
  *  `string[]` field: each of its items is one of the values; every other key holds one value. */
