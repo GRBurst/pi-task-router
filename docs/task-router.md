@@ -404,7 +404,78 @@ placement sets the child's level itself).
   new one). The session's first request, a request after a fold (its prompt is
   smaller than the last one's) and the first local request after one on
   another model prefill by themselves and give none. The main has no ladder. A package child's own uncached breaker
-  (`usage` event, ladder) comes with the breakers of contact budgets.
+  (`usage` event, ladder) is one of the breakers below.
+
+### Contacts, the ladder and spot-checks (local-first)
+
+Every time the router asks a cloud model about a node on its own behalf is a
+*contact* (local-first plan LF8; the design: `docs/local-first/design.md`
+§5.5). The router decides when one happens; the main does not ask for them.
+
+- *Contacts.* A review round, a plan review, a corrective, a hand-off and a
+  spot-check each count on their node (the session entry `task-router/tree`
+  keeps the counts, so a reload keeps them) and write one `contact` line:
+  the node, its kind, `bounded` (one ticket with a fixed input and a
+  structured answer) or `open` (an agent working on its own), the member and
+  model, the node's class and tier, the round, how long it took and how it
+  ended (`docs/outcome-log.md`). The Opus budget (`overseer.budget`) and the
+  steer budget do not apply to a local-first session's contacts: every review
+  ticket of the session is issued.
+- *Review rounds.* A leaf's merge review asks for changes up to E10's rounds
+  (2 by default). The second round reads only the changes since the commit
+  the first one judged (its `review` line says `rereview: true`); a rebase
+  that drops that commit reads the whole diff again. When the rounds are used
+  up, the node enters the ladder instead of a gate fixer.
+- *Plan review.* A split with more than one child, or an elevated one, gets
+  one bounded plan review at the root (E7) or at every depth (E9) before any
+  of its children starts: `start_branch({parent, child})` is refused until
+  the verdict. The reviewer reads the split as canonical JSON, the node's goal
+  and contract and the caps, and answers `approve` or `amend` (a corrected
+  plan). An amendment replaces the children not started yet (a started child
+  keeps its slug, branch and contract), is committed again on the node's
+  branch and writes a `split` line with `reason: review`. An invalid answer
+  is asked once more; then the original plan stands. A split with one child of
+  standard class gets no plan review.
+- *Breakers.* While a package child works (pi-actor-subagents' API 3), the
+  router counts its tool results and requests: the same check command failing
+  `localFirst.breakers.sameTest` times in a row (3), an `edit` or `write` of
+  one path failing `diffApply` times in a row (2), the node's gate check red
+  `verify` times (2), `turns` turns (`plans.taskTurns` unless set) and
+  `context.uncachedBreakerTokens` uncached input tokens in one request. A
+  breaker that trips writes a `hint` line (`trip: same-test`, …) and enters
+  the node's ladder; the child stops counting. Under an older API only
+  today's hints run.
+- *The ladder.* A tripped breaker, a red gate check that trips `verify` or a
+  review whose rounds are used up enters the node's ladder. Its steps, each
+  at most once per node: a fresh child retries the package at `xhigh` (after
+  a child that ran at `medium`); a fresh child splits the node with
+  `submit_split` (while nothing of it is merged and the depth cap allows);
+  one bounded *corrective* (Sonnet, Opus
+  for an elevated node: it reads the goal, the check, the last failures and
+  the focal diff, and returns a root cause and a revised package card, with
+  which a fresh local child starts); one open-ended *hand-off*: an agent one
+  tier above the start member works in the node's worktree; then *stop*. A
+  stopped node is `blocked`: the main gets one message naming the node, the
+  steps taken and the last failure, the node's merge is refused and it takes
+  no further contact; the user decides. E11 varies the contacts (corrective
+  and hand-off, corrective only, or an Opus steer); outside its `steer` arm a
+  local-first session never steers. Each step writes one `ladder` line.
+- *Spot-checks.* After a merge, never before it and never in its way, a share
+  of `localFirst.spotCheckShare` (0.1) of three kinds of units gets one
+  bounded Opus review: an inert merge (it had no review), a gate review (a
+  shadow review of the same input) and the report of a child whose card kind
+  runs local and ungated. The draw is fixed per unit, so a unit is sampled or
+  not on every replay. Its `review` line says `role: spot`, `sample` (`inert`,
+  `shadow`, `ungated`) and `of` (the merged branch, the shadowed review id,
+  the child's name). A spot verdict is logged only: it never reverts or
+  blocks. Cloud-first keeps its own spot-check (`spotCheck.share`).
+- *Batching.* While E4 is on, consecutive small or inert leaves of one parent
+  merge into it with their checks only, up to 150 changed lines per batch
+  (E5); an elevated or larger leaf is reviewed on its own and closes the
+  batch. Before the parent merges up, each batch gets one review of the
+  parent's diff its leaves made (`review.batch` lists them); a revise refuses
+  the parent's merge until the parent fixes it. With E4 off (the default)
+  each leaf is reviewed at its merge.
 
 ## Local mode
 
