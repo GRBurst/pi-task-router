@@ -9,7 +9,8 @@
 import type { QuotaInput } from "./outcome.ts";
 import type { QuotaView, QuotaWindow } from "./strategy/types.ts";
 
-export interface QuotaReading { window: QuotaWindow; utilization: number; resetAt: string }
+/** `scope` (D127): a model family's own weekly window (`opus`), always window 7d; absent: the unified window. */
+export interface QuotaReading { window: QuotaWindow; utilization: number; resetAt: string; scope?: string }
 
 const WINDOWS: readonly QuotaWindow[] = ["5h", "7d"];
 /** rv-lf9 m4: the one provider key of the readings, quota-wait's waits and the contact gate: pi's provider id, a model's prefix
@@ -24,17 +25,29 @@ const PREFIX = "anthropic-ratelimit-unified-";
 const decimal = (x: string | undefined): number | undefined => (x !== undefined && /^\d+(\.\d+)?$/.test(x) ? Number(x) : undefined);
 const iso = (ms: number): string | undefined => { const d = new Date(ms); return Number.isNaN(d.getTime()) ? undefined : d.toISOString(); };
 
-/** The provider's readings from one response's headers (names compared case-insensitively). */
+/** D127: the family a rejection's `representative-claim` names (`seven_day_opus` → `opus`), as quota-wait's adapter reads it. */
+const claimed = (raw: string | undefined): string | undefined => {
+  const family = raw?.toLowerCase().startsWith("seven_day_") ? raw.slice("seven_day_".length).toLowerCase() : "";
+  return family === "" ? undefined : family;
+};
+
+/** The provider's readings from one response's headers (names compared case-insensitively): the unified windows, then (D127) one
+ *  scoped reading when a rejection claims a model's weekly window that no unified window shows exhausted (its reset: the unified one). */
+
 export function parseQuota(provider: string, headers: Readonly<Record<string, string>>): QuotaReading[] {
   if (provider !== "anthropic") return [];
   const h = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
-  return WINDOWS.flatMap((window) => {
+  const unified = WINDOWS.flatMap((window): QuotaReading[] => {
     const read = decimal(h.get(`${PREFIX}${window}-utilization`)), reset = decimal(h.get(`${PREFIX}${window}-reset`));
     const rejected = h.get(`${PREFIX}${window}-status`)?.toLowerCase() === "rejected";
     const utilization = rejected ? Math.max(read ?? 0, 1) : read;
     const resetAt = reset === undefined ? undefined : iso(reset * 1000);
     return utilization === undefined || resetAt === undefined ? [] : [{ window, utilization, resetAt }];
   });
+  const scope = h.get(`${PREFIX}status`)?.toLowerCase() === "rejected" && !unified.some((r) => r.utilization >= 1)
+    ? claimed(h.get(`${PREFIX}representative-claim`)) : undefined;
+  const reset = decimal(h.get(`${PREFIX}reset`)), resetAt = reset === undefined ? undefined : iso(reset * 1000);
+  return scope === undefined || resetAt === undefined ? unified : [...unified, { window: "7d", scope, utilization: 1, resetAt }];
 }
 
 // ── quota-wait v1 (LF9.T4, spec Q-2; plan D121, QW-1) ──
@@ -67,7 +80,7 @@ export const registryV1 = (x: unknown): QuotaWaitRegistryV1 | undefined => {
 export const quotaWaitNotice = (found: unknown, l: { maxCloud: number; q5hOpenEnded: number }): string => {
   const why = found === undefined ? "quota-wait is not installed or off" : `quota-wait's registry has version ${String((found as { version?: unknown }).version)}, the router reads 1`;
   return `task-router: ${why}; the quota fallback is on (at most ${l.maxCloud} cloud contacts at a time, no open-ended contact at q5h `
-    + `${Math.round(l.q5hOpenEnded * 100)} % or more, an exhausted window makes an elevated review wait and a standard one drop a tier)`;
+    + `${Math.round(l.q5hOpenEnded * 100)} % or more, an exhausted window makes a review wait, except one model's weekly window, where a standard review drops a tier)`;
 };
 const isWindow = (x: unknown): x is QuotaWindow => x === "5h" || x === "7d";
 
@@ -87,6 +100,8 @@ export type QuotaDeps = { now(): number; threshold(): number; on(): boolean; log
  *  quota-wait (D121) is looked for at each `detect` and view until found; its events are `quota` lines (`source: quota-wait`). */
 export function createQuota(d: QuotaDeps) {
   const readings = new Map<string, QuotaReading>(), above = new Set<string>();
+  /** D127: per provider, the live scoped readings by family; they write no threshold line (the line's `window` is the unified one's). */
+  const scopedAt = new Map<string, Map<string, QuotaReading>>();
   const live = (r: QuotaReading): boolean => Date.parse(r.resetAt) > d.now();
   const raw = (): unknown => (d.registry ? d.registry() : (globalThis as { __quotaWait_v1?: unknown }).__quotaWait_v1);
   let reg: QuotaWaitRegistryV1 | undefined, off: (() => void) | undefined;
@@ -120,6 +135,9 @@ export function createQuota(d: QuotaDeps) {
   };
   /** The active waits (empty without quota-wait, or when `waits()` throws). */
   const waits = (): readonly ActiveWaitV1[] => { const r = detect(); try { return r?.waits() ?? []; } catch { return []; } };
+  function scoped(provider: string): Map<string, number> {
+    return new Map([...scopedAt.get(provider) ?? []].flatMap(([scope, r]) => live(r) ? [[scope, r.utilization] as const] : []));
+  }
   function util(provider: string): Map<QuotaWindow, number> {
     return new Map(WINDOWS.flatMap((w) => { const r = readings.get(`${provider} ${w}`); return r !== undefined && live(r) ? [[w, r.utilization] as const] : []; }));
   }
@@ -127,6 +145,11 @@ export function createQuota(d: QuotaDeps) {
     /** The headers of one response of session `name` ("main" or a child's name) on `provider`. */
     read(name: string, provider: string, headers: Readonly<Record<string, string>>): void {
       for (const r of parseQuota(provider, headers)) {
+        if (r.scope !== undefined) {
+          if (!scopedAt.has(provider)) scopedAt.set(provider, new Map());
+          scopedAt.get(provider)!.set(r.scope, r);
+          continue;
+        }
         const key = `${provider} ${r.window}`, prev = readings.get(key);
         if (prev !== undefined && !live(prev)) above.delete(key);
         readings.set(key, r);
@@ -147,7 +170,7 @@ export function createQuota(d: QuotaDeps) {
      *  the contact gate's count, LF9.T7). */
     view: (provider: string): QuotaView => ({
       active: waits().filter((w) => w.provider === provider && isWindow(w.window)).map((w) => ({ provider: w.provider, window: w.window, resetAt: w.resetAt })),
-      util: util(provider), cloudInFlight: 0, quotaWait: reg !== undefined }),
+      util: util(provider), scoped: scoped(provider), cloudInFlight: 0, quotaWait: reg !== undefined }),
     /** REV-9 b (LF9.T8): resolves at quota-wait's next `end` event (any session's wait). */
     nextEnd: (): Promise<void> => {
       if (!ends) { let res!: () => void; const p = new Promise<void>((r) => { res = r; }); ends = { p, res }; }

@@ -56,6 +56,28 @@ test("Q-1 a window's status `rejected` reads as exhausted (utilization ≥ 1; qu
   assert.deepEqual(parseQuota("anthropic", { "anthropic-ratelimit-unified-5h-status": "rejected", "anthropic-ratelimit-unified-5h-utilization": "1" }), []);
 });
 
+// D127: a header can show a model's own weekly window only through a rejection's representative claim (quota-wait's adapter reads it the
+// same way): the reading is the scoped 7d window at utilization 1, its reset the unified one; a window already read exhausted comes first.
+test("Q-1 D127 a rejection claiming a model's weekly window is one scoped 7d reading", () => {
+  const P = "anthropic-ratelimit-unified-";
+  const reject = (claim: string, over: Record<string, string | undefined> = {}) => Object.fromEntries(Object.entries({
+    [`${P}status`]: "rejected", [`${P}representative-claim`]: claim, [`${P}reset`]: "1795734000", ...over }).filter(([, v]) => v !== undefined)) as Record<string, string>;
+  const AT = "2026-11-26T23:00:00.000Z", scoped = (scope: string) => ({ window: "7d", scope, utilization: 1, resetAt: AT });
+  assert.deepEqual(parseQuota("anthropic", reject("seven_day_opus")), [scoped("opus")]);
+  assert.deepEqual(parseQuota("anthropic", reject("seven_day_Sonnet")), [scoped("sonnet")]);
+  // the unscoped windows stay as read, ahead of it
+  assert.deepEqual(parseQuota("anthropic", reject("seven_day_opus", { [`${P}7d-utilization`]: "0.47", [`${P}7d-reset`]: "1796068800" })),
+    [{ window: "7d", utilization: 0.47, resetAt: "2026-11-30T20:00:00.000Z" }, scoped("opus")]);
+  // no model's window: the unified claims, an empty family, another claim, no reset, a response that is not a rejection
+  for (const h of [reject("five_hour"), reject("seven_day"), reject("seven_day_"), reject("overage"), reject("seven_day_opus", { [`${P}reset`]: undefined }),
+    reject("seven_day_opus", { [`${P}reset`]: "soon" }), reject("seven_day_opus", { [`${P}status`]: "allowed" }), reject("seven_day_opus", { [`${P}status`]: undefined })]) {
+    assert.deepEqual(parseQuota("anthropic", h), [], JSON.stringify(h));
+  }
+  assert.deepEqual(parseQuota("openai", reject("seven_day_opus")), []);
+  // a window that shows the exhaustion makes the claim redundant (the unified window decides, D127)
+  assert.deepEqual(parseQuota("anthropic", reject("seven_day_opus", { [`${P}5h-utilization`]: "1", [`${P}5h-reset`]: "1795734000" })), [{ window: "5h", utilization: 1, resetAt: AT }]);
+});
+
 test("Q-1 unknown provider or missing headers → []", () => {
   assert.deepEqual(parseQuota("openai", LIVE), []);
   assert.deepEqual(parseQuota("local", LIVE), []);
@@ -95,8 +117,8 @@ test("Q-1 property: every reading of random header values is well-formed", () =>
 // LF9.T6: the fallback rule (S43), only while quota-wait is absent.
 
 const rule = createQuotaRule({ maxCloud: 2, q5hOpenEnded: 0.8 });
-const view = (over: { inFlight?: number; q5h?: number; q7d?: number; quotaWait?: boolean } = {}): QuotaView => ({
-  active: [], cloudInFlight: over.inFlight ?? 0, quotaWait: over.quotaWait ?? false,
+const view = (over: { inFlight?: number; q5h?: number; q7d?: number; quotaWait?: boolean; scoped?: Record<string, number> } = {}): QuotaView => ({
+  active: [], cloudInFlight: over.inFlight ?? 0, quotaWait: over.quotaWait ?? false, scoped: new Map(Object.entries(over.scoped ?? {})),
   util: new Map<QuotaWindow, number>([...(over.q5h === undefined ? [] : [["5h", over.q5h] as const]), ...(over.q7d === undefined ? [] : [["7d", over.q7d] as const])]),
 });
 const ask = (kind: ContactKind, cls: RiskClass = "standard", over: Partial<ContactAsk> = {}): ContactAsk =>
@@ -123,14 +145,37 @@ test("Q-4 S43's table", () => {
   assert.equal(rule(view({ q7d: 0.95 }), ask("handoff")), "go");
   assert.equal(rule(view({ q5h: 0.95 }), ask("review")), "go");
   assert.equal(rule(view({ q5h: 0.95 }), ask("corrective")), "go");
-  // exhausted (a window at 1): an elevated review waits, a standard review drops a tier
+  // exhausted (a unified window at 1; D127 amends S43): every review waits, the elevated one and the standard one alike: a lower tier
+  // would land on the same exhausted window
   for (const w of [{ q5h: 1 }, { q7d: 1 }, { q5h: 1.2, q7d: 0.3 }]) {
-    assert.equal(rule(view(w), ask("review", "elevated")), "wait", JSON.stringify(w));
-    assert.equal(rule(view(w), ask("review")), "downgrade", JSON.stringify(w));
-    assert.equal(rule(view(w), ask("integration", "elevated")), "wait", JSON.stringify(w));
-    assert.equal(rule(view(w), ask("plan-review")), "downgrade", JSON.stringify(w));
+    for (const kind of ["review", "integration", "plan-review", "spot"] as const) {
+      assert.equal(rule(view(w), ask(kind, "elevated")), "wait", JSON.stringify([w, kind]));
+      assert.equal(rule(view(w), ask(kind)), "wait", JSON.stringify([w, kind]));
+    }
   }
   assert.equal(rule(view({ q5h: 0.99 }), ask("review", "elevated")), "go");
+  assert.equal(rule(view({ q5h: 0.99 }), ask("review")), "go");
+});
+
+test("Q-4 D127 a model-scoped exhaustion: a standard review drops a tier, an elevated one waits; a unified one beside it waits", () => {
+  const w = { scoped: { opus: 1 } };
+  for (const kind of ["review", "integration", "plan-review", "spot"] as const) {
+    assert.equal(rule(view(w), ask(kind)), "downgrade", kind);
+    assert.equal(rule(view(w), ask(kind, "elevated")), "wait", kind);
+  }
+  // more than one family, above 1 as read
+  assert.equal(rule(view({ scoped: { opus: 1.3, sonnet: 0.2 } }), ask("review")), "downgrade");
+  // below 1: go
+  assert.equal(rule(view({ scoped: { opus: 0.99 } }), ask("review")), "go");
+  assert.equal(rule(view({ scoped: { opus: 0.99 } }), ask("review", "elevated")), "go");
+  // a unified window exhausted too: the lower tier lands on it, so wait (the unified reading decides)
+  for (const u of [{ q5h: 1 }, { q7d: 1 }]) assert.equal(rule(view({ ...w, ...u }), ask("review")), "wait", JSON.stringify(u));
+  // not a review: go (D113); the 5h rule for open-ended contacts is the unified window's
+  for (const a of [ask("corrective"), ask("fit"), ask("handoff")]) assert.equal(rule(view(w), a), "go", JSON.stringify(a));
+  assert.equal(rule(view({ ...w, q5h: 0.9 }), ask("handoff")), "deny");
+  // quota-wait present, or the queue full: as before
+  assert.equal(rule({ ...view(w), quotaWait: true }, ask("review")), "go");
+  assert.equal(rule(view({ ...w, inFlight: 2 }), ask("review")), "queue");
 });
 
 test("Q-4 exhausted, non-review ask → go (S43 literal)", () => {

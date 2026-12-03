@@ -433,7 +433,8 @@ contacts stay exceptions.
 - **Fallback** without quota-wait [Dec]: at most 2 concurrent cloud contacts;
   above q5h 80 % no open-ended contacts except elevated reviews and `t2`
   cards; at exhaustion an elevated review waits and a standard one drops a
-  tier.
+  tier (plan D127: a tier only at a model-scoped exhaustion; an exhausted
+  unified window makes every review wait).
 - pi-retry is dropped: pi's native retry handles transient errors [Dec;
   K 2.14].
 
@@ -775,7 +776,8 @@ record is kept with the author's configuration.
 14. **Quota:** no thresholds; an own quota-wait extension (separate
     repository, via pi-setup) waits at exhaustion and emits events that
     pi-economics meters; fallback: concurrency cap 2, q5h 80 % rule,
-    elevated waits, standard drops a tier. pi-retry is dropped.
+    elevated waits, standard drops a tier (plan D127: only at a model-scoped
+    exhaustion; a unified window makes it wait too). pi-retry is dropped.
 15. **Thinking:** main xhigh; package children xhigh vs medium 50/50; the
     medium arm's per-request budget is a factor, 16k / 32k / unbounded
     (verify llama.cpp support on our build).

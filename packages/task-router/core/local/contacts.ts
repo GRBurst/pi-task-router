@@ -46,10 +46,14 @@ export type ContactGate = { enter(x: GateAsk): Promise<Admission>; inFlight(): n
 /** An elevated review's `wait` re-checks the view this often (D123). */
 export const QUOTA_RECHECK_MS = 60_000;
 
-/** The reading that decided (D123): the 5h window for `deny`, the exhausted one for `wait` and `downgrade`, none for `queue`. */
+/** The reading that decided (D123, D127): the 5h window for `deny`; for `wait` and `downgrade` the exhausted unified window, else the
+ *  exhausted scoped one (a `downgrade` only ever follows a scoped reading alone) as window 7d; none for `queue`. */
 const deciding = (o: QuotaOutcome, q: QuotaView): { window?: QuotaWindow; utilization?: number } => {
-  const at = o === "deny" ? [...q.util].find(([w]) => w === "5h") : o === "queue" ? undefined : [...q.util].find(([, u]) => u >= 1);
-  return at ? { window: at[0], utilization: at[1] } : {};
+  if (o === "queue") return {};
+  const gone = (m: ReadonlyMap<unknown, number>): number | undefined => [...m.values()].find((u) => u >= 1);
+  const at: [QuotaWindow, number | undefined] | undefined = o === "deny" ? ["5h", q.util.get("5h")]
+    : [...q.util].find(([, u]) => u >= 1) ?? ["7d", gone(q.scoped)];
+  return at?.[1] === undefined ? {} : { window: at[0], utilization: at[1] };
 };
 /** `p`, or the abort of `signal`, whichever comes first. */
 const until = (p: Promise<unknown>, signal?: AbortSignal): Promise<unknown> => {

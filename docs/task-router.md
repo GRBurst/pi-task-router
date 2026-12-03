@@ -510,7 +510,11 @@ REV-9; design `docs/local-first/design.md` §5.6).
   each child's. One reading per provider and window is kept until its reset;
   a window `rejected` counts as exhausted. Other providers send none. A 5h or
   7d reading crossing `localFirst.quotaFallback.q5hOpenEnded` (0.8) upward
-  writes one `quota` line `kind: threshold`.
+  writes one `quota` line `kind: threshold`. A rejected response whose
+  `representative-claim` names one model's weekly window (`seven_day_opus`),
+  with no unified window exhausted in it, gives one *scoped* reading for
+  that model family (7d, utilization 1, the response's unified reset), kept
+  until its reset like the others and writing no threshold line (D127).
 - *quota-wait, optional.* When pi-quota-wait (its registry
   `globalThis.__quotaWait_v1`, version 1) is loaded, it holds a request that
   hit an exhausted window until the window resets, and resumes it. The
@@ -539,10 +543,17 @@ REV-9; design `docs/local-first/design.md` §5.6).
   readings:
   - at most `quotaFallback.maxCloud` (2) of them run at once; the next
     waits for one to end, first come first served;
-  - a window exhausted (≥ 1): an elevated review waits until the reading
-    resets (re-checked every 60 s); a standard review drops one reviewer
-    tier of `localFirst.reviewers` (Opus → Sonnet → Haiku). Its `review`
-    line names the reviewer that ran and keeps the review's E3 arm;
+  - a unified window exhausted (≥ 1: the 5h window, or the unscoped 7d):
+    every review waits until the reading resets (re-checked every 60 s),
+    the standard one too: Anthropic's 5h window is unified across models,
+    so a lower tier would land on the same window (D127);
+  - only a model-scoped window exhausted (one model's weekly limit): an
+    elevated review waits the same way; a standard review drops one
+    reviewer tier of `localFirst.reviewers` (Opus → Sonnet → Haiku). Its
+    `review` line names the reviewer that ran and keeps the review's E3
+    arm; its `quota` line has `window: "7d"`. The rule does not look at the
+    reviewer's own model: any standard review drops, whichever family
+    the reading names;
   - the 5h window at `q5hOpenEnded` or above: no open-ended contact. The
     ladder's hand-off is the one: it is refused (unless its node's card
     claims a `t2` trigger), its step cannot run and the ladder stops the
@@ -552,7 +563,7 @@ REV-9; design `docs/local-first/design.md` §5.6).
     Esc: its node's ladder waits until a slot frees.
   Each contact the rule does not let go writes one `quota` line
   `kind: fallback` with its `outcome` (`queue`, `deny`, `wait`,
-  `downgrade`); its `taskId` is the attempt's review id or the hand-off's
+  `downgrade`, the last only at a scoped reading); its `taskId` is the attempt's review id or the hand-off's
   name. With quota-wait the rule lets every contact go.
 - *Settings.* `localFirst.quotaFallback = { maxCloud, q5hOpenEnded }`
   (`maxCloud` a positive integer, `q5hOpenEnded` a number in (0, 1]; else

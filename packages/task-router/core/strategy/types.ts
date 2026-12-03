@@ -43,8 +43,9 @@ export type BreakerLimits = Counters;
 export type Trip = "same-test" | "diff-apply" | "verify" | "turns" | "uncached";
 export type QuotaWindow = "5h" | "7d";
 export interface ActiveWait { provider: string; window: QuotaWindow; resetAt: string }
-/** `util`: the latest reading per window, only while its `resetAt > now` (S43: a reading leaves the view at its reset). */
-export interface QuotaView { active: ActiveWait[]; util: ReadonlyMap<QuotaWindow, number>; cloudInFlight: number; quotaWait: boolean }
+/** `util`: the latest reading per unified window, only while its `resetAt > now` (S43: a reading leaves the view at its reset).
+ *  `scoped` (D127): the same for a model family's own weekly window (`opus`), which binds that model alone. */
+export interface QuotaView { active: ActiveWait[]; util: ReadonlyMap<QuotaWindow, number>; scoped: ReadonlyMap<string, number>; cloudInFlight: number; quotaWait: boolean }
 export interface ContactAsk { kind: ContactKind; open: boolean; cls: RiskClass; t2: boolean }
 export type QuotaDecision = "go" | "queue" | "deny" | "wait" | "downgrade";
 

@@ -10,6 +10,7 @@ import { verdictSubmit } from "../core/local/overseer.ts";
 import { createContactGate } from "../core/local/contacts.ts";
 import { accepted, card, harness, provideSkills } from "./harness.ts";
 import { LF, treeRig } from "./tree-rig.ts";
+import type { QuotaWindow } from "../core/strategy/types.ts";
 
 type Placed = Extract<PolicyResult, { model: string }>;
 const XP = { profile: "local-first", localFirst: { experimental: true } } as const;
@@ -19,6 +20,9 @@ const T0 = Date.UTC(2026, 9, 2, 12, 0, 0);
 const hdr = (window: "5h" | "7d", u: number, resetIn = 3_600_000): Record<string, string> =>
   ({ [`${H}${window}-utilization`]: String(u), [`${H}${window}-reset`]: String((T0 + resetIn) / 1000) });
 const iso = (resetIn = 3_600_000) => new Date(T0 + resetIn).toISOString();
+/** A rejection claiming `family`'s weekly window (D127), the unified reset `resetIn` ms from the clock start. */
+const claim = (family: string, resetIn = 3_600_000): Record<string, string> =>
+  ({ [`${H}status`]: "rejected", [`${H}representative-claim`]: `seven_day_${family}`, [`${H}reset`]: String((T0 + resetIn) / 1000) });
 
 /** A main session (its id `s-x`) on an actor at `policyApi`, `raw` settings. */
 function session(raw: Record<string, unknown>, policyApi?: number) {
@@ -208,6 +212,7 @@ test("Q-2 absent or version 2: one notice per process (two sessions, one notice)
       assert.equal(notes[0]!.length, 1, JSON.stringify(notes));
       assert.ok(notes[0]![0]!.startsWith("task-router: quota-wait"), notes[0]![0]);
       assert.ok(notes[0]![0]!.includes("the quota fallback is on"), notes[0]![0]);
+      assert.ok(notes[0]![0]!.includes("an exhausted window makes a review wait, except one model's weekly window, where a standard review drops a tier"), notes[0]![0]);
       assert.deepEqual(notes[1], [], "the second session: no notice");
       if (present) assert.deepEqual([present.calls(), present.fns.size], [0, 0], "a version-2 registry is not read");
     } finally { reset(); }
@@ -259,9 +264,10 @@ test("Q-3 a waiting child: a turn-budget overrun trips nothing, the ladder waits
 });
 
 // LF9.T7 (spec Q-4 b; S43; D123, D124): without quota-wait the fallback runs at each cloud contact of a local-first session: at
-// most `maxCloud` overseer attempts in flight (the rest queue, first come first served), an exhausted window drops a standard
-// review a tier (Opus → Sonnet: the reviewer that ran on its line, its E3 arm kept) and holds an elevated one until the reading
-// leaves the view. Each contact the rule does not let go writes one `quota` line `kind: fallback` with its `outcome`.
+// most `maxCloud` overseer attempts in flight (the rest queue, first come first served), an exhausted unified window holds every review
+// until the reading leaves the view, and a model-scoped one drops a standard review a tier (Opus → Sonnet: the reviewer that ran on its
+// line, its E3 arm kept; D127, which amends the first rule: any exhausted window dropped it) and holds an elevated one. Each contact the
+// rule does not let go writes one `quota` line `kind: fallback` with its `outcome`.
 const OPUS_CHOICE = { reviewer: "opus", binding: true, fresh: true, orthogonal: false } as const;
 const VERDICT = { verdict: "APPROVE", summary: "fine", findings: [] };
 function reviews(s: ReturnType<typeof session>) {
@@ -300,10 +306,44 @@ test("Q-4 three concurrent reviews without quota-wait: the third waits until one
   } finally { reset(); }
 });
 
-test("Q-4 an exhausted window: a standard review on Sonnet, its E3 arm kept; an elevated one waits for the reset", async () => {
+// D127 (amends S43, D113 and LF9.T7's downgrade): Anthropic's 5h window is unified across models, so a lower tier lands on the same
+// exhausted window: an exhausted unified window (5h, or the unscoped 7d) makes every review wait for the reading to leave the view,
+// the standard one too; only a model-scoped reading (a rejection claiming one model's weekly window) drops a standard review a tier.
+test("Q-4 D127 an exhausted unified window: a standard review waits for the reset like an elevated one, on its own reviewer", async () => {
+  for (const [which, window, h] of [["5h", "5h", hdr("5h", 1.0)], ["7d", "7d", hdr("7d", 1.0)]] as const) {
+    reset();
+    const s = session(XP, 3), r = reviews(s);
+    s.main(h);
+    const t0 = s.h.clock.t, sleeps0 = s.h.sleeps.length;
+    s.h.hooks.onSleep = () => { if (r.spawns().length === 1) r.submit(0); };
+    const out = await r.run("standard");
+    assert.equal(out.ok, true, which);
+    assert.equal((r.spawns()[0]!.policy as Placed).model, "anthropic/claude-opus-5-5", `${which}: no lower tier`);
+    assert.ok(s.h.clock.t - t0 >= 3_600_000, `${which}: it waited for the reset`);
+    assert.ok(s.h.sleeps.slice(sleeps0).includes(60_000), JSON.stringify(s.h.sleeps.slice(sleeps0, sleeps0 + 3)));
+    const [line] = r.lines();
+    assert.deepEqual(line!.slice(1, 4), ["opus", "opus", "approve"], which);
+    assert.ok((line![4] as string[]).includes("E3=opus"), JSON.stringify(line));
+    assert.deepEqual(s.quota().filter((l) => l.kind === "fallback"), [{ event: "quota", taskId: line![0], sessionId: "s-x", provider: "anthropic", window,
+      source: "headers", kind: "fallback", utilization: 1, outcome: "wait" }], `${which}: one wait line, no downgrade`);
+    // the elevated review does the same
+    const t1 = s.h.clock.t;
+    s.main(hdr(window, 1.0, 7_200_000));
+    s.h.hooks.onSleep = () => { if (r.spawns().length === 2) r.submit(1); };
+    assert.equal((await r.run("elevated")).ok, true);
+    assert.equal((r.spawns()[1]!.policy as Placed).model, "anthropic/claude-opus-5-5");
+    assert.ok(s.h.clock.t - t1 >= 3_600_000, `${which}: the elevated one waited too`);
+    assert.deepEqual(s.quota().filter((l) => l.kind === "fallback").map((l) => l.outcome), ["wait", "wait"], which);
+  }
+});
+
+test("Q-4 D127 a model-scoped exhaustion: a standard review on Sonnet, its E3 arm kept; an elevated one waits for the reset", async () => {
   reset();
   const s = session(XP, 3), r = reviews(s);
-  s.main(hdr("5h", 1.0));
+  s.main(claim("opus"));
+  // the reading is the view's scoped one, writes no threshold line, leaves at its reset
+  assert.deepEqual([[...s.h.router.quota.view("anthropic").util], [...s.h.router.quota.view("anthropic").scoped]], [[], [["opus", 1]]]);
+  assert.deepEqual(s.quota(), [], "a scoped reading writes no threshold line");
   s.h.hooks.onSleep = () => { if (r.spawns().length === 1) r.submit(0); };
   const out = await r.run("standard");
   assert.equal(out.ok, true);
@@ -311,22 +351,36 @@ test("Q-4 an exhausted window: a standard review on Sonnet, its E3 arm kept; an 
   const [line] = r.lines();
   assert.deepEqual(line!.slice(1, 4), ["sonnet", "sonnet", "approve"]);
   assert.ok((line![4] as string[]).includes("E3=opus"), JSON.stringify(line));
-  // review rv-lf9 M2: the caller (its contact line) and the session entry name the member that ran
   assert.deepEqual(out.ok && [out.member, out.model, out.reviewId], ["sonnet", "anthropic/claude-sonnet-5-5", line![0]]);
-  assert.deepEqual(s.h.f.entries.filter((e) => e.type === "task-router/review").map((e) => (e.data as { member: string }).member), ["sonnet"]);
-  const fallback = s.quota().filter((l) => l.kind === "fallback");
-  assert.deepEqual(fallback, [{ event: "quota", taskId: line![0], sessionId: "s-x", provider: "anthropic", window: "5h", source: "headers", kind: "fallback",
-    utilization: 1, outcome: "downgrade" }]);
-  // elevated: waits (re-checking every 60 s) until the exhausted reading's reset, then runs on Opus
+  assert.deepEqual(s.quota().filter((l) => l.kind === "fallback"), [{ event: "quota", taskId: line![0], sessionId: "s-x", provider: "anthropic", window: "7d",
+    source: "headers", kind: "fallback", utilization: 1, outcome: "downgrade" }]);
+  // elevated: waits (re-checking every 60 s) until the scoped reading's reset, then runs on Opus
   const t0 = s.h.clock.t, sleeps0 = s.h.sleeps.length;
   s.h.hooks.onSleep = () => { if (r.spawns().length === 2) r.submit(1); };
   assert.equal((await r.run("elevated")).ok, true);
   assert.equal((r.spawns()[1]!.policy as Placed).model, "anthropic/claude-opus-5-5");
   assert.ok(s.h.clock.t - t0 >= 3_600_000, "it waited for the reset");
-  assert.ok(s.h.sleeps.slice(sleeps0).includes(60_000), JSON.stringify(s.h.sleeps.slice(sleeps0, sleeps0 + 3)));
-  const waited = s.quota().filter((l) => l.kind === "fallback").at(-1);
-  assert.deepEqual(waited, { event: "quota", taskId: r.lines()[1]![0], sessionId: "s-x", provider: "anthropic", window: "5h", source: "headers",
-    kind: "fallback", utilization: 1, outcome: "wait" });
+  assert.ok(s.h.sleeps.slice(sleeps0).includes(60_000));
+  assert.deepEqual(s.quota().filter((l) => l.kind === "fallback").at(-1), { event: "quota", taskId: r.lines()[1]![0], sessionId: "s-x", provider: "anthropic",
+    window: "7d", source: "headers", kind: "fallback", utilization: 1, outcome: "wait" });
+  assert.deepEqual([...s.h.router.quota.view("anthropic").scoped], [], "the reading left the view at its reset");
+});
+
+// D127: the `quota` line names the reading that decided: a unified window first (a `wait`), the scoped one (a `downgrade`, or the `wait` of
+// an elevated review at a scoped reading alone) as window 7d.
+test("Q-4 D127 the gate's quota line names the deciding reading: the unified window before a scoped one", async () => {
+  const run = async (util: [QuotaWindow, number][], scoped: [string, number][], first: "wait" | "downgrade") => {
+    const told: { window?: string; utilization?: number; outcome: string }[] = [];
+    let calls = 0;
+    const g = createContactGate({ on: () => true, view: () => ({ active: [], util: new Map(util), scoped: new Map(scoped), cloudInFlight: 0, quotaWait: false }),
+      rule: () => (calls++ === 0 ? first : "go"), sleep: async () => {}, log: (i) => void told.push(i) });
+    await g.enter({ name: "rv", provider: "anthropic", ask: { kind: "review", open: false, cls: "standard", t2: false }, hold: false, canDrop: true });
+    return told.map(({ window, utilization, outcome }) => [window, utilization, outcome]);
+  };
+  assert.deepEqual(await run([["5h", 0.5], ["7d", 1.1]], [["opus", 1]], "wait"), [["7d", 1.1, "wait"]], "unified first");
+  assert.deepEqual(await run([["5h", 1], ["7d", 1.1]], [], "wait"), [["5h", 1, "wait"]]);
+  assert.deepEqual(await run([["5h", 0.5]], [["opus", 1.2]], "downgrade"), [["7d", 1.2, "downgrade"]], "a scoped reading alone");
+  assert.deepEqual(await run([["5h", 0.5]], [["opus", 1.2]], "wait"), [["7d", 1.2, "wait"]], "an elevated review at a scoped reading");
 });
 
 // D124: the hand-off is the open-ended contact: at the 5h window's `q5hOpenEnded` it is denied (unless its card claims a `t2`
@@ -374,7 +428,7 @@ test("Q-4 the hand-off at q5h ≥ q5hOpenEnded: denied, the ladder stops; a t2 c
 // arrival while others wait queues behind them; a waiter that an Esc ends leaves its place and holds no slot.
 function gate1(rule: (q: { cloudInFlight: number }) => "go" | "queue" = (q) => (q.cloudInFlight >= 1 ? "queue" : "go")) {
   const told: string[] = [], order: string[] = [];
-  const g = createContactGate({ on: () => true, view: () => ({ active: [], util: new Map(), cloudInFlight: 0, quotaWait: false }), rule, sleep: async () => {},
+  const g = createContactGate({ on: () => true, view: () => ({ active: [], util: new Map(), scoped: new Map(), cloudInFlight: 0, quotaWait: false }), rule, sleep: async () => {},
     log: (i) => void told.push(`${i.name} ${i.outcome}`) });
   const ask = { kind: "review", open: false, cls: "standard", t2: false } as const;
   const enter = (name: string, signal?: AbortSignal, hold = true) => g.enter({ name, provider: "anthropic", ask, hold, canDrop: false, ...(signal && { signal }) })
@@ -463,7 +517,7 @@ test("Q-2 a child session that loads the router does not subscribe (rv-lf9 m3)",
 test("Q-4 the gate keys a member by its model's provider, not its failover group (rv-lf9 m4)", async () => {
   reset();
   const s = session({ ...XP, models: { opus: { provider: "team" } } }, 3), r = reviews(s);
-  s.main(hdr("5h", 1.0));
+  s.main(claim("opus")); // D127: only a model-scoped exhaustion drops a tier
   s.h.hooks.onSleep = () => { if (r.spawns().length === 1) r.submit(0); };
   const out = await r.run("standard");
   assert.deepEqual(out.ok && out.member, "sonnet");
