@@ -53,6 +53,9 @@ test("factor keys", () => {
   assert.deepEqual(one({ E2: true }).settings.experiments.factors, {}, "not an object");
   assert.deepEqual(one({ E2: { enabled: true, weight: [1, 0, 0] } }).settings.experiments.factors, { E2: { enabled: true } }, "an unknown key");
   assert.deepEqual(one({ E0: { enabled: true } }).settings.experiments.factors, {}, "E0 runs by cloudOnlyShare");
+  // E0 v2 (D99): E0b runs by the share too
+  const e0b = one({ E0b: { enabled: true, weights: [1, 1] } });
+  assert.deepEqual([e0b.settings.experiments.factors, e0b.problems], [{}, ["experiments.factors.E0b: E0b runs while experiments.cloudOnlyShare is above 0; ignored"]]);
   assert.deepEqual(one([]).settings.experiments.factors, {}, "factors not an object");
   // before its release a factor stays disabled, with the problem the spec names
   const early = one({ E2: { enabled: true, weights: [1, 1, 1] } }, "0.3.0");

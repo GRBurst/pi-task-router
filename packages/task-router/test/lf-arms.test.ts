@@ -4,7 +4,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { draw, pick } from "../core/strategy/draw.ts";
-import { FACTORS, armsOf, assign } from "../core/strategy/arms.ts";
+import { FACTORS, armsOf, assign, effective } from "../core/strategy/arms.ts";
+import { createChainStore, e0Unit } from "../core/chainstore.ts";
 import type { ExperimentsSettings } from "../core/types.ts";
 import { seeded } from "./rand.ts";
 
@@ -53,6 +54,7 @@ test("RND-2", () => {
 // Spec §2.8, literally: id, unit, levels (the default first), from. Every factor ships disabled (D63).
 const TABLE: [string, string, string[], string][] = [
   ["E0", "session", ["as-used", "cloud-only"], "0.3.0"],
+  ["E0b", "chain", ["as-used", "cloud-only"], "0.5.0"],
   ["E2", "session", ["standard", "small", "large"], "0.4.0"],
   ["E3", "review", ["opus", "sonnet"], "0.4.0"],
   ["E12", "child", ["xhigh", "medium"], "0.5.0"],
@@ -127,4 +129,38 @@ test("RND-5 levels", () => {
   const settingsShaped = { seed: "task-router", cloudOnlyShare: 0, factors: { E2: { enabled: true, weights: [0, 1, 0] } } };
   assert.equal(assign(settingsShaped, "E2", "s-1", moved), "standard");
   assert.deepEqual(armsOf(settingsShaped, "session", "s-1", moved), ["E2=standard"]);
+});
+
+// E0 v2 (RND-1 amended, D99): E0b is a registry factor beside E0 (E0's row unchanged, LOG-4), unit `chain`; like E0 it runs by the
+// share ([1 − s, s], on iff s > 0), and no unit's `armsOf` lists it: only a triggered spawn of an E0 v2 session draws it.
+test("RND-1 E0b: weights from the share; never in armsOf", () => {
+  for (const s of [0, 0.1, 0.5, 1]) {
+    const x: ExperimentsSettings = { seed: "task-router", cloudOnlyShare: s, factors: { E0b: { enabled: s === 0, weights: [1, 0] } } };
+    assert.deepEqual(effective(x, "E0b"), { enabled: s > 0, weights: [1 - s, s] }, `share ${s}`);
+    for (const k of ["session", "review", "child", "request", "node", "package", "ladder", "chain"] as const)
+      assert.ok(!armsOf(x, k, "s-1:t1").some((a) => a.startsWith("E0b=")), `share ${s} ${k}`);
+  }
+});
+
+// RND-2/3 extended: E0b draws per chain unit (`mainSid:root`); over 20 000 units its levels follow [1 − s, s], and two chains of one
+// session draw independently (the unit is the chain, not the session).
+test("RND-2 E0b", () => {
+  const none = createChainStore(() => undefined);
+  const N = 20_000;
+  for (const s of [0.1, 0.5]) {
+    const x: ExperimentsSettings = { seed: "task-router", cloudOnlyShare: s, factors: {} };
+    let cloud = 0;
+    const joint = new Map<string, number>();
+    for (let i = 0; i < N; i++) {
+      const [a, b] = ["t-a", "t-b"].map((t) => assign(x, "E0b", e0Unit(`s-${i}`, t, undefined, none)));
+      if (a === "cloud-only") cloud++;
+      joint.set(`${a}|${b}`, (joint.get(`${a}|${b}`) ?? 0) + 1);
+    }
+    assert.ok(Math.abs(cloud / N - s) <= 0.02, `share ${s}: ${cloud / N}`);
+    const p = (l: string) => (l === "cloud-only" ? s : 1 - s);
+    for (const a of ["as-used", "cloud-only"]) for (const b of ["as-used", "cloud-only"]) {
+      const got = (joint.get(`${a}|${b}`) ?? 0) / N;
+      assert.ok(Math.abs(got - p(a) * p(b)) <= 0.02, `share ${s} ${a}|${b}: ${got} vs ${p(a) * p(b)}`);
+    }
+  }
 });

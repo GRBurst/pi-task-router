@@ -462,15 +462,16 @@ const atLeast = (version: string, from: string): boolean => {
   return i < 0 || a[i]! > b[i]!;
 };
 
-/** `experiments.factors` (spec §2.1, §2.8): known ids only (E0 runs by its share), `{enabled?, weights?}` with one
+/** `experiments.factors` (spec §2.1, §2.8): known ids only (E0 and E0b run by the share), `{enabled?, weights?}` with one
  *  non-negative weight per level, not all 0; enabling a factor before its release is a problem and keeps it disabled. */
 function validateFactors(raw: Record<string, unknown>, problems: string[], version: string): ExperimentsSettings["factors"] {
   const out: ExperimentsSettings["factors"] = {};
   for (const [k, v] of Object.entries(raw)) {
     const p = (why: string, key = k): void => void problems.push(`experiments.factors.${key}: ${why}`);
     // an own key only: "constructor" or "__proto__" is no factor (a problem, not a throw)
-    const f: Factor | undefined = k !== "E0" && Object.hasOwn(FACTORS, k) ? FACTORS[k as FactorId] : undefined;
-    if (!f) { p(k === "E0" ? "E0 runs while experiments.cloudOnlyShare is above 0; ignored" : "unknown factor; ignored"); continue; }
+    const byShare = k === "E0" || k === "E0b"; // E0 and E0b (E0 v2, D99) run by the share
+    const f: Factor | undefined = !byShare && Object.hasOwn(FACTORS, k) ? FACTORS[k as FactorId] : undefined;
+    if (!f) { p(byShare ? `${k} runs while experiments.cloudOnlyShare is above 0; ignored` : "unknown factor; ignored"); continue; }
     if (!isObj(v)) { p("not an object; ignored"); continue; }
     const e: ExperimentsSettings["factors"][string] = {};
     for (const [key, x] of Object.entries(v)) {

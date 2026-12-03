@@ -5,11 +5,11 @@ import type { ExperimentsSettings } from "../types.ts";
 import { draw, pick } from "./draw.ts";
 
 export type FactorId =
-  | "E0" | "E2" | "E3" | "E12" | "E13" | "E4" | "E5" | "E6" | "E7" | "E8" | "E9" | "E10" | "E11"
+  | "E0" | "E0b" | "E2" | "E3" | "E12" | "E13" | "E4" | "E5" | "E6" | "E7" | "E8" | "E9" | "E10" | "E11"
   | "E14c" | "E14m" | "E14f" | "E14b" | "E15" | "E16" | "E17" | "E18";
 /** What one draw is for: its unit's id is the draw's `unit` (a session id, a node id, a review's session id + node + reviewed
  *  commit, …). A review's unit is not its review id: that is minted per attempt, after the reviewer is chosen (plan decision lf14). */
-export type FactorUnit = "session" | "review" | "child" | "request" | "node" | "package" | "ladder";
+export type FactorUnit = "session" | "review" | "child" | "request" | "node" | "package" | "ladder" | "chain";
 export interface Factor {
   id: FactorId; unit: FactorUnit; levels: readonly string[]; weights: readonly number[];
   /** The first release whose mechanism runs the factor; enabling it in an earlier one is a settings problem. */
@@ -26,9 +26,11 @@ const factor = (id: FactorId, unit: FactorUnit, levels: readonly string[], from:
   ({ id, unit, levels, weights: weights ?? levels.map(() => 1), from, enabled: false });
 
 export const FACTORS: Readonly<Record<FactorId, Factor>> = {
-  // E0's weights come from `cloudOnlyShare` ([1 − s, s], `effective`); these [0.9, 0.1] are unused placeholders (they mirror
-  // the default share 0.1, D64). A reader of FACTORS takes E0's weights from the share, never from here (docs/outcome-log.md).
+  // E0's and E0b's weights come from `cloudOnlyShare` ([1 − s, s], `effective`); their weights here are unused placeholders (E0's mirror
+  // the default of its releases, 0.1, D64; E0b's the default from 0.5.0, 0.5, D104). A reader of FACTORS takes their weights from the
+  // share, never from here (docs/outcome-log.md). E0 is the per-session design (v1); E0b the per-task-chain one (E0 v2, D99), unit `chain`.
   E0: factor("E0", "session", ["as-used", "cloud-only"], "0.3.0", [0.9, 0.1]),
+  E0b: factor("E0b", "chain", ["as-used", "cloud-only"], "0.5.0", [0.5, 0.5]),
   E2: factor("E2", "session", ["standard", "small", "large"], "0.4.0"),
   E3: factor("E3", "review", ["opus", "sonnet"], "0.4.0"),
   E12: factor("E12", "child", ["xhigh", "medium"], "0.5.0"),
@@ -57,10 +59,10 @@ export type SnapshotFactor = { enabled?: boolean; levels?: readonly string[]; we
 /** What a draw reads: the session's snapshot (spec §2.2) or settings of the same shape. */
 export type ExperimentsSnapshot = Omit<ExperimentsSettings, "factors"> & { factors: Record<string, SnapshotFactor> };
 
-/** A factor's effective switch and weights: the snapshot's, else the registry's; E0's from its share s: on while s > 0,
+/** A factor's effective switch and weights: the snapshot's, else the registry's; E0's and E0b's from the share s: on while s > 0,
  *  weights [1 − s, s] (spec §2.8). */
 export const effective = (x: ExperimentsSnapshot, id: FactorId, reg: Registry = FACTORS): { enabled: boolean; weights: readonly number[] } =>
-  id === "E0" ? { enabled: x.cloudOnlyShare > 0, weights: [1 - x.cloudOnlyShare, x.cloudOnlyShare] }
+  id === "E0" || id === "E0b" ? { enabled: x.cloudOnlyShare > 0, weights: [1 - x.cloudOnlyShare, x.cloudOnlyShare] }
   : { enabled: x.factors[id]?.enabled ?? reg[id].enabled, weights: x.factors[id]?.weights ?? reg[id].weights };
 
 /** A factor's levels as the snapshot took them, else the registry's (RND-5: a moved first level does not move a session's arms). */
@@ -73,9 +75,10 @@ export const assign = (x: ExperimentsSnapshot, id: FactorId, unit: string, reg: 
 };
 
 /** A unit's arms (spec §2.4 `arms`): `id=level` of every enabled factor of its kind, sorted; a disabled factor is absent.
- *  E0 is not among them: only an eligible cloud-first session draws it (D93), and the shell adds its arm. */
+ *  E0 is not among them: only an eligible cloud-first session draws it (D93), and the shell adds its arm; nor is E0b: only a triggered
+ *  spawn of an E0 v2 session draws it (D94), and its arm is that spawn line's. */
 export const armsOf = (x: ExperimentsSnapshot, kind: FactorUnit, unit: string, reg: Registry = FACTORS): string[] =>
-  Object.values(reg).filter((f) => f.id !== "E0" && f.unit === kind && effective(x, f.id, reg).enabled).map((f) => `${f.id}=${assign(x, f.id, unit, reg)}`).sort();
+  Object.values(reg).filter((f) => f.id !== "E0" && f.id !== "E0b" && f.unit === kind && effective(x, f.id, reg).enabled).map((f) => `${f.id}=${assign(x, f.id, unit, reg)}`).sort();
 
 /** The `id=level` lines of `armsOf` (and of a line's `arms`) as the map the strategy parts read (S33, `Arms`), and back, sorted. */
 export const armsToMap = (lines: readonly string[]): Record<string, string> => Object.fromEntries(lines.map((a) => a.split("=") as [string, string]));
