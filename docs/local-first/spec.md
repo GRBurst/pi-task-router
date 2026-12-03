@@ -393,7 +393,7 @@ design's review points (CON-3), E10 `2` its leaf rounds.
 |---|---|---|---|
 | CON-1 | Leaf rounds | ≤ E10 rounds (default 2); a re-review gets only the diff since the last reviewed commit | `test/lf-contacts.test.ts › "CON-1"` |
 | CON-2 | Counted contacts | every contact increments its node's counter (persisted) and writes one `contact` line | `test/lf-contacts-shell.test.ts › "CON-2"` |
-| CON-3 | Review points | top-level plan review iff E7 on and (> 1 child or elevated); integration review iff E8 on and (combined diff > 150 or elevated); plan review at every level iff E9 on | `test/lf-contacts.test.ts › "CON-3"` (table) |
+| CON-3 | Review points | plan review at a split with > 1 child or an elevated node: at the top level iff E7 on, at every level iff E9 on; integration review iff E8 on and (combined diff > 150 or elevated) | `test/lf-contacts.test.ts › "CON-3"` (table) |
 | CON-4 | Ladder | breaker or failed check: (medium child → one retry at xhigh) → split (unmerged, caps allow) → one bounded corrective (Sonnet standard, Opus elevated) → one open-ended hand-off one tier up → stop; each step ≤ once per node; E11 variants | `test/lf-ladder.test.ts › "CON-4"` (property over failure sequences) |
 | CON-5 | Breakers | package children: same-test failures 3, failed diff applications 2, verification failures 2, the turn budget, uncached input ≥ the breaker value; each trip logged (`hint`) and enters the ladder | `test/lf-breakers.test.ts › "CON-5 <breaker>"` |
 | CON-6 | Corrective | payload = goal, check, last failures, focal diff; result via `submit_correction`; a fresh local child runs the revised package | `test/lf-corrective.test.ts › "CON-6"` |
