@@ -1617,9 +1617,10 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   (0.5.0) keeps it off before R3; the spawn line's `arms` for E12/E13 and E13's medium-only draw are LF15.T1's. Test `lf-thinking`
   "LOC-2" (red: `child` threw "not yet"; a medium draw ran xhigh).
 
-#### LF12.T2 Build verification (LOC-3 a) `[ ] todo`
+#### LF12.T2 Build verification (LOC-3 a) `[x] done`
 - Files: `core/local/thinking.ts` (new); test `lf-thinking` "supported".
 - RED: `/props` fixtures: build 10964 + end tag → true; 10963, no tag, or unknown → false.
+- As built: `budgetSupported(facts)` (`core/local/thinking.ts`) reads LF10.T2's `ServingFacts`: `build ≥ BUDGET_BUILD` (10964) and a `templateEndTag`; `"unknown"` (no injected `fetch`, NR-5) or an absent fact → false. The fixtures go through `createServing`, so the `/props` parse is covered end to end. Red: `core/local/thinking.ts` missing.
 
 #### LF12.T3 Payload rewrite (LOC-3 b) `[ ] todo`
 - Files: `core/local/thinking.ts`; test `lf-thinking` "payload".

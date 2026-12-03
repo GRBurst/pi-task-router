@@ -4,6 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { PolicyResult } from "../core/api.ts";
 import { createGit, gitRunner } from "../core/local/git.ts";
+import { createServing, type ServingFetch } from "../core/local/serving.ts";
+import { BUDGET_BUILD, budgetSupported } from "../core/local/thinking.ts";
 import { defaults, parseSettings } from "../core/settings.ts";
 import { localFirst } from "../core/strategy/local-first.ts";
 import { accepted, card, harness, provideSkills } from "./harness.ts";
@@ -74,4 +76,31 @@ test("LOC-2 the main stays at xhigh with E12 on; a kind-placed child (no package
   assert.deepEqual(h.f.thinking.sets, ["xhigh"], "the main: xhigh, once, at the start");
   const scout = accepted(await h.a.spawn({ name: "k1", task: card({ kind: "scout", files: ["src/a.ts"] }) } as never)) as Placed;
   assert.equal(scout.thinkingLevel, "xhigh", "a child placed by its kind: today's level");
+});
+
+// LF12.T2 (LOC-3 a): the per-request budget is sent only to a verified build: llama-server b10964 or later, whose chat template has a
+// thinking end tag (design §5.7: the field is applied only then; specialised templates ignore it silently).
+const URL0 = "http://localhost:8080";
+const TEMPLATE = "{%- if m.reasoning %}<think>\n{{ m.reasoning }}\n</think>\n{%- endif %}";
+/** What `createServing` reads of a server answering `/props` with `props` (a string body is no JSON). */
+const served = (props: unknown, health = 200): ServingFetch => async (url) => {
+  const path = url.slice(URL0.length);
+  if (path === "/props") return { status: props === undefined ? 404 : 200, json: async () => (typeof props === "string" ? JSON.parse(props) : props) };
+  return { status: path === "/health" ? health : 404, json: async () => ({}) };
+};
+const supported = async (props: unknown, health = 200): Promise<boolean> => budgetSupported(await createServing({ fetch: served(props, health), url: URL0 }).facts());
+
+test("LOC-3 supported: build 10964 and a thinking end tag → true; an older build, no end tag, or unknown → false", async () => {
+  assert.equal(BUDGET_BUILD, 10964);
+  assert.equal(await supported({ build_info: "b10964-b29c606", chat_template: TEMPLATE }), true, "the verified build");
+  assert.equal(await supported({ build_info: "b11200-abcdef0", chat_template: TEMPLATE }), true, "a later build");
+  assert.equal(await supported({ build_info: "b10963-0000000", chat_template: TEMPLATE }), false, "one build before");
+  assert.equal(await supported({ build_info: "b10964-b29c606", chat_template: "{{ messages }}" }), false, "no thinking end tag (a specialised template)");
+  assert.equal(await supported({ build_info: "b10964-b29c606" }), false, "no template in /props");
+  assert.equal(await supported({ chat_template: TEMPLATE }), false, "no build");
+  assert.equal(await supported({ build_info: "unknown", chat_template: TEMPLATE }), false, "a build without its number");
+  assert.equal(await supported(undefined), false, "/props not served (404)");
+  assert.equal(await supported("not json"), false, "a malformed body");
+  assert.equal(budgetSupported("unknown"), false, "no injected fetch: nothing read (NR-5)");
+  assert.equal(budgetSupported(undefined), false);
 });
