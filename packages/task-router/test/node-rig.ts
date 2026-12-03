@@ -12,9 +12,9 @@ import { policyGit } from "../core/local/policyfile.ts";
 export function nodeRig(settings: Record<string, unknown> = {}) {
   const m = mergeRig({ settings });
   const tree = createTreeStore((type, data) => { m.entries.push({ type, data: structuredClone(data) }); });
-  const nodeLines: Array<Record<string, unknown>> = [];
+  const nodeLines: Array<Record<string, unknown>> = [], contactLines: Array<Record<string, unknown>> = [];
   const nodes: NodeDeps = { tree, localFirst: () => true, caps: () => ({ maxDepth: 3, maxChildren: 5, planLines: 150 }),
-    strategy: localFirst(m.settings), arms: () => ({}), reviewArms: () => ({}), childArms: () => ({}), log: { node(i) { nodeLines.push(i); }, split() {} } };
+    strategy: localFirst(m.settings), arms: () => ({}), reviewArms: () => ({}), childArms: () => ({}), log: { node(i) { nodeLines.push(i); }, split() {}, contact(i) { contactLines.push(i); } } };
   const lines: MergeInput[] = [];
   m.ports.nodes = nodes;
   m.ports.policy = policyGit(gitRunner("git", m.r.env)); // CLS-2: the policy file at main's tip
@@ -33,6 +33,6 @@ export function nodeRig(settings: Record<string, unknown> = {}) {
     m.r.commit("form.ts", "a\nb\n", "form", child.worktree);
     return { root, child };
   };
-  return { ...m, tree, nodes, nodeLines, lines, node, shape };
+  return { ...m, tree, nodes, nodeLines, contactLines, lines, node, shape };
 }
 

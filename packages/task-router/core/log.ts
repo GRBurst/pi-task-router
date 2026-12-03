@@ -1,7 +1,7 @@
 // Outcome log with verdict tracking: a task killed without a verdict is logged `unjudged`.
-import { checkEvent, correctiveEvent, crossingEvent, escalateEvent, forceEvent, gatebypassEvent, hintEvent, mergeEvent, nodeEvent, planEvent, refuseEvent, splitEvent, rerouteEvent, reviewEvent, spawnEvent, spotcheckEvent, ticketSpawnEvent, verdictEvent } from "./outcome.ts";
-import type { CrossingInput, EscalateFields, HintStage, MergeInput, NodeLogInput, OutcomeEvent, PlanLogInput, SplitLogInput, ReviewInput, Verdict } from "./outcome.ts";
 import { lqueueEvent, type LQueueInput } from "./outcome.ts";
+import { checkEvent, contactEvent, correctiveEvent, crossingEvent, ladderEvent, escalateEvent, forceEvent, gatebypassEvent, hintEvent, mergeEvent, nodeEvent, planEvent, refuseEvent, splitEvent, rerouteEvent, reviewEvent, spawnEvent, spotcheckEvent, ticketSpawnEvent, verdictEvent } from "./outcome.ts";
+import type { ContactInput, CrossingInput, EscalateFields, LadderInput, HintStage, MergeInput, NodeLogInput, OutcomeEvent, PlanLogInput, SplitLogInput, ReviewInput, Verdict } from "./outcome.ts";
 import type { LoggedTrip } from "./local/tripwires.ts";
 
 export type OutcomeLogDeps = {
@@ -52,6 +52,9 @@ export function createOutcomeLog(d: OutcomeLogDeps) {
     crossing(i: Omit<CrossingInput, "now">) { w(crossingEvent({ ...i, now: d.now() })); },
     /** A wait in the local queue (LOC-6). */
     lqueue(i: Omit<LQueueInput, "now">) { w(lqueueEvent({ ...i, now: d.now() })); },
+    /** A contact counted on a node (CON-2) and a ladder step taken (CON-4). */
+    contact(i: Omit<ContactInput, "now">) { w(contactEvent({ ...i, now: d.now() })); },
+    ladder(i: Omit<LadderInput, "now">) { w(ladderEvent({ ...i, now: d.now() })); },
     /** A ticket child (D26): no verdict slot, so its kill logs no `unjudged`. */
     ticketSpawn(i: Omit<Parameters<typeof ticketSpawnEvent>[0], "now">) { w(ticketSpawnEvent({ ...i, now: d.now() })); },
     killed(taskId: string) { if (open.delete(taskId)) w(verdictEvent({ now: d.now(), taskId, verdict: "unjudged" })); },

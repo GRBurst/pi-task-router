@@ -6,6 +6,7 @@ import type { Arms, Strategy } from "../strategy/types.ts";
 import type { Result } from "../types.ts";
 import { nodeLine, nodeOf, startable, type Caps, type Estimate, type Node, type SplitChild } from "./tree.ts";
 import type { TreeStore } from "./treestore.ts";
+import type { ContactLog } from "./contacts.ts";
 import { startBranch, type StartDeps, type Started } from "./worktree.ts";
 
 export type ToolReply = { content: { type: "text"; text: string }[]; details: unknown; isError?: boolean };
@@ -52,7 +53,7 @@ export type NodeDeps = { tree: TreeStore; localFirst(): boolean; caps(): Caps; s
    *  review). Required (review lf14 L4): a composition that forgot it would silently run no E3 (the m9 bug class), so it fails to
    *  typecheck; a rig without E3 passes `() => []`. The session's `arms` hold no review factor. */
   reviewArms(unit: string): Arms;
-  log: { node(i: Omit<NodeLogInput, "now">): void; split(i: Omit<SplitLogInput, "now">): void } };
+  log: { node(i: Omit<NodeLogInput, "now">): void; split(i: Omit<SplitLogInput, "now">): void } & ContactLog };
 const fail = (e: string): Result<never> => ({ ok: false, errors: [e] });
 const estimateOf = (x: unknown): Estimate | undefined => {
   const e = x as Partial<Estimate> | null;

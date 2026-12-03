@@ -282,7 +282,7 @@ factors with `enabled` by settings.
 | `lf-classify` / `lf-classify-git` | the policy read from the branch tip | CLS-2 | [x] |
 | `lf-reviewer` | `min` instead of `max` strength | REV-1 property | [x] |
 | `lf-reviewer-gate` | the advisory verdict blocks | REV-4 | [x] |
-| `lf-contacts` / `-shell` | the counter not persisted | CON-2 after resume | [ ] |
+| `lf-contacts` / `-shell` | the counter not persisted | CON-2 after resume | [x] |
 | `lf-ladder` | split offered after a child merged | TREE-10 | [x] |
 | `lf-breakers` | diff-apply counts non-consecutive failures | CON-5 | [x] |
 | `lf-corrective` | the payload carries the full transcript | CON-6 (payload shape) | [ ] |
@@ -1262,10 +1262,14 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   `ladder.trip` = `BREAKER_TRIPS`, `contact.tier` = the node's drawn tier (`TIERS`). decision (spec silent): `ladder.outcome` ∈
   `started` (the step's action ran) | `error` (it could not: a refused spawn, a failed port) | `done` (`stop`'s report sent).
 
-#### LF8.T2 Contact counters (CON-2) `[ ] todo`
+#### LF8.T2 Contact counters (CON-2) `[x] done`
 - Files: `core/local/contacts.ts` (new), `core/local/treestore.ts`; test `lf-contacts-shell` (new) "CON-2".
 - RED: each contact kind increments `node.contacts[kind]` through a tree op and writes one `contact` line; after a resume the counts persist.
 - GREEN: `createContacts(tree, log)` → `record(node, kind, shape, member, …)`.
+- As built: `record(c: ContactRecord)` takes the whole `contact` line but its time and session id; a view over the tree store and
+  the node log, no state of its own (the count is `node.contacts`, so it is what the tree replays); a contact on a node the tree
+  does not hold writes nothing and returns the tree's problem. `NodeDeps.log` gains `contact` (the shell adds the main session's id,
+  as on the node and split lines); `createOutcomeLog` gains `contact` and `ladder`; `install` returns `contacts`.
 
 #### LF8.T3 Leaf rounds, diff-only re-review (CON-1) `[ ] todo`
 - Files: `core/local/merge.ts`, `core/local/overseer.ts`; test `lf-contacts` (new) "CON-1".

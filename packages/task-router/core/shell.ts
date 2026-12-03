@@ -30,6 +30,7 @@ import { cardSection, coordinatorSection, localSection } from "./prompt.ts";
 import { activeSet, componentOn, isLocal, opusLeft, statusText } from "./local/mode.ts";
 import { installLocal } from "./local/install.ts";
 import { createTreeStore } from "./local/treestore.ts";
+import { createContacts } from "./local/contacts.ts";
 import { createChildTrips } from "./local/childtrips.ts";
 import { createTickets, hasSpawnApi, NO_SPAWN_API } from "./local/overseer.ts";
 import { api3Of, requestHooks, requireApi3 } from "./local/api3.ts";
@@ -453,7 +454,10 @@ export function install(pi: PiLike, deps: Deps) {
   const nodeLog = {
     node: (i: Parameters<typeof log.node>[0]) => log.node({ ...i, sessionId: i.sessionId ?? sessionId }),
     split: (i: Parameters<typeof log.split>[0]) => log.split({ ...i, sessionId: i.sessionId ?? sessionId }),
+    contact: (i: Parameters<typeof log.contact>[0]) => log.contact({ ...i, sessionId: i.sessionId ?? sessionId }),
   };
+  // CON-2 (LF8.T2): the node's contact counters, a view over the tree and the node log
+  const contacts = createContacts(tree, nodeLog);
   // LD3 (design §2.4): local mode replaces the nudge with hints; its steer messages would interrupt a local main mid-task.
   installNudge(pi, { settings, isChild, enabled: () => active && !isLocal(settings) });
   // Hints (design §3.1, plan S12): in local mode, or anywhere with hints "on"; the status line names the last hint (plan Q5).
@@ -506,5 +510,5 @@ export function install(pi: PiLike, deps: Deps) {
   });
 
   // `routing`: the policy's children and attempt state, test-only (E0 v2, MEAS-7, MEAS-13): nothing outside the tests reads it
-  return { log, settings, arms, profile, tree, tickets, routing: { children: pd.children, attempts: pd.attempts, shadow: pd.shadow! }, overseer: lm.overseer, budget: lm.budget, branches: lm.branches, approvals: lm.approvals, fixer: lm.fixer, ready: lm.ready, settled: lm.settled };
+  return { log, settings, arms, profile, tree, tickets, routing: { children: pd.children, attempts: pd.attempts, shadow: pd.shadow! }, overseer: lm.overseer, budget: lm.budget, branches: lm.branches, approvals: lm.approvals, fixer: lm.fixer, ready: lm.ready, settled: lm.settled, contacts };
 }
