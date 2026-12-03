@@ -191,8 +191,8 @@ child's session is done there, anything larger is split first.
   in cloud-first, and so is every `t2` card. Cloud-first ignores `package`.
 - *Merges.* `request_merge` merges a node into its parent node's branch, the
   request node into the main branch. `behind`, the size, the red run and the
-  review diff are taken against the parent's tip (`behind` tells the node to
-  rebase onto its parent's branch). The parent moves by a
+  review diff are taken against the parent's tip (a node behind it is rebased
+  by the router: see "The merge queue and integration per level"). The parent moves by a
   fast-forward in its own worktree (a dirty one refuses `dirty`); only the
   request node's merge into main pushes (`mergeGate.push`) and records the
   main tip. A package node's merge is refused `scope`, naming the path, when it
@@ -432,8 +432,8 @@ Every time the router asks a cloud model about a node on its own behalf is a
 *contact* (local-first plan LF8; the design: `docs/local-first/design.md`
 §5.5). The router decides when one happens; the main does not ask for them.
 
-- *Contacts.* A review round, a plan review, a corrective, a hand-off, a
-  spot-check and a `t2` package card the main spawns (a `worker`) each count on their node (the session entry `task-router/tree`
+- *Contacts.* A review round, a plan review, an integration review, a fit
+  check, a corrective, a hand-off, a spot-check and a `t2` package card the main spawns (a `worker`) each count on their node (the session entry `task-router/tree`
   keeps the counts, so a reload keeps them) and write one `contact` line:
   the node, its kind, `bounded` (one ticket with a fixed input and a
   structured answer) or `open` (an agent working on its own), the member and
@@ -559,6 +559,54 @@ REV-9; design `docs/local-first/design.md` §5.6).
   (`maxCloud` a positive integer, `q5hOpenEnded` a number in (0, 1]; else
   a problem and the default); a cloud-first session reads no header and
   writes no `quota` line.
+
+### The merge queue and integration per level (local-first)
+
+Merges into one branch happen one at a time, and a node that has merged
+children is judged as a whole (local-first plan LF11; the design:
+`docs/local-first/design.md` §5.2).
+
+- *The queue.* A local-first node's `request_merge` takes the lock of its
+  target (its parent node's branch; for the request node the main branch)
+  before it reads any tip, and holds it through the rebase, the checks, the
+  review and the fast-forward; then the next caller in arrival order goes.
+  The queue lives in the session as entries `task-router/mqueue` (`enqueue`,
+  `acquire`, `release`, `leave`). After a restart, a lock whose holder never
+  released it is freed, and the waiters come back as reservations: a node
+  that calls `request_merge` again takes its old place, ahead of later
+  callers; a reservation never blocks anyone and leaves when its node merges
+  or is abandoned. Esc on a waiting call leaves the queue (an error
+  `aborted-queue`). Each queued call writes one `mqueue` line: target,
+  branch, how long it waited, how it ended (`docs/outcome-log.md`).
+- *Rebase.* A node behind its target is rebased onto the target's tip by the
+  router, in the node's worktree. After it, the review of a node judged before reads its
+  whole diff again (`rereview`); a retry with an unchanged commit and tree reuses its approval.
+  A conflict aborts the rebase and refuses `conflict`, naming the paths. The
+  request node's split plans leave its branch in one commit before its checks
+  and review: they never reach the main branch.
+- *A conflict or a red check.* Either releases the lock at once. The node gets
+  one bounded fix: a fresh local child on its branch (no cloud contact), after
+  which the main requests the merge again. A second conflict or red check
+  enters the node's ladder at its first step.
+- *Checks per level.* A node with merged children runs its own check and every
+  merged child's check (each command once) on the rebased combined tree.
+  Size never refuses such a merge.
+- *Integration review.* A node with merged children gets an integration
+  review instead of a leaf's merge review when E8 is on and the combined
+  change has more than 150 changed lines or is elevated; otherwise its checks
+  alone decide. The reviewer is chosen from the combined diff's class and
+  size as for a leaf (over the large tier with the over-cap input); it counts
+  as one `integration` contact. A file that only batch-reviewed commits
+  touched (E4) stays in the numstat but not in the diff body: it was read
+  with its batch. A binding revise enters the node's ladder at once: an
+  integration has no rounds, and merged children are never split again.
+- *Fit check.* After the last child of a split merges, one fresh local child
+  (the local reviewer, role `fit`) compares the combined result with the
+  node's goal, in the background, once per node. It is advisory: it never
+  blocks a merge. A miss adds one fix package (slug `fix`) to the node's
+  split and tells the main, which starts it like any package; it becomes a
+  node of kind `fix`, merges through the normal gate, and a failure enters
+  its ladder at its first step (its `ladder` lines say `reason: fit`).
 
 ## Local mode
 

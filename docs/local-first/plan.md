@@ -1489,7 +1489,7 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 #### LF8.T18 Batch merges and review (CON-9 b) `[x] done`
 - Files: `core/local/batch.ts`, `core/local/merge.ts`; test `lf-batching` "CON-9".
 - RED: E4 on: two small leaves merge into the parent with checks only (`review` absent; the merge line has no review id, rv-lf8 N1: no `merge.batch` field, spec §2.4 has none: `review.batch` joined on `merge.node` names the leaves); the parent's merge up triggers one review of the accumulated diff, `review.batch = [ids]`; E4 off → per-leaf reviews.
-- As built: the parent keeps its batches in the tree (`node.batches`; op `batch` per local-first leaf merged into a parent node while E4 is on, batched or closing the open batch; op `batch-review` marks a batch `reviewed` or `revised`), so a resume keeps them. A batched leaf skips step 8 and its merge detail says so; its `merge` line is today's without a `reviewId` (no `batch` field on `merge`: spec §2.4 has none; `review.batch` names the leaves, `merge.node` joins them). At the parent's merge request, after its checks and class, each batch not reviewed gets one review of the parent's range `base..head` (after a binding revise `base..` the parent's tip, the fix with it): classed and sized as a leaf's diff, the review's arms without E17 (REV-5), role `merge`, `review.batch` = its leaves, a counted `review` contact of the parent without the reviewed commit; a binding revise refuses the merge up (`revise`, the parent's rejections + 1, its rounds then the ladder), an advisory or reviewer-less (inert) batch is done. No spot sample of a batch review. Until LF11.T8b–c the parent's own review still reads its whole diff after the batch reviews (CON-9's "not again" applies to the integration contact).
+- As built: the parent keeps its batches in the tree (`node.batches`; op `batch` per local-first leaf merged into a parent node while E4 is on, batched or closing the open batch; op `batch-review` marks a batch `reviewed` or `revised`), so a resume keeps them. A batched leaf skips step 8 and its merge detail says so; its `merge` line is today's without a `reviewId` (no `batch` field on `merge`: spec §2.4 has none; `review.batch` names the leaves, `merge.node` joins them). At the parent's merge request, after its checks and class, each batch not reviewed gets one review of the parent's range `base..head` (after a binding revise `base..` the parent's tip, the fix with it): classed and sized as a leaf's diff, the review's arms without E17 (REV-5), role `merge`, `review.batch` = its leaves, a counted `review` contact of the parent without the reviewed commit; a binding revise refuses the merge up (`revise`, the parent's rejections + 1, its rounds then the ladder), an advisory or reviewer-less (inert) batch is done. No spot sample of a batch review. Until LF11.T8b–c the parent's own review still reads its whole diff after the batch reviews (CON-9's "not again" applies to the integration contact). Resolved by LF11.T8b (D120): the integration contact's diff body leaves out the files only batch-reviewed commits touched.
 
 #### LF8.T19 Docs `[x] done`
 - Files: `docs/task-router.md` (contacts, the ladder, breakers, spot-checks, batching), `docs/outcome-log.md`.
@@ -1860,8 +1860,12 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   `lf-fit` (6; red: no `fit.ts`; the §11 row's planted violation, the fit awaited and a miss refusing, failed "TREE-9");
   `local-overseer` "review F3" knows `submit_fit`.
 
-#### LF11.T10 Docs `[ ] todo`
+#### LF11.T10 Docs `[x] done`
 - Files: `docs/task-router.md` (the merge queue, per-level checks, the fit check).
+- As built: `docs/task-router.md` gains "The merge queue and integration per level (local-first)" (the queue and its restored
+  reservations, the rebase, the one bounded fix, checks per level, the integration review, the fit check); "Merges" points
+  there for a node behind its parent; "Contacts" names the integration review and the fit check. `docs/outcome-log.md`'s
+  `ladder` row says what `check`, `conflict` and `fit` mean now.
 
 ### LF12 — Thinking budget per request; context values (design §5.7; gaps 19, 20)
 
