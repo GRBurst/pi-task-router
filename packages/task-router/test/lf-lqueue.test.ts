@@ -401,3 +401,34 @@ test("LOC-6 b an aborted assistant message of the holding main releases at once 
   assert.equal((await w).outcome, "sent");
   assert.deepEqual(s.lq(), [line("c1", "child", "main", 400, "granted")]);
 });
+
+// rv-lf10 n1: a name the actor reuses (a re-spawn) may carry another role: the role taken at a session's first request is forgotten
+// at its kill (after the kill's lines) and at a spawn of the name.
+test("LOC-6 c a reused name logs its new role (rv-lf10 n1)", async () => {
+  const s = session();
+  const p1 = await s.scout("c1");
+  await s.h.a.request("c1", p1, {});
+  // kill: x waited as a child, then a review ticket takes the name
+  const wx = s.h.a.request("x", await s.scout("x"), {});
+  await tick();
+  s.h.a.emit({ type: "kill", name: "x", ts: 0 });
+  s.h.a.abort("r2");
+  await wx;
+  const wr = s.h.a.request("x", await s.ticket("x"), {});
+  // spawn: z waited as a child and left; its name is spawned again as a review ticket
+  const wz = s.h.a.request("z", await s.scout("z"), {});
+  await tick();
+  s.h.a.abort("r4");
+  await wz;
+  const pz = await s.ticket("z");
+  s.h.a.emit({ type: "spawn", name: "z", by: "main", parent: "main", childSessionId: "s-z", ts: 0 });
+  const wz2 = s.h.a.request("z", pz, {});
+  await tick();
+  s.h.a.emit({ type: "kill", name: "c1", ts: 0 });
+  assert.equal((await wr).outcome, "sent");
+  s.h.a.emit({ type: "kill", name: "x", ts: 0 });
+  assert.equal((await wz2).outcome, "sent");
+  assert.deepEqual(s.lq().map((l) => [l.taskId, l.waiter, l.holder, l.outcome]), [
+    ["x", "child", "child", "aborted"], ["z", "child", "child", "aborted"], ["x", "review", "child", "granted"], ["z", "review", "review", "granted"],
+  ]);
+});

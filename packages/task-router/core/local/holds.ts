@@ -30,7 +30,7 @@ export function createHolds(d: HoldsDeps) {
   const waits = new Map<string, Wait[]>();
   /** A child's granted request, by requestId: its `usage` ends it. */
   const open = new Map<string, string>();
-  /** A session's role, taken at its first request: a ticket forgotten at its kill still logs as `review`. */
+  /** A session's role, taken at its first request: a ticket forgotten at its kill still logs as `review` in the kill's lines. */
   const roles = new Map<string, LQueueRole>();
   const role = (sid: string): LQueueRole => roles.get(sid) ?? d.roleOf(sid);
   const line = (sid: string, holder: string | undefined, waitedMs: number, outcome: LQueueOutcome): void =>
@@ -98,6 +98,8 @@ export function createHolds(d: HoldsDeps) {
         step({ type: "end", sid });
       } else if (e.type === "kill" || e.type === "error") drop(e.name);
       else if (e.type === "pause") for (const n of e.names) drop(n);
+      // rv-lf10 n1: the actor may reuse a name (a re-spawn) for another role; a kill forgets it after its lines, a spawn anyway
+      if (e.type === "kill" || e.type === "spawn") roles.delete(e.name);
     },
   };
 }
