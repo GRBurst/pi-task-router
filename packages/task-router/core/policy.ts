@@ -29,6 +29,8 @@ import { resolveCwd, verifyT0 } from "./verify.ts";
 import type { FsPort } from "./verify.ts";
 import type { Counterfactual, Forced } from "./outcome.ts";
 import { triggerOf } from "./e0.ts";
+import type { E0Mode, E0bLevel } from "./e0.ts";
+import type { ChainEntry } from "./chainstore.ts";
 import type { Card, Importance, Plan, Result, RouterSettings, Start, ThinkingLevel } from "./types.ts";
 
 /** What the router remembers about a child it spawned (keyed by child name = task id). */
@@ -69,8 +71,19 @@ export type PolicyDeps = {
   local?: { activeWorktree(): string | undefined; guard?(cwd: string): Guard | undefined };
   /** E0's `cloud-only` arm (local-first MEAS-2): the session drew it at its start; absent = as used. */
   cloudOnly?: () => boolean;
+  /** E0 v2 (factor E0b, D94–D111): the session's design and its task chains; absent = E0 off. */
+  e0?: E0Port;
   /** Local-first (TREE-6, PRO-10 b): the session's tree and start member while its profile is local-first; undefined otherwise. */
   localFirst?: () => LocalFirstView | undefined;
+};
+
+/** E0 v2's port (the shell implements it): `mode` fixed at session_start (D99, D108); `chain` a spawn's unit (`mainSid:root`, D94), root
+ *  and the level its chain drew (`prior`, the previous attempt's `e0b`, D109); `record` keeps a spawn's chain entry (one per spawn of a v2
+ *  session, once its level is known). */
+export type E0Port = {
+  mode(): E0Mode;
+  chain(taskId: string, attemptOf: string | undefined): { u: string; root: string; prior?: E0bLevel };
+  record(e: ChainEntry): void;
 };
 
 /** The cause a cloud-only session (E0) gives for a refusal only its blank local members explain. */

@@ -2,11 +2,11 @@
 // spawn of a cloud-first spawn in an E0 v2 session (snapshot taken by router ≥ 0.5.0). "v2" fixtures pass `routerVersion: "0.5.0"`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { triggerOf } from "../core/e0.ts";
-import type { E0bLevel } from "../core/e0.ts";
+import { e0Mode, triggerOf } from "../core/e0.ts";
+import type { E0Mode, E0bLevel } from "../core/e0.ts";
 import { CHAIN_TYPE, chainEntry, createChainStore, e0Unit } from "../core/chainstore.ts";
 import type { ChainStore } from "../core/chainstore.ts";
-import { harness } from "./harness.ts";
+import { card, harness } from "./harness.ts";
 import { ROUTER_VERSION, atLeast } from "../core/settings.ts";
 
 // ---- MEAS-5: the trigger is R3A's predicate (MEAS-4), one pure function ----
@@ -101,5 +101,53 @@ test("D108 router version: the injected version is the snapshot's and the sessio
   if (!atLeast(ROUTER_VERSION, "0.5.0")) {
     const e12 = begin("s-12", { settings: share(0.5, { experiments: { cloudOnlyShare: 0.5, factors: { E12: { enabled: true } } } }), routerVersion: "0.5.0" });
     assert.equal(e12.h.router.settings.experiments.factors.E12?.enabled, false);
+  }
+});
+
+// ---- T5: the session start selects the design by the snapshot's router version (D99, D108), MEAS-1 v2, MEAS-2 narrowed ----
+test("D108 e0Mode: off without a snapshot, an unparsable version, an ineligible session or share 0; else v1 before 0.5.0, v2 from it", () => {
+  const BY_VERSION: [string | undefined, E0Mode][] = [
+    [undefined, "off"], ["", "off"], ["x", "off"], ["0.4.0", "v1"], ["0.5.0", "v2"], ["0.5.0-rc1", "v2"], ["1.0.0", "v2"],
+  ];
+  for (const [v, want] of BY_VERSION) for (const eligible of [false, true]) for (const s of [0, 0.5])
+    assert.equal(e0Mode(eligible, s, v), eligible && s > 0 ? want : "off", JSON.stringify([v, eligible, s]));
+});
+
+const V2 = "0.5.0";
+const KEYS_V2 = ["v", "ts", "event", "taskId", "profile", "mainModel", "startSet", "cloudOnlyShare", "routerVersion"];
+test("MEAS-1 v2: an E0 v2 session's line carries the share, no localMembers, no arms, no other new key", () => {
+  const { sessions } = begin("s-v2", { settings: share(0.1), routerVersion: V2 });
+  assert.deepEqual(sessions(), [{ v: 2, ts: "2026-10-02T12:00:00.000Z", event: "session", taskId: "s-v2", profile: "cloud-first",
+    mainModel: "anthropic/claude-opus-5-5", startSet: false, cloudOnlyShare: 0.1, routerVersion: V2 }]);
+  assert.deepEqual(Object.keys(sessions()[0]!).sort(), [...KEYS_V2].sort());
+});
+
+test("MEAS-1 v2 local-first start: the line carries the share too (a later switch to cloud-first draws within a known share)", () => {
+  const { sessions } = begin("s-lf", { settings: share(0.1, { profile: "local-first", localFirst: { experimental: true } }), routerVersion: V2 });
+  assert.deepEqual(sessions().map((l) => [l.profile, l.cloudOnlyShare, "localMembers" in l, l.arms]), [["local-first", 0.1, false, []]]);
+});
+
+test("MEAS-2 v1 and off: a 0.4.0 snapshot is v1 as today; an ineligible session or an unparsable version draws nothing", async () => {
+  // v1: localMembers and the E0 arm on the line, the share while drawn
+  const v1 = begin("s-main", { settings: share(0.1), routerVersion: "0.4.0" });
+  assert.deepEqual(v1.sessions().map((l) => [l.localMembers, l.cloudOnlyShare, l.arms]), [["on", 0.1, ["E0=as-used"]]]);
+  // off: no share, no localMembers, no arm; a share of 1 routes the card as used (a v1 cloud-only arm would keep it off the local member)
+  for (const [name, o] of [["routing off", { settings: share(1, { routing: false }), routerVersion: V2 }],
+    ["no cloud member", { settings: share(1, { models: { haiku: { model: "" }, sonnet: { model: "" }, opus: { model: "" } } }), routerVersion: V2 }],
+    ["unparsable version", { settings: share(1), routerVersion: "" }]] as const) {
+    const { h, sessions } = begin("s-off", o);
+    assert.deepEqual(sessions().map((l) => ["cloudOnlyShare" in l, "localMembers" in l, "arms" in l]), [[false, false, false]], name);
+    if (name !== "routing off") assert.equal(((await h.a.spawn({ name: "c1", task: card() })) as { model: string }).model, "llama/qwen3.8", name);
+  }
+});
+
+test("MEAS-2 resume: a session started under 0.4.0 stays v1 when resumed under 0.5.0 (RND-5)", () => {
+  for (let i = 0; i < 20; i++) {
+    const id = `s-${i}`, first = begin(id, { settings: share(0.5), routerVersion: "0.4.0" });
+    const again = begin(id, { settings: share(0.5), routerVersion: V2 }, first.h.f.entries);
+    const strip = (l: Record<string, unknown>) => [l.profile, l.localMembers, l.cloudOnlyShare, l.arms];
+    assert.deepEqual(again.sessions().map(strip), first.sessions().map(strip), id);
+    assert.ok(first.sessions()[0]!.localMembers !== undefined, id);
+    assert.equal(again.h.router.arms.version(), "0.4.0", id);
   }
 });

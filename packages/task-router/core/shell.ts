@@ -6,6 +6,9 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ApiEvent, SpawnPolicy, SubagentsApiV1 } from "./api.ts";
 import { createArmStore } from "./armstore.ts";
+import { createChainStore, e0Unit, rootOf } from "./chainstore.ts";
+import { e0Mode } from "./e0.ts";
+import type { E0Mode } from "./e0.ts";
 import type { Registry } from "./strategy/arms.ts";
 import { createProbes } from "./health.ts";
 import type { FetchLike } from "./health.ts";
@@ -121,6 +124,10 @@ export function install(pi: PiLike, deps: Deps) {
   // E0 (local-first spec §6, MEAS-2, D61, D93): drawn from the snapshot at the start of an eligible cloud-first session; else as used.
   type E0Level = "as-used" | "cloud-only";
   let e0: E0Level = "as-used", e0drawn = false;
+  // E0 v2 (D99, D108): the session's design by its snapshot's router version, fixed at session_start; the main session's id
+  // (`sid`, M8: E0b's unit) and its task chains (D109), restored from the branch like the profile and the tree.
+  let e0mode: E0Mode = "off", mainSid: string | undefined;
+  const chains = createChainStore((type, data) => pi.appendEntry?.(type, data));
   // RND-6 (S33): an armed (local-first) session's lines carry its session's arms; the session line carries them always (E0's
   // arm while it is drawn).
   const armed = deps.armed ?? (() => profile.current() === "local-first");
@@ -143,6 +150,10 @@ export function install(pi: PiLike, deps: Deps) {
   const force = installForce(pi, { settings, log, onChange: (ctx) => { ui = ctx?.ui ?? ui; render(); } });
   const pd: PolicyDeps = {
     cloudOnly: () => e0 === "cloud-only", settings, api, children, attempts: new Map(), now: nowMs, skills: () => skillPort,
+    // E0 v2 (D94, D109): the session's design, a spawn's chain (its unit on the main session's id, its root, the level its chain drew)
+    e0: { mode: () => e0mode, record: (e) => chains.put(e),
+      chain: (taskId, attemptOf) => ({ u: e0Unit(mainSid ?? "", taskId, attemptOf, chains), root: rootOf(taskId, attemptOf, chains),
+        ...(attemptOf !== undefined && chains.get(attemptOf)?.e0b ? { prior: chains.get(attemptOf)!.e0b } : {}) }) },
     rng: deps.rng ?? Math.random, home: deps.home ?? homedir(),
     fs: deps.fs ?? { exists: existsSync, size: (p) => statSync(p).size, isDir: (p) => existsSync(p) && statSync(p).isDirectory() },
     sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
@@ -310,13 +321,19 @@ export function install(pi: PiLike, deps: Deps) {
     // local mode, which draws nothing and keeps its entries (NR-7).
     arms.start(local ? undefined : sid, branch, settings.experiments, routerVersion);
     const x = arms.snapshot() ?? settings.experiments;
+    const eligible = settings.routing && active && enabled(settings.models).some((m) => m.route !== "local");
+    // E0 v2 (D99, D108): a snapshot taken before 0.5.0 keeps E0 v1 (drawn here, per session); from 0.5.0 E0b draws per triggered task
+    // chain at its spawns (the policy); without a snapshot or with an unparsable version, no E0 at all.
+    e0mode = e0Mode(eligible, x.cloudOnlyShare, arms.version());
+    mainSid = sid;
+    chains.restore(branch);
     // E0 is a cloud-first arm (design §6): a local-first session, like the legacy local mode, draws none and keeps its members.
     if (sid && (p !== "cloud-first" || x.cloudOnlyShare > 0)) {
-      const eligible = settings.routing && active && enabled(settings.models).some((m) => m.route !== "local");
-      if (p === "cloud-first" && eligible) { e0 = assign(x, "E0", sid) as E0Level; e0drawn = true; }
+      if (p === "cloud-first" && e0mode === "v1") { e0 = assign(x, "E0", sid) as E0Level; e0drawn = true; }
       const line = (startSet: boolean): void => append({ ...sessionEvent({ now: now(), sessionId: sid, profile: p, mainModel: main ?? "", startSet,
-        ...(p === "local-mode" || (p === "cloud-first" && eligible) ? { localMembers: e0 === "cloud-only" ? "off" as const : "on" as const } : {}),
-        ...(e0drawn ? { cloudOnlyShare: x.cloudOnlyShare } : {}), routerVersion }),
+        ...(p === "local-mode" || (p === "cloud-first" && e0mode === "v1") ? { localMembers: e0 === "cloud-only" ? "off" as const : "on" as const } : {}),
+        // I4: every E0 v2 session's line carries its share, whatever its start profile (a switch to cloud-first draws E0b)
+        ...(e0drawn || e0mode === "v2" ? { cloudOnlyShare: x.cloudOnlyShare } : {}), routerVersion }),
         ...(armed() || sessionArms().length ? { arms: sessionArms() } : {}) });
       // The line waits for the start model: its main model and `startSet` are the session's start.
       if (start && "model" in start) pending = setStart(start, ctx).then(line);
