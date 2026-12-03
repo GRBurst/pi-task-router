@@ -416,3 +416,47 @@ test("REV-9 wait", async () => {
     assert.ok(h.sleeps.includes(60_000), JSON.stringify(h.sleeps.slice(0, 5)));
   } finally { delete g.__quotaWait_v1; }
 });
+// review rv-lf9 M1 (D125): quota-wait loaded in the reviewer child holds its failed turn until the reset: while `waits()` lists the
+// child's session its attempt's clock (`overseer.timeoutSec`) stands and nothing nudges it; at the `end` the clock runs again. A
+// held reviewer past timeoutSec is neither killed nor timed out (REV-9: never a closed gate for a quota episode).
+test("REV-9 held", async () => {
+  const g = globalThis as { __quotaWait_v1?: unknown };
+  const fns = new Set<(e: unknown) => void>(), active: Record<string, unknown>[] = [];
+  g.__quotaWait_v1 = { version: 1, waits: () => [...active], subscribe(fn: (e: unknown) => void) { fns.add(fn); return () => void fns.delete(fn); } };
+  try {
+    const h = harness({ apiExt: true, policyApi: 3, extra: { argv: ["--model"], settings: parseSettings({ profile: "local-first",
+      localFirst: { experimental: true }, experiments: { cloudOnlyShare: 0 } }, "0.4.0").settings } as never });
+    const ctx = { hasUI: true, ui: { notify: () => {}, setStatus: () => {} }, model: { provider: "anthropic", id: "claude-opus-5-5" },
+      sessionManager: { getSessionId: () => "s-x", getBranch: () => [] } };
+    h.f.fire("session_start", { reason: "startup" }, ctx);
+    const spawns = () => h.a.apiSpawns.filter((x) => x.args.name.startsWith("ovs-"));
+    const timeout = h.router.settings.overseer.timeoutSec * 1000, at = new Date(h.clock.t + 2 * timeout).toISOString();
+    let phase = 0, t1 = 0, killedInHold = false;
+    h.hooks.onSleep = () => {
+      if (phase === 0 && spawns().length === 1) {
+        phase = 1; // the child's first turn hits the exhausted window; its quota-wait holds the turn
+        t1 = h.clock.t;
+        const name = spawns()[0]!.args.name;
+        h.a.emit({ type: "turn", name, ts: 0 });
+        active.push({ waitId: "w1", sessionId: `s-${name}`, provider: "anthropic", model: "claude-opus-5-5", window: "5h", resetAt: at, wakeAt: at,
+          since: new Date(h.clock.t).toISOString(), role: "lead", mode: "hold" });
+      } else if (phase === 1 && h.clock.t - t1 > 1.5 * timeout) {
+        phase = 2; // past timeoutSec: the reset; the held turn is resent and the child submits
+        killedInHold = h.a.killed.length > 0;
+        active.length = 0;
+        for (const f of [...fns]) f({ v: 1, ts: at, type: "end", sessionId: `s-${spawns()[0]!.args.name}`, provider: "anthropic", model: "claude-opus-5-5",
+          waitId: "w1", window: "5h", resetAt: at, waitedMs: 1.5 * timeout, rearms: 0, role: "lead", mode: "hold", outcome: "resumed" });
+        void (spawns()[0]!.policy as { childTools: { execute(v: unknown): unknown }[] }).childTools[0]!.execute(VALID);
+      }
+    };
+    const out = await h.router.overseer.run({ role: "merge", input: "review this", cwd: "/work", submit: verdictSubmit(), retryTransient: true,
+      choice: { reviewer: "opus", binding: true, fresh: true, orthogonal: false }, line: { class: "standard", reviewer: "opus" } });
+    assert.equal(out.ok, true, JSON.stringify(out));
+    assert.equal(phase, 2);
+    assert.equal(killedInHold, false, "not killed while held");
+    assert.equal(spawns().length, 1, "one attempt");
+    assert.deepEqual(h.a.sent.filter((m) => m.to === spawns()[0]!.args.name).map((m) => m.text), [], "no nudge while held");
+    const reviews = h.lines().filter((l) => l.event === "review").map((l) => [l.attempt, l.member, l.outcome, l.fallback ?? null]);
+    assert.deepEqual(reviews, [[1, "opus", "approve", null]]);
+  } finally { delete g.__quotaWait_v1; }
+});

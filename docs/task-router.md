@@ -510,6 +510,9 @@ REV-9; design `docs/local-first/design.md` §5.6).
   fails while quota-wait waits on the reviewer's provider waits until no
   wait is listed (each `end`, re-checked every 60 s; an Esc ends it), then
   runs the same step again: no retry spent, no fallback member.
+  A reviewer child that loads quota-wait itself does not fail: its turn
+  is held. While quota-wait lists the child's session, the attempt's
+  `overseer.timeoutSec` clock stands and no reminder is sent (D125).
 - *The fallback (without quota-wait).* Each overseer attempt on a cloud
   member (leaf and integration reviews, plan reviews, spot-checks,
   correctives, steers) first asks the fallback rule, with the provider's

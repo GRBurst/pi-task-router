@@ -127,6 +127,8 @@ export type OverseerDeps = {
   gate?: ContactGate;
   /** REV-9 b (LF9.T8): quota-wait's active waits and its next `end` (the shell's quota state); absent: no episode is ever waited out. */
   episodes?: { waits(): readonly { provider: string }[]; nextEnd(): Promise<void> };
+  /** D125 (review rv-lf9 M1): quota-wait holds the child `name` now (its `waits()` lists the child's session); absent: never. */
+  waiting?(name: string): boolean;
 };
 /** Q-4 b (LF9.T7): a role's contact kind for the quota fallback (S43's reviews: a leaf's or an integration's, a plan's, a spot-check). */
 const CONTACT_KIND: Record<RunRole, ContactKind> = { merge: "review", delta: "plan-review", "plan-review": "plan-review", spot: "spot",
@@ -279,10 +281,14 @@ export function createOverseer(d: OverseerDeps) {
       }
       charge();
       const t0 = d.now();
+      let holdFrom: number | undefined;
       while (!settled) {
         await Promise.race([done, d.sleep(POLL_MS)]);
         if (settled) break;
         const state = a.list().find((x) => x.name === name)?.state;
+        // D125: while quota-wait holds the child (a failed turn kept until the reset) its time is off the clock and nothing nudges it
+        if (state !== undefined && d.waiting?.(name)) { holdFrom ??= d.now(); continue; }
+        if (holdFrom !== undefined) { held += d.now() - holdFrom; holdFrom = undefined; }
         if (state === undefined) finish({ kind: "error" });
         else if (d.now() - t0 - held >= s.timeoutSec * 1000) {
           if (checking) await Promise.race([done, checking]).catch(() => undefined); // a submission made in time is judged first

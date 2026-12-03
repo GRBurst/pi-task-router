@@ -140,6 +140,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     append: (type, data) => { pi.appendEntry?.(type, data); if (type === BUDGET_TYPE) d.onBudget?.(); },
     ...(d.contactGate && { gate: d.contactGate }),
     ...(d.episodes && { episodes: d.episodes }),
+    ...(d.waiting && { waiting: d.waiting }),
   });
   // CON-12 (LF8.T4b): the plan-review contact's ports, for the main's split and a child's submit_split
   const planReview = { overseer, now: d.now, base: () => base ?? process.cwd() };

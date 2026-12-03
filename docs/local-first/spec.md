@@ -385,7 +385,7 @@ design's review points (CON-3), E10 `2` its leaf rounds.
 | REV-6 | qwen fallback | qwen unavailable (slot timeout, health down) → the stratum's cloud reviewer, `fallback: "local-unavailable"`, the arm kept | `test/lf-reviewer-gate.test.ts › "REV-6"` |
 | REV-7 | Bounded review | every reviewer (qwen too) gets the triad payload, read-only tools, a harness verdict, a fresh session | `test/lf-reviewer-gate.test.ts › "REV-7"` |
 | REV-8 | Cheap refusals first | a dirty target or main refuses before any contact (no ticket issued) | `test/lf-merge-target.test.ts › "REV-8"` |
-| REV-9 | Transient errors | a review attempt failing with a transient provider error is retried (≤ 2, backoff) or waits out an active quota-wait episode; never a closed gate for that reason | `test/lf-reviewer-gate.test.ts › "REV-9"` |
+| REV-9 | Transient errors | a review attempt failing with a transient provider error is retried (≤ 2, backoff) or waits out an active quota-wait episode; never a closed gate for that reason; a reviewer child that quota-wait holds is not timed out while it waits (D125) | `test/lf-reviewer-gate.test.ts › "REV-9"` |
 | REV-10 | Inert | no review; merged after the extra checks; in the audit sample | `test/lf-reviewer-gate.test.ts › "REV-10"` |
 | REV-11 | E17 shadow rate | while E17 is enabled, a review in either E17 stratum is shadowed with probability `e17ShadowShare`, equal in both arms (±2 % over 20 000 units per arm); the shadow = Opus (CON-8), fresh, in both arms, after the merge, `sample: shadow`, `of` = the review id, the shadowed arm on the line; E17 enabled without `e17ShadowShare` → a settings problem, E17 at its default | `test/lf-spotcheck.test.ts › "REV-11"`; `test/lf-arms-shell.test.ts › "stage 5"` |
 
