@@ -15,7 +15,9 @@ import type { Node, SplitChild, Tree } from "./tree.ts";
 
 /** What the policy reads of a local-first session (absent in every other session); no `startMember` in E0's cloud-only arm.
  *  `submitSplit`: the child tool `submit_split` for a package node (TREE-13). */
-export type LocalFirstView = { tree: Tree; strategy: Strategy; arms: Arms; startMember?: string; submitSplit?(node: string): ChildTool | undefined };
+export type LocalFirstView = { tree: Tree; strategy: Strategy; arms: Arms; startMember?: string;
+  /** The arms of the package child of `node` (E12, E13: the draws of its unit, `NodeDeps.childArms`). */
+  childArms(node: string): Arms; submitSplit?(node: string): ChildTool | undefined };
 /** `member`: the start member, alone (absent: today's planning); `cwd`, `brief`, `guard`: the package's; `meta`: added to the
  *  result's; `effort`: a package child's thinking level, its node's (LOC-4: xhigh after the ladder's retry). */
 export type Placement = { member?: string; cwd?: string; brief?: string; guard?: SyncGuard; childTools?: ChildTool[]; meta: Record<string, unknown>;
@@ -88,6 +90,12 @@ export function packageBrief(n: Node, c: SplitChild, maxChildren?: number, budge
   ].join("\n");
 }
 
+/** A package child's effort (LOC-2, rv-lf12 M6): the node's stored `medium` stands only while E12 still draws `medium` for it. Nodes saved
+ *  before LF12 all carry `medium` (it was dead data, the placement forced xhigh): with E12 off they run xhigh as before; a node
+ *  the ladder raised (LOC-4) holds `xhigh` and stays there. The draw is the session's snapshot's, so it is the one the node was started
+ *  with. */
+export const nodeEffort = (n: Pick<Node, "effort">, drawn: "xhigh" | "medium"): "xhigh" | "medium" => (n.effort === "medium" && drawn === "medium" ? "medium" : "xhigh");
+
 /** TREE-6: a card naming `package` must name an active package node (a started child of a split). */
 export function placePackage(card: Card & { package: string }, v: LocalFirstView): Result<Placement> {
   const id = card.package, n = nodeOf(v.tree, id);
@@ -100,7 +108,7 @@ export function placePackage(card: Card & { package: string }, v: LocalFirstView
   const caps = v.strategy.treeCaps(v.arms), tool = n.depth < caps.maxDepth ? v.submitSplit?.(id) : undefined;
   const budgets = budgetLine(v.strategy.sessionTier(v.arms), v.strategy, v.arms);
   const at = { cwd: n.worktree, brief: packageBrief(n, c, tool && caps.maxChildren, budgets), guard: packageGuard, ...(tool && { childTools: [tool] }),
-    effort: n.effort };
+    effort: nodeEffort(n, v.strategy.child(v.childArms(id)).effort) };
   return { ok: true, value: card.t2.length ? { ...at, meta: { node: id, contact: "open" } } : { ...at, ...(v.startMember !== undefined && { member: v.startMember }), meta: { node: id } } };
 }
 

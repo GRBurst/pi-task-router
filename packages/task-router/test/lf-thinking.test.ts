@@ -38,6 +38,17 @@ test("LOC-2 a package child runs at E12's level; the default members table is un
   assert.deepEqual(defaults().models["qwen-local"]!.efforts, ["xhigh"], "D71: no `medium` in the member");
 });
 
+test("LOC-2 a node's stored medium is honoured only while E12 draws medium for it: a node saved before LF12 runs xhigh (rv-lf12 M6)", async () => {
+  const node = (s: Awaited<ReturnType<typeof rig>>) => s.h.router.tree.tree().nodes["auth.form"] as { effort: string };
+  const old = await rig(); // E12 off
+  node(old).effort = "medium"; // what every node carried before LF12 (dead data: the placement forced xhigh)
+  assert.equal((await old.pkg("p1")).thinkingLevel, "xhigh", "no E12: the old node's medium is no draw");
+  const drawn = await rig(medium());
+  assert.equal((await drawn.pkg("p1")).thinkingLevel, "medium", "E12 draws medium: the stored medium stands");
+  node(drawn).effort = "xhigh"; // the ladder's retry (LOC-4) raised it
+  assert.equal((await drawn.pkg("p2")).thinkingLevel, "xhigh", "a raised node stays xhigh whatever the draw");
+});
+
 test("LOC-2 the main stays at xhigh with E12 on; a kind-placed child (no package) is not E12's", async () => {
   const START = { provider: "llama", id: "qwen3.8" };
   const h = harness({ apiExt: true, policyApi: 3, extra: { settings: parseSettings({ ...medium(), profile: "local-first", localFirst: { experimental: true } }, "9.9.9").settings,

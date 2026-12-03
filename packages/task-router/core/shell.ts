@@ -185,7 +185,7 @@ export function install(pi: PiLike, deps: Deps) {
     // TREE-6, PRO-10 b: the placement view of a local-first session (LF4.T12); its arms are the session's (S33).
     ...(settings.localFirst.experimental && { localFirst: () => (profile.current() !== "local-first" ? undefined : {
       tree: tree.tree(), strategy, startMember: settings.localFirst.startMember, submitSplit: (node: string) => lm.submitSplit(node),
-      arms: armMap(),
+      arms: armMap(), childArms,
     }) }),
   };
   // L8: the names this instance's policy accepted (and, after a reload, the agents listed then); a listed agent outside them was
