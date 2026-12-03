@@ -103,12 +103,14 @@ test("RND-6", async () => {
   assert.deepEqual(on.lines.map((l) => l.event).sort(), ["session", "spawn", "spawn", "verdict", "verdict"]);
   const snap = on.snap!;
   for (const l of on.lines) {
-    assert.deepEqual(l.arms.filter((a: string) => !a.startsWith("E0=")), [`E2=${assign(snap, "E2", "s-armed")}`, `E4=${assign(snap, "E4", "s-armed")}`].sort(), JSON.stringify(l));
+    // E0 (v1) and E0b (v2, from 0.5.0: the release's default session) are the share's, not the factors this case enables
+    assert.deepEqual(l.arms.filter((a: string) => !/^E0b?=/.test(a)), [`E2=${assign(snap, "E2", "s-armed")}`, `E4=${assign(snap, "E4", "s-armed")}`].sort(), JSON.stringify(l));
     assert.deepEqual(l.arms, [...l.arms].sort());
   }
   const off = await armedSession(false);
   assert.deepEqual(off.lines.map((l) => l.event).sort(), ["session", "spawn", "spawn", "verdict", "verdict"]);
-  assert.deepEqual(off.lines.filter((l) => l.event !== "session" && "arms" in l), [], "unarmed: only the session line may carry arms (E0)");
+  // a cloud-first spawn line of an E0 v2 session (from 0.5.0) carries its E0b draw (D98), never a factor of the settings
+  assert.deepEqual(off.lines.filter((l) => l.event !== "session" && "arms" in l && l.arms.some((a: string) => !/^E0b=/.test(a))), [], "unarmed: only the session line may carry arms (E0)");
 });
 
 // LF14.T1 (spec §2.8, SIZE-3, REV-2, RND-6; review lf56 m9): E2 and E3 end to end in a local-first session. E2 is drawn once per
