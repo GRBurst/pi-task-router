@@ -492,3 +492,20 @@ test("Q-4 an Esc while queued: the fallback line joins the attempt's review line
   const joined = s.h.lines().filter((l) => l.event === "review" && l.taskId === queued!.taskId).map((l) => [l.member, l.outcome, l.attempt]);
   assert.deepEqual(joined, [["opus", "error", 1]]);
 });
+
+// review rv-lf9 m7: the slot of an attempt that throws is freed (the next contact goes without a queue line); a hand-off (D124:
+// `hold: false`) never counts in flight.
+test("Q-4 a throwing attempt frees its slot; the hand-off never counts in flight (rv-lf9 m7)", async () => {
+  reset();
+  const s = session({ ...XP, localFirst: { ...XP.localFirst, quotaFallback: { maxCloud: 1 } } }, 3), r = reviews(s);
+  await assert.rejects(s.h.router.overseer.run({ role: "merge", input: "review this", cwd: "/work", submit: verdictSubmit(), choice: OPUS_CHOICE,
+    line: { class: "standard", reviewer: "opus" }, retryTransient: true, onAttempt: () => { throw new Error("boom"); } }), /boom/);
+  s.h.hooks.onSleep = () => { if (r.spawns().length === 1) r.submit(0); };
+  assert.equal((await r.run("standard")).ok, true);
+  assert.deepEqual(s.quota(), [], "no queue: the thrown attempt's slot was freed");
+  const x = gate1();
+  assert.equal((await x.enter("handoff", undefined, false)).decision, "go");
+  assert.equal(x.g.inFlight(), 0);
+  const a = await x.enter("a");
+  assert.deepEqual([a.decision, x.g.inFlight(), x.told], ["go", 1, []]);
+});
