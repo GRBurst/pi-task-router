@@ -396,7 +396,10 @@ placement sets the child's level itself).
   nothing itself and depends on no folding extension. When a local request of
   the main reads `input + cacheWrite` at or above the breaker value (the
   server's uncached prefill), the next tool result carries an `uncached`
-  hint; the main has no ladder. A package child's own uncached breaker
+  hint, once per stretch of such requests (a request below the value starts a
+  new one). The session's first request, a request after a fold (its prompt is
+  smaller than the last one's) and the first local request after one on
+  another model prefill by themselves and give none. The main has no ladder. A package child's own uncached breaker
   (`usage` event, ladder) comes with the breakers of contact budgets.
 
 ## Local mode

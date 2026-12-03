@@ -23,6 +23,7 @@ import type { Git } from "./git.ts";
 import { block, createHintEngine, foldText, mainSoftText, uncachedText } from "./hints.ts";
 import { byModel } from "../members.ts";
 import { contextFold, EMPTY_FOLD } from "./foldhint.ts";
+import { awayFromLocal, EMPTY_UNCACHED, uncachedHint } from "./uncachedhint.ts";
 import { createChildSizes, createSizeHints, sizeBlock } from "./sizehints.ts";
 import type { Delivery } from "./hints.ts";
 import { activeSet, componentOn, isLocal } from "./mode.ts";
@@ -464,7 +465,8 @@ export function installLocal(pi: Pi, d: LocalDeps) {
    *  re-prefills the local prefix and the child's request would queue behind it); the first reading sets the baseline. */
   let foldState = EMPTY_FOLD, foldN = 0, mergedSeen = 0;
   const mergedCount = (): number => (d.nodes ? Object.values(d.nodes.tree.tree().nodes).filter((n) => n.state === "merged").length : 0);
-  resetFold = () => { foldState = EMPTY_FOLD; mergedSeen = mergedCount(); };
+  let uncached = EMPTY_UNCACHED;
+  resetFold = () => { foldState = EMPTY_FOLD; mergedSeen = mergedCount(); uncached = EMPTY_UNCACHED; };
   /** A package child is working: listed `running`, its placement's `meta.node` an `active` node. */
   const packageWorking = (): boolean => (d.api()?.list() ?? []).some((a) => {
     const node = (a.policyMeta as { node?: unknown } | undefined)?.node;
@@ -486,9 +488,12 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     safe(() => {
       const m = e?.message, u = m?.usage;
       if (d.isChild(ctx) || !lfMain() || m?.role !== "assistant" || typeof u !== "object" || u === null) return;
-      if (byModel(d.settings.models, `${m.provider}/${m.model}`)?.route !== "local") return;
-      const read = (Number.isFinite(u.input) ? u.input : 0) + (Number.isFinite(u.cacheWrite) ? u.cacheWrite : 0), limit = context().uncached;
-      if (read >= limit) queue.push({ trip: "uncached", n: ++uncachedN, stage: "hint", text: uncachedText(read, limit) });
+      if (byModel(d.settings.models, `${m.provider}/${m.model}`)?.route !== "local") { uncached = awayFromLocal(uncached); return; }
+      const num = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) ? x : 0);
+      const read = num(u.input) + num(u.cacheWrite), limit = context().uncached;
+      const r = uncachedHint(uncached, { read, prompt: num(u.input) + num(u.cacheRead) + num(u.cacheWrite) }, limit);
+      uncached = r.state;
+      if (r.fire) queue.push({ trip: "uncached", n: ++uncachedN, stage: "hint", text: uncachedText(read, limit) });
     });
     return undefined;
   };

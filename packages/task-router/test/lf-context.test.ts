@@ -268,7 +268,7 @@ const LOCAL = { provider: "llama", model: "qwen3.8" };
 const ended = (s: Awaited<ReturnType<typeof rig>>, usage: Record<string, number>, msg: Record<string, unknown> = {}) =>
   s.h.f.fire("message_end", { message: { role: "assistant", ...LOCAL, usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 10, ...usage }, ...msg } }, s.ctx);
 const UNCACHED = (read: string, limit: string) =>
-  `That request read ${read} uncached input tokens (the limit is ${limit}): the local server prefilled it again, which takes minutes. Keep early context unchanged and do not fold inside a package.`;
+  `That request read ${read} uncached input tokens (the limit is ${limit}): the local server prefilled it again, which takes minutes. Keep early context unchanged; fold only where the router names the point.`;
 
 test("LOC-5 uncached (main): a local request with input + cacheWrite ≥ E14b (64k) → one hint on the next tool result; cacheRead does not count", async () => {
   const s = await rig();
@@ -278,11 +278,50 @@ test("LOC-5 uncached (main): a local request with input + cacheWrite ≥ E14b (6
   ended(s, { input: 65_536 });
   assert.deepEqual(s.pair("read", { path: "b.ts" }), [block("uncached", 1, UNCACHED("64k", "64k"))], "at the value");
   assert.deepEqual(s.pair("read", { path: "c.ts" }), [], "delivered once");
+  ended(s, { input: 100, cacheRead: 65_000 }); // the cache works again: the next breach is a new stretch
   ended(s, { input: 100, cacheWrite: 70_000 });
   assert.deepEqual(s.pair("read", { path: "d.ts" }), [block("uncached", 2, UNCACHED("70k", "64k"))], "cacheWrite counts");
   ended(s, { input: 100, cacheRead: 200_000 });
   assert.deepEqual(s.pair("read", { path: "e.ts" }), [], "a big cache read is no re-prefill");
   assert.deepEqual(s.hints(), [["uncached", "hint", 1], ["uncached", "hint", 2]]);
+});
+
+test("LOC-5 uncached (main): one hint per stretch; the session's first request, a fold's re-prefill and the first request after another model are no breach (rv-lf12 M3)", async () => {
+  const s = await rig();
+  ended(s, { input: 80_000 }); // the first request after session_start: a resumed session prefills all of it
+  assert.deepEqual(s.pair(), [], "the first request is no breach");
+  ended(s, { input: 85_000 });
+  assert.deepEqual(s.pair("read", { path: "b.ts" }), [block("uncached", 1, UNCACHED("85k", "64k"))], "a breach after that is one");
+  ended(s, { input: 90_000 });
+  ended(s, { input: 95_000 });
+  assert.deepEqual(s.pair("read", { path: "c.ts" }), [], "the stretch goes on (the cache is thrashed): the hint was given");
+  ended(s, { input: 100, cacheRead: 95_000 }); // the cache is back: a new stretch
+  ended(s, { input: 100_000 });
+  assert.deepEqual(s.pair("read", { path: "d.ts" }), [block("uncached", 2, UNCACHED("100k", "64k"))], "armed again after a cached request");
+  // a fold the router asked for: the context drops, the next request prefills what is left (70k, over the limit): no hint
+  ended(s, { input: 100, cacheRead: 150_000 });
+  ended(s, { input: 70_000 });
+  assert.deepEqual(s.pair("read", { path: "e.ts" }), [], "the prompt is smaller than the last one: a fold's re-prefill, not a thrash; no 'do not fold' after 'fold now'");
+  // the main ran on another model: its next local request prefills, whatever the cache did
+  ended(s, { input: 100, cacheRead: 70_000 });
+  ended(s, { input: 1_000, cacheRead: 100 }, { provider: "anthropic", model: "claude-sonnet-5-5" });
+  ended(s, { input: 90_000 });
+  assert.deepEqual(s.pair("read", { path: "f.ts" }), [], "the first local request after a cloud one");
+  ended(s, { input: 95_000 });
+  assert.deepEqual(s.pair("read", { path: "g.ts" }), [block("uncached", 3, UNCACHED("95k", "64k"))], "and the next one is a breach again");
+  assert.deepEqual(s.hints(), [["uncached", "hint", 1], ["uncached", "hint", 2], ["uncached", "hint", 3]]);
+});
+
+test("LOC-5 uncached (main): a session_start (a resume) forgets the stretch: its first request is no breach", async () => {
+  const s = await rig();
+  ended(s, { input: 100 });
+  ended(s, { input: 70_000 });
+  assert.equal(s.pair().length, 1);
+  s.h.f.fire("session_start", { reason: "resume" }, s.ctx);
+  ended(s, { input: 90_000 });
+  assert.deepEqual(s.pair("read", { path: "b.ts" }), [], "the resumed session's first request");
+  ended(s, { input: 95_000 });
+  assert.deepEqual(s.pair("read", { path: "c.ts" }), [block("uncached", 2, UNCACHED("95k", "64k"))]);
 });
 
 test("LOC-5 uncached (main): E14b = 32k moves the value; a cloud model, a user message and legacy local mode give none", async () => {
@@ -314,6 +353,7 @@ test("LOC-5 uncached (main): a session that starts cloud-first and switches to l
   await h.f.commands.get("profile")!.handler("cloud-first", ctx);
   await h.f.commands.get("profile")!.handler("local-first", ctx);
   assert.equal(count(), 2, "one of the uncached hint, one of the local queue's main hold: each once across switches");
+  h.f.fire("message_end", { message: { role: "assistant", ...LOCAL, usage: { input: 100, cacheRead: 0, cacheWrite: 0, output: 1 } } }, ctx); // the first request: skipped
   h.f.fire("message_end", { message: { role: "assistant", ...LOCAL, usage: { input: 70_000, cacheRead: 0, cacheWrite: 0, output: 1 } } }, ctx);
   h.f.fire("tool_call", { toolName: "read", toolCallId: "a", input: { path: "a" } }, ctx);
   const out = h.f.fire("tool_result", { toolName: "read", toolCallId: "a", input: { path: "a" }, content: [{ type: "text", text: "ok" }], isError: false }, ctx).find((x) => x !== undefined) as { content: { text: string }[] };

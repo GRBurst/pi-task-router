@@ -76,5 +76,5 @@ export function foldText(why: "boundary" | "limit", tokens: number): string {
 /** LOC-5 d: the hint after a local request that read a large uncached input (`read` and `limit`: tokens; absent = the generic text). */
 export function uncachedText(read?: number, limit?: number): string {
   const what = read === undefined || limit === undefined ? "a large uncached input" : `${kLabel(read)}k uncached input tokens (the limit is ${kLabel(limit)}k)`;
-  return `That request read ${what}: the local server prefilled it again, which takes minutes. Keep early context unchanged and do not fold inside a package.`;
+  return `That request read ${what}: the local server prefilled it again, which takes minutes. Keep early context unchanged; fold only where the router names the point.`;
 }
