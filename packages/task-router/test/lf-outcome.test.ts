@@ -38,6 +38,7 @@ const LINES: Array<(rnd: Rnd) => Record<string, unknown>> = [
     importance: one(rnd, ["normal", "high", "critical"]), ability: one(rnd, ["write", "read"]), sessionId: `s-${rnd(1e6).toString(16)}`,
     ...(rnd(2) ? { attemptOf: `t-${rnd(1e6).toString(16)}` } : {}), reason: one(rnd, REFUSE_REASONS),
     cf: one(rnd, [{ planned: "qwen-local", localUp: true, triggered: true }, { planned: "sonnet", triggered: false }]),
+    ...(rnd(2) ? { estTokens: rnd(5000) } : {}),
   } as never),
 ];
 
@@ -217,9 +218,9 @@ test("review fields: sessionId on the gate's lines", async () => {
 // and ability, the main session's id, the reason from `ENUMS_V2["refuse.reason"]`, the counterfactual; no child, so no worker fields.
 test("refuse", () => {
   assert.deepEqual(refuseEvent({ now: NOW, taskId: "t1", card: card({ attemptOf: "t0" }), importance: "high", ability: "write", sessionId: "s-main",
-    reason: "no-member-up", cf: { planned: "qwen-local", localUp: true, triggered: true }, ...stray(seeded(2)) } as never),
+    reason: "no-member-up", cf: { planned: "qwen-local", localUp: true, triggered: true }, estTokens: 834, ...stray(seeded(2)) } as never),
   { v: SCHEMA_VERSION, ts: NOW.toISOString(), event: "refuse", taskId: "t1", kind: "implement", importance: "high", ability: "write",
-    sessionId: "s-main", attemptOf: "t0", reason: "no-member-up", planned: "qwen-local", localUp: true, triggered: true });
+    sessionId: "s-main", attemptOf: "t0", reason: "no-member-up", planned: "qwen-local", localUp: true, triggered: true, estTokens: 834 }); // estTokens: LF20.T9
   assert.ok((EVENTS_V2 as readonly string[]).includes("refuse"));
   assert.deepEqual(ENUMS_V2["refuse.reason"], ["no-plan", "no-member-up", "no-member-free"]);
   assert.deepEqual(REFUSE_REASONS, ENUMS_V2["refuse.reason"]);

@@ -44,6 +44,8 @@ export type ChildBase = {
   cf?: Counterfactual;
   /** E0 v2 (MEAS-6, D98): `["E0b=<level>"]` when its unit's level applies to the spawn, for the spawn line. */
   arms?: string[];
+  /** E0 v2 (D103): the card files' estimate (`verifyT0`'s `tokens`, rounded), for the spawn line. */
+  estTokens?: number;
 };
 /** `member`/`model`: the member it runs on (its slot, counter, window); `route`: that member's log label; `reservedUntil`: its
  *  slot is held until then, listed or not (mi11); `failover`: the leg's candidate names, the targets of a move (spec §4.8);
@@ -255,8 +257,9 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     const ownKey = (m: AttemptState, src: AttemptState) => { const a = src.get(args.name); if (a) m.set(args.name, a); }; // D111: the spawn's own key
     const record = (e0b: E0bLevel | undefined) => ch && e0!.record({ v: 1, taskId: args.name, root: ch.root, ...(e0b ? { e0b } : {}) });
     // D106: the refusal of a spawn whose level applied (its kind, importance and ability are the card's and the profile's: arm-invariant)
+    const estTokens = Math.round(v.tokens ?? 0); // D103: a pre-treatment covariate, the same in both arms
     const refuse = (cf: Counterfactual, level: E0bLevel, reason: RefuseReason) => e0!.refuse({ taskId: args.name, card, importance,
-      ability: prof.value.ability ?? "write", reason, cf }, level);
+      ability: prof.value.ability ?? "write", reason, cf, estTokens }, level);
     let sp: Result<SpawnPlan>, cfIn: Promise<Counterfactual> | undefined, onCf: ((cf: Counterfactual, c?: ChildBase) => void) | undefined;
     let e0Arm: E0bLevel | undefined; // the level applied before the selection (path C): the entry's arm
     let blocks: ReturnType<typeof skilled>;
@@ -346,6 +349,7 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
       parent: caller.name, parentSession: caller.sessionId, card, plan, cwd, importance,
       ...(v.unresolved ? { unresolved: true as const } : {}), ...(sp.value.esc ? { esc: sp.value.esc } : {}),
       ...(e0Arm ? { arms: [`E0b=${e0Arm}`] } : {}),
+      estTokens,
     };
     // Local mode (design §3.1.3, plan D19): the child's tripwires observe every call first and never block; then the local guards
     // (git §3.4.5 while the merge gate is on, plan §3.5.6 while plans are, in the child's own cwd), then toolsFor's guard; with neither, toolsFor's result stays.

@@ -12,6 +12,7 @@ import { assign } from "../core/strategy/arms.ts";
 import { defaults } from "../core/settings.ts";
 import type { Card, T2 } from "../core/types.ts";
 import { ROUTER_VERSION, atLeast } from "../core/settings.ts";
+import { verifyT0 } from "../core/verify.ts";
 
 // ---- MEAS-5: the trigger is R3A's predicate (MEAS-4), one pure function ----
 test("MEAS-5 predicate: triggered only for an unchosen spawn planned on a local member that is up, with a cloud plan", () => {
@@ -277,7 +278,7 @@ test("MEAS-6 a triggered spawn carries arms [E0b=<its unit's level>]; an untrigg
 
 // ---- T6c: a spawn refused after its E0b level applies leaves a `refuse` line in its arm (MEAS-11, D106) ----
 const CAPPED = { models: { haiku: { dailyCap: 0 }, sonnet: { dailyCap: 0 }, opus: { dailyCap: 0 } } }; // no cloud member is up
-const REFUSE_KEYS = ["v", "ts", "event", "taskId", "kind", "importance", "ability", "sessionId", "reason", "planned", "localUp", "triggered", "arms"];
+const REFUSE_KEYS = ["v", "ts", "event", "taskId", "kind", "importance", "ability", "sessionId", "reason", "planned", "localUp", "triggered", "estTokens", "arms"];
 const refuses = (b: Begun) => b.h.lines().filter((l) => l.event === "refuse");
 const spawns = (b: Begun) => b.h.lines().filter((l) => l.event === "spawn");
 
@@ -288,7 +289,7 @@ test("MEAS-11 a triggered spawn refused after its level applies writes one refus
   assert.ok("reject" in r1.r && /no member for this leg: no member up/.test(String(r1.r.reject)), JSON.stringify(r1.r));
   assert.deepEqual(spawns(off), []);
   assert.deepEqual(refuses(off), [{ v: 2, ts: "2026-10-02T12:00:00.000Z", event: "refuse", taskId: "r1", kind: "implement", importance: "normal",
-    ability: "write", sessionId: "s-r1", reason: "no-member-up", planned: "qwen-local", localUp: true, triggered: true, arms: ["E0b=cloud-only"] }]);
+    ability: "write", sessionId: "s-r1", reason: "no-member-up", planned: "qwen-local", localUp: true, triggered: true, estTokens: 278, arms: ["E0b=cloud-only"] }]);
   assert.deepEqual(Object.keys(refuses(off)[0]!).sort(), [...REFUSE_KEYS].sort());
   // as-used (s = 0.5, a unit drawn as-used): the local member is up but busy (its /slots says 503) and every cloud member capped: the
   // as-used selection waits out queueMaxSec and finds no member free
@@ -586,4 +587,38 @@ test("MEAS-8 reload: after a reload or a resume between attempts the chain store
     seen[want]++;
   }
   assert.ok(seen["as-used"] > 2 && seen["cloud-only"] > 2, JSON.stringify(seen));
+});
+
+// ---- D103: `estTokens`, the card files' estimate (verifyT0's `tokens`, rounded), a pre-treatment covariate only the router knows ----
+test("D103 estTokens: every routed spawn line and every refuse line carry round(the files' estimate); unrouted and ticket lines none", async () => {
+  // the harness's files: every path under /work/src exists, 1000 bytes each
+  const fs = { exists: (p: string) => p.startsWith("/work/src/"), size: () => 1000, isDir: (p: string) => p === "/work" || p.startsWith("/work/src") };
+  const est = (b: Begun, c: Card) => Math.round(verifyT0(c, "/work", fs, b.h.router.settings).tokens ?? 0);
+  for (const s of [0, 0.5, 1]) {
+    const b = v2(`s-est-${s}`, s);
+    const seen = new Set<number>();
+    for (const [i, c] of rootCards(40, 909).entries()) {
+      const { r, line } = await place(b, `e${i}`, c);
+      b.h.clock.t += 61_000;
+      assert.ok(!("reject" in r), JSON.stringify(r));
+      assert.equal(line?.estTokens, est(b, c), `s ${s}, e${i}`);
+      seen.add(line!.estTokens as number);
+    }
+    assert.ok(seen.size > 1, `the estimate varies with the files (${[...seen]})`);
+  }
+  // a refuse line (cloud-only, every cloud member capped)
+  const off = v2("s-est-r", 1, CAPPED), many = card({ files: ["src/a.ts", "src/b.ts", "src/c.ts"] });
+  await place(off, "r1", many);
+  assert.deepEqual(refuses(off).map((l) => l.estTokens), [est(off, many)]);
+  // routing off and the router's own child: no estimate
+  const un = v2("s-est-u", 1, { routing: false });
+  un.h.a.agents.push({ name: "u1", parent: "main", sessionId: "s-u1", model: "anthropic/claude-sonnet-5-5", thinkingLevel: "medium", state: "idle" } as never);
+  await place(un, "u1", card());
+  const tk = v2("s-est-t", 1), ts = tk.h.router.settings;
+  const id = tk.h.router.tickets.issue({ role: "merge", reviewId: "rv-0000abcd", member: "opus", model: ts.models.opus!.model, effort: "high", cwd: "/wt",
+    tools: ts.overseer.tools, childTools: [], toolGuard: () => undefined });
+  await place(tk, "ovs-merge-1", { ticket: id } as never);
+  const lines = [...un.h.lines(), ...tk.h.lines()].filter((l) => l.event === "spawn");
+  assert.equal(lines.length, 2);
+  assert.deepEqual(lines.filter((l) => "estTokens" in l), []);
 });

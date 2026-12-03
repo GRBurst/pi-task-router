@@ -16,8 +16,10 @@ const ARM = "+-+--";
 /** LF20.T5a (E0 v2, D99, D108): the session line here is an E0 v1 session's (its snapshot predates 0.5.0), pinned to 0.4.0. */
 const V1 = "0.4.0";
 /** A fixture line as the router writes it now: no experiments read (NR-3), so no `arm`; a routed spawn line also names the as-used
- *  plan's member (R3A.T3): the fixture's q1 is planned on the local member and it is up, q2 on a cloud member. */
-const CF: Record<string, Record<string, unknown>> = { q1: { planned: "qwen-local", localUp: true, triggered: true }, q2: { planned: "sonnet", triggered: false } };
+ *  plan's member (R3A.T3): the fixture's q1 is planned on the local member and it is up, q2 on a cloud member; and the card files'
+ *  estimate (LF20.T9, D103: a new optional key; one 1000-byte file ≈ 278 tokens). */
+const CF: Record<string, Record<string, unknown>> = { q1: { planned: "qwen-local", localUp: true, triggered: true, estTokens: 278 },
+  q2: { planned: "sonnet", triggered: false, estTokens: 278 } };
 const now = (l: Record<string, unknown>): Record<string, unknown> => {
   const { arm: _arm, ...rest } = l;
   return l.event === "spawn" && typeof l.taskId === "string" && l.taskId in CF ? { ...rest, ...CF[l.taskId] } : rest;

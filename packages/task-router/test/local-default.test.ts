@@ -17,8 +17,9 @@ const TODAY_KEYS = new Set([
   "ability", "level", "draft", "workerLevel", "reviewLevel", "workerMember", "workerModel", "startEffort", "waitMs",
   "fromModel", "toModel", "fromLevel", "toLevel",
 ]);
-/** The spawn line's counterfactual keys (router 0.5.0, R3A.T3): the one addition to a default-mode line since the base commit. */
-const SPAWN_CF = new Set(["planned", "localUp", "triggered"]);
+/** The spawn line's counterfactual keys (router 0.5.0, R3A.T3) and the card files' estimate (LF20.T9, D103: a new optional key): the
+ *  additions to a default-mode line since the base commit. */
+const SPAWN_CF = new Set(["planned", "localUp", "triggered", "estTokens"]);
 const settle = () => new Promise((r) => setImmediate(r));
 
 test("default mode: inventory", () => {

@@ -38,6 +38,8 @@ const KEYS = [
   "cloudOnlyShare",
   // the spawn line, router 0.5.0 (R3A.T3): the counterfactual of the as-used plan
   "planned", "localUp", "triggered",
+  // the spawn and refuse lines, router 0.5.0 (LF20.T9, D103): the card files' estimate
+  "estTokens",
   // the profile line (LF3.T4)
   "by",
   // outcome log v2: what a revert needs on a merge line (LOG-1); class, tier, actualTier, node from LF5/LF6
@@ -81,7 +83,8 @@ export const cardHash = (c: Card): string => createHash("sha256").update(JSON.st
 export type Counterfactual = { planned?: string; localUp?: boolean; triggered: boolean };
 /** `workerTier`/`workerEffort` are the planned leg (RD2); `start` is what the child started on (a routed spawn only; a forced
  *  non-member has no member, so no `workerMember`, plan D10); `forced`: the force it ran under and the routed counterfactual. */
-export const spawnEvent = (i: { now: Date; taskId: string; card: Card; plan: LoggedPlan; start?: Start; sessionId?: string; parentSessionId?: string; attemptOf?: string; unresolved?: boolean; forced?: Forced; cf?: Counterfactual }) =>
+export const spawnEvent = (i: { now: Date; taskId: string; card: Card; plan: LoggedPlan; start?: Start; sessionId?: string; parentSessionId?: string; attemptOf?: string; unresolved?: boolean; forced?: Forced; cf?: Counterfactual;
+  estTokens?: number }) =>
   finish({
     ...base("spawn", i.now, i.taskId), cardHash: cardHash(i.card), kind: i.card.kind,
     workerTier: i.plan.worker.tier, workerEffort: i.plan.worker.effort,
@@ -92,6 +95,7 @@ export const spawnEvent = (i: { now: Date; taskId: string; card: Card; plan: Log
     sessionId: i.sessionId, parentSessionId: i.parentSessionId, attemptOf: i.attemptOf ?? i.card.attemptOf,
     assigned: i.plan.assigned, routeBase: i.plan.routeBase, unresolved: i.unresolved || undefined, reviewOf: i.card.reviewOf,
     ...(i.cf ? { planned: i.cf.planned, localUp: i.cf.localUp, triggered: i.cf.triggered } : {}),
+    estTokens: i.estTokens,
     ...(i.forced ? { forced: true, forceSource: i.forced.source, routedModel: i.forced.routedModel, routedEffort: i.forced.routedEffort } : {}),
   });
 /** E0 v2 (D106, MEAS-11): why a spawn was refused after its E0b level applied: its cloud plan failed (`no-plan`), or the selection's
