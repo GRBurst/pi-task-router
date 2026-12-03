@@ -1815,12 +1815,19 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   parent 150 lines of its own so its integration review is due and checks the body; rv-lf8's note is resolved.
   Until T8c every such node took the integration review.
 
-#### LF11.T8c Checks only without a review point (CON-14, TREE-8) `[ ] todo`
+#### LF11.T8c Checks only without a review point (CON-14, TREE-8) `[x] done`
 - Files: `core/local/merge.ts`; test `lf-integration` "checks only".
 - RED: a node with merged children, combined 90 lines standard, no arms → level checks green → merged with
   zero tickets, no `review` line, `merge.reviewId` absent; checks red → the ladder; property over (lines,
   class, E8): a ticket is issued iff `points(...).integrationReview`.
 - GREEN: the `else` branch of S45's review step for nodes.
+- As built: `points({depth, kind, children, cls, lines}, arms)` with the combined diff's class and actual lines and the
+  session's arms; no `integrationReview` → no step 7 lookup (an earlier approval is not reused: `merge.reviewId` stays
+  absent), no step 8, no contact, no spot unit (the inert one stays the inert merge's); REV-3's orthogonal-check
+  refusal of an elevated change still applies (E8 off). The red case is TREE-8's (MQ-3's fix, then the ladder). The
+  property runs the eight cells of (E8 on/off, ≤ or > 150 lines, standard or elevated) with seeded sizes. Tests that
+  needed a parent's own review (lf-reviewer-gate and lf-arms-shell "… two draws", lf-mqueue-git "split files") give
+  the child 160 lines; lf-batching's E4-off, revise and resume cases lose the parent's review (30 lines).
 
 #### LF11.T8d Over-cap integrations (CON-13 c, SIZE-8) `[ ] todo`
 - Files: `core/local/integration.ts`; test `lf-integration` "over-cap".

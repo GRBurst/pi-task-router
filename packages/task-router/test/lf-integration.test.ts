@@ -214,3 +214,35 @@ test("contact: CON-9 (D120): the body omits a file only batch-reviewed commits t
   assert.ok(!diff.includes("diff --git a/docs.ts"), "a file only the batch touched is not read again");
   assert.ok(head.includes("docs.ts") && /batch/i.test(head), head);
 });
+
+test("checks only: 90 combined lines, standard → merged after the level checks, no ticket, no review id", async () => {
+  const x = nodeRig();
+  const root = await level(x, "true", [{ slug: "form", check: "test -f form.ts", text: body(45) }, { slug: "docs", check: "true", text: body(44) }]);
+  const tickets = x.reviews.length, runs = x.runs.length, contacts = x.contactLines.length;
+  const r = await x.merge({ branch: root.branch });
+  assert.equal(r.status, "merged", r.detail);
+  assert.equal(x.lines.at(-1)!.nLines, 90);
+  assert.equal(x.reviews.length, tickets, "no ticket");
+  assert.equal(r.reviewId, undefined);
+  assert.equal(x.lines.at(-1)!.reviewId, undefined);
+  assert.equal(x.contactLines.length, contacts, "no contact");
+  assert.ok(x.runs.slice(runs).some((c) => c.cmd === "test -f form.ts" && c.cwd === root.worktree), "the level checks ran");
+});
+
+test("checks only property: a ticket iff points(...).integrationReview, over (lines, class, E8)", async () => {
+  const r = seeded(14);
+  for (const E8 of ["on", "off"]) for (const big of [false, true]) for (const risky of [false, true]) {
+    const x = nodeRig();
+    x.nodes.arms = () => ({ E8 });
+    const n = () => (big ? 76 + r(60) : 1 + r(69));
+    const form = risky ? { slug: "form", file: "lib/auth/form.ts", check: "test -f lib/auth/form.ts" } : { slug: "form", check: "true" };
+    const root = await level(x, risky ? "test -f lib/auth/form.ts" : "true", [{ ...form, text: body(n()) }, { slug: "docs", check: "true", text: body(n()) }]);
+    const tickets = x.reviews.length;
+    const m = await x.merge({ branch: root.branch });
+    assert.equal(m.status, "merged", m.detail);
+    const line = x.lines.at(-1)!;
+    const want = x.nodes.strategy.points({ depth: 0, kind: "plan", children: 2, cls: line.class!, lines: line.nLines! }, { E8 }).integrationReview;
+    assert.equal(x.reviews.length - tickets, want ? 1 : 0, JSON.stringify({ E8, big, risky, cls: line.class, lines: line.nLines }));
+    assert.equal(line.class, risky ? "elevated" : "standard");
+  }
+});

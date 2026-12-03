@@ -217,7 +217,8 @@ test("stage 1: a child's review and its parent's are two draws", async () => {
   s.r.commit("docs/auth.md", "one\ntwo\n", "plan", root.details.worktree);
   const child = await s.start({ parent: "auth", slug: "form", goal: "form", check: "true", estimate: { kind: "code", lines: 5 } });
   assert.equal(child.isError, undefined, child.content[0]!.text);
-  s.r.commit("src/form.ts", code(5), "form", child.details.worktree);
+  // LF11.T8b: more than 150 lines, so the parent's merge up takes its integration review (CON-13)
+  s.r.commit("src/form.ts", code(160), "form", child.details.worktree);
   for (const b of [child, root]) assert.equal((await s.call("request_merge", { branch: b.details.branch })).details.status, "merged");
   const snap = s.h.router.arms.snapshot()!;
   const [rc, rp] = s.h.lines().filter((l) => l.event === "review") as Record<string, any>[];

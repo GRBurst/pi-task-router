@@ -366,7 +366,8 @@ test("REV-2 E3 unit: a child's review and its parent's, at the same commit, are 
   const root = await x.node({ slug: "auth", estimate: { kind: "plan", lines: 0 } });
   x.r.commit("docs/auth.md", "one\ntwo\nthree\n", "plan", root.worktree);
   const child = await x.node({ parent: "auth", slug: "form", estimate: { kind: "code", lines: 2 } });
-  x.r.commit("form.ts", "a\nb\n", "form", child.worktree);
+  // LF11.T8b: more than 150 lines, so the parent's merge up takes its integration review (CON-13)
+  x.r.commit("form.ts", Array.from({ length: 160 }, (_, i) => `l${i}\n`).join(""), "form", child.worktree);
   assert.equal((await x.merge({ branch: child.branch })).status, "merged");
   assert.equal((await x.merge({ branch: root.branch })).status, "merged");
   const [a, b] = x.reviews;

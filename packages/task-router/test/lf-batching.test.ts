@@ -151,7 +151,7 @@ test("CON-9: E4 off: per-leaf reviews, no batch", async () => {
   assert.equal(x.tree.tree().nodes.app!.batches, undefined);
   assert.equal((await x.mergeApp()).status, "merged");
   assert.ok(x.reviews.every((v) => v.line?.batch === undefined));
-  assert.equal(x.reviews.length, 3);
+  assert.equal(x.reviews.length, 2, "the parent's 30 lines merge on its checks only (CON-14)");
 });
 
 test("CON-9: an elevated leaf is reviewed on its own and closes the batch; a standard-size leaf too", async () => {
@@ -185,7 +185,8 @@ test("CON-9: a batch review that asks for changes refuses the parent's merge up;
   const v = x.reviews[1]!;
   assert.deepEqual([v.line!.batch, v.commit], [["app.a"], fix]);
   assert.ok(String(v.input).includes(`Diff ${base}..${fix}`));
-  assert.deepEqual(x.contactLines.map((l) => [l.node, l.round, l.outcome]), [["app", 1, "revise"], ["app", 2, "approve"], ["app", 2, "approve"]]);
+  // the parent's own merge up has no review point (CON-14): checks only
+  assert.deepEqual(x.contactLines.map((l) => [l.node, l.round, l.outcome]), [["app", 1, "revise"], ["app", 2, "approve"]]);
   void a;
 });
 
@@ -201,6 +202,6 @@ test("CON-9: after a resume the open batch is still reviewed once at the parent'
   assert.deepEqual(x.tree.tree().nodes.app!.batches, live);
   x.verdicts.push(APPROVE, APPROVE);
   assert.equal((await x.mergeApp()).status, "merged");
-  assert.deepEqual(x.reviews.map((w) => w.line?.batch), [["app.a", "app.b"], undefined]);
+  assert.deepEqual(x.reviews.map((w) => w.line?.batch), [["app.a", "app.b"]], "no review of the parent's 30 lines (CON-14)");
   assert.deepEqual(x.tree.tree().nodes.app!.batches, [{ leaves: ["app.a", "app.b"], lines: 30, base, head: b.commit, closed: true, reviewed: true }]);
 });

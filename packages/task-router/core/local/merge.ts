@@ -634,8 +634,10 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   let choice: ReviewerChoice | undefined, line: ReviewFields | undefined, drawn: Arms = {};
   let counted: Pick<ContactRecord, "class" | "tier"> | undefined; // a local-first review's contact (CON-2): the class and drawn tier
   let batchLeaf: BatchLeaf | undefined, batched = false; // CON-9: this leaf in its parent's batches (E4 on)
-  // S45 (LF11.T8b): a node with merged children takes the integration contact (CON-13)
+  // S45 (LF11.T8b, T8c): a node with merged children takes the integration contact at its review point (CON-13), else it merges
+  // on its level checks only (CON-14)
   const merging = lf && self!.merged.length > 0;
+  let checksOnly = false;
   if (lf) {
     const lfs = p.nodes!.strategy, arms = p.nodes!.arms(), at = await policyAt(p, repo, main.sha, g.extraChecks.length > 0);
     const c = at ? lfs.classify(st, at.policy, at.ctx) : FAIL_CLOSED;
@@ -647,6 +649,10 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     // S50 (LF11.T8a): an integration's reviewer from its combined diff (the leaf table's, by construction the same choice)
     choice = merging && at ? integrationReviewer({ files: st }, at.policy, drawn, { strategy: lfs, ctx: at.ctx }).choice
       : lfs.reviewer({ cls: c.cls, actual: actualTier, inertLike: c.inertLike, review: drawn });
+    if (merging) {
+      const n = self!;
+      checksOnly = !lfs.points({ depth: n.depth, kind: n.kind, children: n.split?.children.length ?? 0, cls: c.cls, lines: z.lines }, arms).integrationReview;
+    }
     Object.assign(seen, { class: c.cls, classBy: c.why, tier, actualTier, node: self!.id });
     counted = { class: c.cls, tier };
     line = { class: c.cls, classBy: c.why, tier, actualTier, ...(choice.reviewer !== "none" && { reviewer: choice.reviewer }), binding: choice.binding };
@@ -675,10 +681,11 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   if (tree === undefined) return gitError(`cannot read the tree of ${commit}`, commit);
   const key: ApprovalKey = { repo, branch, commit, tree };
   // review lf56 m6: local-first reuses an approval only from a reviewer at least as strong as the current choice
-  let reviewId = p.approvals.find(key, choice && strength(choice.reviewer, choice.binding));
+  // CON-14 (LF11.T8c): a merge on checks only has no review id (an approval of an earlier review is not reused)
+  let reviewId = checksOnly ? undefined : p.approvals.find(key, choice && strength(choice.reviewer, choice.binding));
   // REV-10 (LF6.T11): an inert change (every file inert, a configured extra check passed) merges without a review
   let shadowed: { reviewId: string; input: string; paths: string[] } | undefined; // CON-8 (iii): the review this call ran
-  if (!batched && reviewId === undefined && choice?.reviewer !== "none") {
+  if (!batched && !checksOnly && reviewId === undefined && choice?.reviewer !== "none") {
     // ── 8 review: the merge overseer in the main checkout, the worktree by its absolute path (LD14) ──
     // review lf56 m7: local-first budgets the diff from its own numstat (every file, the split files too), so it is never cut
     // below `over`; the legacy gate from mergeGate.maxDiffLines/maxDiffFiles (what its size gate lets through)

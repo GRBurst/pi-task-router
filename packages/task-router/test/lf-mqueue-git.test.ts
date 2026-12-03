@@ -129,7 +129,8 @@ test("split files", async () => {
   assert.equal((await commitSplit(x.git, root.worktree, dir, "auth", plan)).ok, true);
   const s = await startNode({ git: x.git, store: x.store, settings: x.settings }, x.nodes, { parent: "auth", child: "form" }, x.r.dir);
   if (!s.ok) throw new Error(s.errors.join("; "));
-  x.r.commit("form.ts", "a\nb\n", "form", s.value.worktree);
+  // more than 150 lines: the root's merge up takes its integration review (CON-13, LF11.T8b)
+  x.r.commit("form.ts", Array.from({ length: 160 }, (_, i) => `l${i}\n`).join(""), "form", s.value.worktree);
   x.r.commit(`${dir}/split/auth.form.json`, "{}\n", "a child's split file", s.value.worktree);
   const kid = await x.merge({ branch: s.value.branch });
   assert.equal(kid.status, "merged", kid.detail);
