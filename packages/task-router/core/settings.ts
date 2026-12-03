@@ -93,8 +93,9 @@ export function defaults(): Settings {
     // T5.21/T5.22: off by default; the user's Home Manager config switches them on.
     randomize: { enabled: false, share: 0.2 },
     spotCheck: { enabled: false, share: 0.1 },
-    // Local-first spec §2.1: E0 (cloud-only sessions) runs from the first release (D64); 0 turns it off.
-    experiments: { seed: "task-router", cloudOnlyShare: 0.1, factors: {} },
+    // Local-first spec §2.1: E0 (cloud-only sessions) runs from the first release (D64); 0 turns it off. 0.5 from 0.5.0 (E0 v2,
+    // D104, owner Q1) until the E0b gate is met; a running session keeps the share of its snapshot (RND-5).
+    experiments: { seed: "task-router", cloudOnlyShare: 0.5, factors: {} },
     // Local-first spec §2.1: read only in a local-first session; `breakers.turns` follows `plans.taskTurns` unless set.
     localFirst: {
       experimental: false, startMember: "qwen-local", tiers: { small: 60, standard: 150, large: 300 }, tree: { maxDepth: 3, maxChildren: 5, planLines: 150 },

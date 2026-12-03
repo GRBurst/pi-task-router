@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { card, harness } from "./harness.ts";
+import { defaults } from "../core/settings.ts";
 
 const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 const E0_ALL = { experiments: { cloudOnlyShare: 1 } };
@@ -95,5 +96,5 @@ test("settings: experiments null is a problem, not a crash at session_start", ()
   const h = harness({ settings: { experiments: null } as never });
   h.f.fire("session_start", { reason: "startup" }, ctxOf("s-main"));
   assert.ok(h.f.tools.has("task_verdict"), "the rest of the handler ran");
-  assert.equal(h.router.settings.experiments.cloudOnlyShare, 0.1);
+  assert.equal(h.router.settings.experiments.cloudOnlyShare, defaults().experiments.cloudOnlyShare); // the default (0.5 from 0.5.0, D104)
 });

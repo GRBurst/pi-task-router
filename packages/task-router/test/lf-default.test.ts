@@ -4,7 +4,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { defaults } from "../core/settings.ts";
 import { accepted, card, harness } from "./harness.ts";
 
 const FIXTURE = new URL("./fixtures/v1-lines.jsonl", import.meta.url);
@@ -69,9 +68,10 @@ test("NR-2 cloud-first lines", async () => {
   assert.deepEqual(await v1Session(), fixture().map((l) => ({ ...now(l), v: 2 })));
 });
 
-test("NR-2 the session line is the only new line, at the real default share", async () => {
-  const share = defaults().experiments.cloudOnlyShare;
-  assert.equal(share, 0.1);
+test("NR-2 the session line is the only new line, at the v1 releases' default share", async () => {
+  // LF20.T5b (D104): pinned to 0.1, the default of the releases whose sessions are v1 (0.3.0 to 0.4.0); from 0.5.0 the default is
+  // 0.5 and a new session is E0 v2 (test/lf-e0v2.test.ts)
+  const share = 0.1;
   // draw("task-router", "E0", "s-main") ≈ 0.09 < 0.9: the session is drawn as-used, so every spawn is placed as before
   const session = { v: 2, ts: "2026-10-02T12:00:00.000Z", event: "session", taskId: "s-main", profile: "cloud-first",
     mainModel: "anthropic/claude-opus-5-5", startSet: false, localMembers: "on", cloudOnlyShare: share, routerVersion: V1, arms: ["E0=as-used"] }; // E0's arm (LF2.T7), its share (R3A.T1)

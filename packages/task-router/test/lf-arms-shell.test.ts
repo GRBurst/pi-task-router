@@ -53,7 +53,8 @@ test("RND-5", () => {
   assert.ok(differs > 10, `the settings change the draws of a fresh session (${differs} of 50)`);
   // a changed code default: the snapshot holds the effective set (E2 enabled by the then registry stays enabled)
   const then = { ...FACTORS, E2: { ...FACTORS.E2, enabled: true } };
-  const old = start("s-code", {}, [], then);
+  // LF20.T5b (D104): the share pinned to 0.1, the value the entry check below reads (the default is 0.5 from 0.5.0)
+  const old = start("s-code", { experiments: { cloudOnlyShare: 0.1 } }, [], then);
   assert.ok(old.draws[0]!.some((x) => x.startsWith("E2=")), JSON.stringify(old.draws));
   assert.deepEqual(start("s-code", {}, old.h.f.entries).draws, old.draws);
   assert.deepEqual(start("s-code", {}).draws[0], [], "today's registry: E2 disabled");

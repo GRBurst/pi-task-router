@@ -2,9 +2,12 @@
 // none of its spawns is placed on a `route: "local"` member and its `session` line says `localMembers: "off"`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { T0_ALL, accepted, card, harness, provideSkills } from "./harness.ts";
 import { seeded } from "./rand.ts";
-import { defaults } from "../core/settings.ts";
+import { defaults, parseSettings } from "../core/settings.ts";
 import { profileFor } from "../core/profile.ts";
 import type { Card, T2 } from "../core/types.ts";
 import { assign } from "../core/strategy/arms.ts";
@@ -424,4 +427,30 @@ test("MEAS-4 a triggered spawn refused at the selection writes no spawn line", a
   const off = await placed(as(1, capped).h, "r1");
   assert.ok("reject" in off.r && /no member for this leg/.test((off.r as { reject: string }).reject), JSON.stringify(off.r));
   assert.equal(off.line, undefined, "cloud-only: refused at the selection, no spawn line");
+});
+
+// LF20.T5b (E0 v2, RND-5 extended, D104): the 0.5 default reaches only sessions first started under 0.5.0. A session whose snapshot a
+// 0.4.0 router wrote at s = 0.1, resumed by a 0.5.0 router whose settings leave the share to the default, draws E0 from its snapshot:
+// each id's level is the snapshot's draw and the cloud-only frequency stays 0.1 (±2 %; 3 000 ids keep the case fast, 2 % > 4σ).
+test("RND-5 v1 share", () => {
+  const dir = mkdtempSync(join(tmpdir(), "task-router-rnd5-")); // one outcome file for every session, read once
+  const N = 3000, fresh = parseSettings({}).settings;
+  assert.equal(fresh.experiments.cloudOnlyShare, defaults().experiments.cloudOnlyShare, "the resumed process runs on the default share");
+  const want: Record<string, string> = {};
+  for (let i = 0; i < N; i++) {
+    const id = `s-rnd5-${i}`;
+    const first = harness({ agentDir: dir, routerVersion: V1, settings: { experiments: { cloudOnlyShare: 0.1 } } as never });
+    const branch = () => first.f.entries.map((e) => ({ type: "custom", customType: e.type, data: e.data }));
+    first.f.fire("session_start", { reason: "startup" }, { sessionManager: { getSessionId: () => id, getBranch: branch } });
+    const snap = first.router.arms.snapshot()!;
+    assert.equal(snap.cloudOnlyShare, 0.1);
+    want[id] = assign(snap, "E0", id);
+    const resumed = harness({ agentDir: dir, routerVersion: "0.5.0", extra: { settings: fresh } as never });
+    resumed.f.fire("session_start", { reason: "resume" }, { sessionManager: { getSessionId: () => id, getBranch: branch } });
+  }
+  const lines = harness({ agentDir: dir }).lines().filter((l) => l.event === "session");
+  assert.equal(lines.length, 2 * N, "a line per session_start");
+  for (const l of lines) assert.deepEqual(l.arms, [`E0=${want[l.taskId]}`], `${l.taskId} (${l.routerVersion}): the snapshot's draw`);
+  const off = Object.values(want).filter((x) => x === "cloud-only").length / N;
+  assert.ok(Math.abs(off - 0.1) <= 0.02, `cloud-only share ${off} at the snapshot's 0.1`);
 });
