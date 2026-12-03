@@ -4,8 +4,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { planReviewer, planReviewVerdict } from "../core/local/planreview.ts";
-import type { Node, SplitChild, SplitPlan } from "../core/local/tree.ts";
-import { renderSplit } from "../core/local/split.ts";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { applyAmendment, contractOf, replay, type Node, type SplitChild, type SplitPlan, type TreeOp } from "../core/local/tree.ts";
+import { normalizeSplit, renderSplit, splitFile } from "../core/local/split.ts";
 import { LF, treeRig, type Reply } from "./tree-rig.ts";
 
 const CAPS = { maxDepth: 3, maxChildren: 5, planLines: 150 };
@@ -87,7 +89,7 @@ const TWO: SplitPlan = { summary: "form, then docs", children: [
 /** A local-first session whose actor answers a plan review with the next scripted verdict (default approve), after `during`. */
 function reviewed() {
   const s = treeRig(LF, undefined, { apiExt: true });
-  const verdicts: unknown[] = [], spawns = () => s.h.a.apiSpawns;
+  const verdicts: unknown[] = [], replies: { text: string; isError?: boolean; terminate?: boolean }[] = [], spawns = () => s.h.a.apiSpawns;
   const hooks: { during?: () => Promise<unknown> } = {};
   let answered = 0, busy: Promise<unknown> | undefined;
   s.h.hooks.onSleep = () => {
@@ -96,9 +98,10 @@ function reviewed() {
     if (hooks.during) return; // wait for `during` to settle
     const sp = spawns()[answered++]!;
     const submit = (sp.policy as { childTools?: { execute(v: unknown): unknown }[] } | undefined)?.childTools?.[0];
-    if (sp.result.ok && submit) void submit.execute(verdicts.shift() ?? { verdict: "approve", reasons: ["fine"] });
+    const v = verdicts.shift() ?? { verdict: "approve", reasons: ["fine"] }; // an array: one submit each (a re-ask)
+    if (sp.result.ok && submit) void (async () => { for (const x of Array.isArray(v) ? v : [v]) replies.push(await submit.execute(x) as never); })();
   };
-  return { ...s, verdicts, spawns, hooks, contacts: () => s.h.lines().filter((l) => l.event === "contact") };
+  return { ...s, verdicts, replies, spawns, hooks, contacts: () => s.h.lines().filter((l) => l.event === "contact") };
 }
 
 test("ticket", async () => {
@@ -150,4 +153,113 @@ test("ticket: no plan-review point, no ticket", async () => {
   assert.equal(s.h.router.tree.tree().nodes.auth!.pendingPlanReview, undefined);
   assert.equal(one.details.review, undefined);
   assert.equal((await s.start({ parent: "auth", child: "form" })).isError, undefined);
+});
+
+// LF8.T4c (CON-12 c): an amendment replaces the unstarted children as one tree op `split` (`amend`), the split file recommitted
+// path-limited (D66), one `split` line `reason: review`; an invalid amendment is re-asked once, then the reviewed plan stands
+// (`contact.outcome = invalid`). Property: for any verdict, the tree keeps TREE-2 (caps) and TREE-3 (replay = live tree).
+const AMEND: SplitPlan = { summary: "form, its tests, then docs", children: [TWO.children[0]!,
+  { slug: "tests", goal: "test the form", files: ["test/form.test.ts"], estimate: { lines: 40, kind: "code" }, check: "true" }, TWO.children[1]!] };
+
+test("amend", async () => {
+  const s = reviewed();
+  await s.start(ROOT);
+  const auth0 = s.h.router.tree.tree().nodes.auth!;
+  // a staged file of the node's worktree stays out of both split commits (path-limited, D66)
+  s.r.commit("src/other.ts", "x\n", "other", auth0.worktree);
+  writeFileSync(join(auth0.worktree, "src/other.ts"), "y\n");
+  s.r.git(["add", "src/other.ts"], auth0.worktree);
+  s.verdicts.push({ verdict: "amend", amend: AMEND, reasons: ["the form needs its tests"] });
+  const split = await s.call("split", TWO as never);
+  assert.equal(split.isError, undefined, split.content[0]!.text);
+  const auth = s.h.router.tree.tree().nodes.auth!, file = splitFile(s.h.router.settings.plans.dir, "auth");
+  assert.deepEqual(auth.split, normalizeSplit(AMEND));
+  assert.equal(auth.pendingPlanReview, undefined);
+  // the reply names the amended children and the amendment's commit
+  assert.deepEqual(split.details.children, ["form", "tests", "docs"]);
+  assert.deepEqual(split.details.review, { verdict: "amend", reasons: ["the form needs its tests"] });
+  assert.equal(split.details.commit, s.r.git(["rev-parse", "HEAD"], auth.worktree));
+  // the file recommitted: two path-limited commits on the node's branch, the amended plan last
+  assert.equal(s.r.git(["show", "--name-only", "--format=", "HEAD"], auth.worktree), file);
+  assert.equal(s.r.git(["show", "--name-only", "--format=", "HEAD~1"], auth.worktree), file);
+  assert.equal(s.r.git(["show", `HEAD:${file}`], auth.worktree) + "\n", renderSplit("auth", AMEND));
+  assert.equal(s.r.git(["diff", "--cached", "--name-only"], auth.worktree), "src/other.ts");
+  // one tree op `split` (amend), one `split` line reason review, the contact's outcome amend
+  const ops = s.ops().filter((o) => o.op === "split");
+  assert.deepEqual(ops.map((o) => [o.node, o.amend, o.plan.children.length]), [["auth", undefined, 2], ["auth", true, 3]]);
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "split").map((l) => [l.node, l.reason, l.children]),
+    [["auth", "choice", 2], ["auth", "review", 3]]);
+  assert.deepEqual(s.contacts().map((l) => l.outcome), ["amend"]);
+  // the amended children start; the replaced plan's are gone
+  assert.equal((await s.start({ parent: "auth", child: "tests" })).isError, undefined);
+});
+
+test("amend: an invalid amendment is re-asked once, then the plan stands", async () => {
+  const s = reviewed();
+  await s.start(ROOT);
+  const bad = { verdict: "amend", amend: { summary: "none", children: [] }, reasons: ["drop all"] };
+  s.verdicts.push([bad, bad]);
+  const split = await s.call("split", TWO as never);
+  assert.equal(split.isError, undefined, split.content[0]!.text);
+  assert.equal(s.spawns().length, 1, "the re-ask is the ticket's one resubmit");
+  assert.deepEqual(s.replies.map((r) => [r.isError, /resubmit$/.test(r.text), r.terminate === true]), [[true, true, false], [true, false, true]]);
+  const auth = s.h.router.tree.tree().nodes.auth!;
+  assert.deepEqual(auth.split, normalizeSplit(TWO));
+  assert.equal(auth.pendingPlanReview, undefined);
+  assert.deepEqual(s.ops().filter((o) => o.op === "split").length, 1);
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "split").map((l) => l.reason), ["choice"]);
+  assert.deepEqual(s.contacts().map((l) => [l.kind, l.outcome]), [["plan-review", "invalid"]]);
+  assert.equal(split.details.review.verdict, "invalid");
+  assert.deepEqual(split.details.children, ["form", "docs"]);
+  assert.equal((await s.start({ parent: "auth", child: "form" })).isError, undefined);
+});
+
+test("amend: property: for any verdict the tree keeps TREE-2 and TREE-3; a started child keeps its slug and contract", () => {
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+  const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)]!;
+  const SLUGS = ["parser", "cli", "ui", "db", "docs", "api", "x.y"];
+  const wild = (slug: string): SplitChild => kid(slug, { files: [rnd() < 0.9 ? pick(["src/form/a.ts", "src/form/b/**", "test/form.test.ts"]) : pick(["src/db/x.ts", "../up"])],
+    estimate: { lines: pick([0, 40, 80, 900]), kind: pick(["code", "inert", "plan"] as const) } });
+  let amended = 0, full = 0;
+  for (let i = 0; i < 400; i++) {
+    const parent = node({ state: "active", split: undefined });
+    const ops: TreeOp[] = [{ op: "add", node: { ...parent, id: "auth", parent: undefined, depth: 0, branch: "lm/auth", state: "split",
+      split: { summary: "s", children: [kid("form")] }, started: [] } }, { op: "add", node: parent }];
+    const first = plan({ children: ["parser", "cli", "ui"].map((x) => kid(x)) });
+    ops.push({ op: "split", node: "auth.form", plan: first, review: true });
+    const started = SLUGS.slice(0, 3).filter(() => rnd() < 0.4);
+    for (const s of started) ops.push({ op: "add", node: { ...parent, id: `auth.form.${s}`, parent: "auth.form", depth: 2, branch: `lm/auth.form.${s}`, split: undefined } });
+    let live = replay(ops);
+    const n = live.nodes["auth.form"]!;
+    const pool = [...SLUGS.slice(0, 6)].sort(() => rnd() - 0.5), size = Math.floor(rnd() * 7);
+    const kids = rnd() < 0.8 ? pool.slice(0, size).map(wild) : Array.from({ length: size }, () => wild(pick(SLUGS)));
+    const raw = pick([{ verdict: "approve", reasons: [] }, { verdict: "amend", amend: { summary: "amended", children: kids }, reasons: ["r"] },
+      { verdict: "amend", reasons: [] }, { verdict: pick(["amend", "approve", "x"]), amend: { summary: "", children: kids }, reasons: [] }]);
+    const v = planReviewVerdict(raw, n, ctx);
+    if (v.ok && v.plan) {
+      const r = applyAmendment(live, "auth.form", v.plan);
+      assert.equal(r.problem, undefined);
+      ops.push({ op: "split", node: "auth.form", plan: v.plan, amend: true });
+      live = r.tree;
+      amended++;
+    }
+    if (live.nodes["auth.form"]!.split!.children.length === CAPS.maxChildren) full++;
+    const after = live.nodes["auth.form"]!;
+    // TREE-2: the caps hold
+    assert.ok(after.split!.children.length >= 1 && after.split!.children.length <= CAPS.maxChildren, JSON.stringify(raw));
+    assert.ok(after.depth + 1 <= CAPS.maxDepth);
+    // a started child keeps its slug and its contract (the replaced plan's entry); TREE-5 still finds it started
+    for (const s of started) {
+      assert.deepEqual(after.split!.children.find((c) => c.slug === s), first.children.find((c) => c.slug === s));
+      assert.deepEqual(contractOf(live, live.nodes[`auth.form.${s}`]!), first.children.find((c) => c.slug === s));
+    }
+    assert.equal(new Set(after.split!.children.map((c) => c.slug)).size, after.split!.children.length);
+    // TREE-3: the ops written replay to the live tree
+    assert.deepEqual(replay(ops), live);
+  }
+  assert.ok(amended > 40 && full >= 5, `${amended} amendments, ${full} at maxChildren: the generator reaches the caps`);
+  // an amendment needs a split node
+  assert.match(applyAmendment(replay([{ op: "add", node: node({ id: "auth", parent: undefined, depth: 0, state: "active", split: undefined }) }]), "auth", plan()).problem ?? "",
+    /not split/);
 });

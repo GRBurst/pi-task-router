@@ -10,7 +10,7 @@ import type { OverseerPort } from "./merge.ts";
 import { reviewerMember, type SubmitSpec } from "./overseer.ts";
 import { check, type Schema } from "./schema.ts";
 import { normalizeSplit, renderSplit, type SplitBudget, validateSplit } from "./split.ts";
-import type { Caps, Node, SplitChild, SplitPlan } from "./tree.ts";
+import { amendedPlan, type Caps, type Node, type SplitChild, type SplitPlan } from "./tree.ts";
 
 /** spec §2.3: `{verdict, amend?, reasons}`; the amendment's own rules are the split's (S37), checked after the shape. */
 export const PLAN_REVIEW_SCHEMA: Schema = {
@@ -44,7 +44,13 @@ export function planReviewVerdict(raw: unknown, node: Node, ctx: PlanReviewConte
   // the reviewed split is committed (the node is `split`): the amendment replaces it, so it is validated as that split was
   const before: Node = node.state === "split" ? { ...node, state: "active", split: undefined } : node;
   const bad = validateSplit(v.amend, before, ctx.caps, ctx.budget, ctx.contract);
-  return bad.length > 0 ? { ok: false, reasons: bad.map((r) => `amend: ${r}`) } : { ok: true, plan: normalizeSplit(v.amend as SplitPlan), reasons: [...v.reasons] };
+  if (bad.length > 0) return { ok: false, reasons: bad.map((r) => `amend: ${r}`) };
+  // LF8.T4c: a started child stays (amendedPlan): the split it makes keeps the caps too (TREE-2)
+  const plan = amendedPlan(node, normalizeSplit(v.amend as SplitPlan)), kept = plan.children.length - (v.amend as SplitPlan).children.length;
+  if (plan.children.length > ctx.caps.maxChildren) {
+    return { ok: false, reasons: [`amend: ${plan.children.length} children with the ${kept} started ones kept exceed maxChildren ${ctx.caps.maxChildren}`] };
+  }
+  return { ok: true, plan, reasons: [...v.reasons] };
 }
 
 // ── the ticket (CON-12 b, LF8.T4b) ──
@@ -79,14 +85,16 @@ export function planReviewInput(n: Node, plan: SplitPlan, goal: string | undefin
     renderSplit(n.id, plan),
   ].join("\n");
 }
-/** What the review needs: the overseer, the contacts, the session's drawn tier and the members' models. */
+/** What the review needs: the overseer, the contacts, the session's drawn tier and the members' models. `amend`: applies an
+ *  amendment (CON-12 c) before the verdict's contact clears the node's `pendingPlanReview`; its problem, else undefined. */
 export type PlanReviewPorts = { overseer: Pick<OverseerPort, "run">; contacts: Contacts; settings: RouterSettings; tier: Tier;
-  cwd: string; now(): number };
+  cwd: string; now(): number; amend(plan: SplitPlan): Promise<string | undefined> };
 /** How the review ended: the contact's outcome, the plan to apply (`null`: the reviewed one stands) and the reasons. */
 export type PlanReviewResult = { outcome: ContactOutcome; plan: SplitPlan | null; reasons: string[] };
 
 /** S49: one bounded ticket for node `n`'s committed split `plan` of class `cls`; one counted contact (its op clears the node's
- *  `pendingPlanReview`). A failed or invalid review leaves the plan as it is. */
+ *  `pendingPlanReview`). An amendment is applied first (no child starts from the replaced plan); a failed or invalid review, or an
+ *  amendment that cannot be applied (outcome `error`), leaves the plan as it is. */
 export async function reviewSplit(n: Node, plan: SplitPlan, cls: RiskClass, goal: string | undefined, ctx: PlanReviewContext,
   p: PlanReviewPorts): Promise<PlanReviewResult> {
   const reviewer = planReviewer(cls), t0 = p.now();
@@ -95,8 +103,10 @@ export async function reviewSplit(n: Node, plan: SplitPlan, cls: RiskClass, goal
   const out = await p.overseer.run({ role: "plan-review", input: planReviewInput(n, plan, goal, ctx), cwd: p.cwd, prompt: PLAN_REVIEW_PROMPT,
     submit: planReviewSubmit(n, ctx), invalidEnds: true, onAttempt: (a) => { tried = a; },
     choice: { reviewer, binding: true, fresh: true, orthogonal: false }, line: { class: cls, tier: p.tier, reviewer, binding: true } });
-  const r: PlanReviewResult = out.ok ? { outcome: out.value.plan === null ? "approve" : "amend", plan: out.value.plan, reasons: out.value.reasons }
+  let r: PlanReviewResult = out.ok ? { outcome: out.value.plan === null ? "approve" : "amend", plan: out.value.plan, reasons: out.value.reasons }
     : { outcome: out.outcome === "timeout" || out.outcome === "invalid" ? out.outcome : "error", plan: null, reasons: [] };
+  const why = r.plan === null ? undefined : await p.amend(r.plan);
+  if (why !== undefined) r = { outcome: "error", plan: null, reasons: [...r.reasons, `the amendment was not applied: ${why}`] };
   p.contacts.record({ node: n.id, kind: "plan-review", shape: "bounded", member: out.ok ? out.member : tried.member,
     model: out.ok ? out.model : tried.model, class: cls === "inert" ? "standard" : cls, tier: p.tier, round: 1,
     durationMs: Math.max(0, p.now() - t0), ...(out.ok && { reviewId: out.reviewId }), outcome: r.outcome });

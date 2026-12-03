@@ -309,7 +309,7 @@ factors with `enabled` by settings.
 | `lf-settings` PRO-9 (LF3.T2) | `experimental` ignored | local-first active without it before LF12.T10 | [x] |
 | `lf-settings` PRO-10 (LF3.T2a) | `localFirst` added to the built-in `scout` without `placement` | the built-in table case; the snapshot property catches a changed `tools` | [x] |
 | `lf-planreview` CON-12 | children start before the verdict | "ticket" (no child before the verdict) | [x] |
-| `lf-planreview` amend | the amendment replaces started children | the started-slug case and the TREE-3 property | [ ] |
+| `lf-planreview` amend | the amendment replaces started children | the started-slug case and the TREE-3 property | [x] |
 | `lf-integration` CON-13 | the integration reviewer from the leaf's drawn tier, not the combined diff's actual size | the reviewer property | [x] |
 | `lf-integration` CON-14 | a ticket for every node merge | the "ticket iff `integrationReview`" property | [ ] |
 | `lf-integration` over-cap | the full diff sent, no `overCap` | input ≤ `overCapBytes`, `overCap: true` | [ ] |
@@ -1325,13 +1325,16 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   `revise`), `RunArgs` gains `prompt` and `invalidEnds`. Open: a session that ends during the review leaves the node pending
   (its children cannot start); no recovery yet.
 
-#### LF8.T4c Amendments applied (CON-12 c) `[ ] todo`
+#### LF8.T4c Amendments applied (CON-12 c) `[x] done`
 - Files: `core/local/planreview.ts`, `core/local/treestore.ts`; test `lf-planreview` "amend".
 - RED: `amend` → the unstarted children replaced (a started child keeps its slug and branch), the split file
   recommitted path-limited (D66), tree op `split`, one `split` line `reason: "review"`; an invalid amendment →
   one re-ask, then the original plan stands, `contact.outcome = "invalid"`; property: ∀ verdicts, the
   tree's invariants (TREE-2, TREE-3) hold after the op.
 - GREEN: `applyAmendment(tree, node, plan)` as a tree op.
+- As built: the tree op is `split` with `amend: true` (`core/local/tree.ts`; `treestore.ts` unchanged: it persists any op); `amendedPlan(n, plan)` keeps a started child as the replaced split had it (slug, branch, contract), one the amendment dropped last; idempotent, so replay (TREE-3) re-applies it. `planReviewVerdict` returns that merged plan and refuses it above `maxChildren` (TREE-2: the started ones count), so the re-ask covers it.
+- As built: the amendment is applied before the verdict's contact is recorded (the contact op clears `pendingPlanReview`: no child starts from the replaced plan meanwhile), through `PlanReviewPorts.amend`; splittool's `amendSplit` recommits the file path-limited, applies the op, writes the `split` line `reason: review` (and SIZE-10's crossing), no `node` line (the state stays `split`); the split's reply carries the amended children and commit. The amendment inherits the contract's `forbidden` as a split does. An amendment that cannot be applied (commit refused) makes the contact `error`, the plan stands.
+- As built: the re-ask is the ticket's one resubmit (`submit_plan_review` `resubmits: 1`), one spawn.
 
 #### LF8.T5 The ladder (CON-4, TREE-10) `[x] done`
 - Files: `core/strategy/ladder.ts` (new), `core/strategy/local-first.ts`; test `lf-ladder` (new).

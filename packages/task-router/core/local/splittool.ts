@@ -15,7 +15,7 @@ import { createContacts } from "./contacts.ts";
 import type { OverseerPort } from "./merge.ts";
 import { settingsPolicy } from "./policyfile.ts";
 import { reviewSplit, type PlanReviewResult } from "./planreview.ts";
-import { contractOf, nodeLine, nodeOf, rootOf, type Node, type SplitPlan, type Tree } from "./tree.ts";
+import { amendedPlan, contractOf, nodeLine, nodeOf, rootOf, type Caps, type Node, type SplitPlan, type Tree } from "./tree.ts";
 
 /** `crossing`: SIZE-10, an accepted split whose rendering has more than `planLines` lines (its `crossing` line, kind `plan`).
  *  `review`: the plan-review contact's ports (CON-12); absent: no plan review. */
@@ -51,7 +51,7 @@ export const planLinesOf = (node: string, plan: SplitPlan): number => renderSpli
 export const SPLIT_MESSAGE_TYPE = "task-router/split";
 type Split = { node: string; commit: string; file: string; children: string[] };
 /** A split and, at a plan-review point, the review it waits for (run after the split's serial section). */
-type Splitting = Split & { pending?: () => Promise<PlanReviewResult> };
+type Splitting = Split & { pending?: () => Promise<{ review: PlanReviewResult; amended?: Omit<Split, "file"> }> };
 /** Review m4: the splits of one tree run one at a time (the main's `split` and a child's `submit_split` share the store), so a
  *  second split of a node validates against the first's result and never commits. */
 const queues = new WeakMap<object, Promise<unknown>>();
@@ -64,8 +64,8 @@ function serial<T>(key: object, f: () => Promise<T>): Promise<T> {
 async function splitNode(d: SplitDeps, id: string | undefined, p: Record<string, unknown>): Promise<Result<Split & { review?: PlanReviewResult }>> {
   const r = await serial(d.nodes.tree, () => splitNow(d, id === undefined ? undefined : nodeOf(d.nodes.tree.tree(), id), p));
   if (!r.ok || !r.value.pending) return r;
-  const { pending, ...v } = r.value;
-  return { ok: true, value: { ...v, review: await pending() } };
+  const { pending, ...v } = r.value, { review, amended } = await pending();
+  return { ok: true, value: { ...v, ...amended, review } };
 }
 /** S49: the class of a split for its review point and reviewer: its packages' files by the settings' policy (no diff exists yet;
  *  never inert: no configured check is read here, as for the size hints). */
@@ -98,8 +98,31 @@ async function splitNow(d: SplitDeps, n: Node | undefined, p: Record<string, unk
   if (!due) return { ok: true, value };
   const rv = d.review!, at = nodeOf(d.nodes.tree.tree(), n!.id)!;
   const goal = contract?.goal ?? d.branches.all().find((b) => b.branch === at.branch && b.worktree === at.worktree)?.goal;
-  return { ok: true, value: { ...value, pending: () => reviewSplit(at, norm, cls, goal, { caps, budget, ...(contract && { contract }) },
-    { overseer: rv.overseer, contacts: createContacts(d.nodes.tree, d.nodes.log), settings: d.settings, tier, cwd: rv.base(), now: rv.now }) } };
+  let amended: Omit<Split, "file"> | undefined;
+  const amend = async (plan: SplitPlan) => {
+    const a = await serial(d.nodes.tree, () => amendSplit(d, at.id, inheritForbidden(plan, contract?.forbidden), caps));
+    if (!a.ok) return a.errors.join("; ");
+    amended = a.value;
+    return undefined;
+  };
+  return { ok: true, value: { ...value, pending: async () => ({ review: await reviewSplit(at, norm, cls, goal, { caps, budget, ...(contract && { contract }) },
+    { overseer: rv.overseer, contacts: createContacts(d.nodes.tree, d.nodes.log), settings: d.settings, tier, cwd: rv.base(), now: rv.now, amend }),
+  ...(amended && { amended }) }) } };
+}
+/** CON-12 c (LF8.T4c): a plan review's amendment replaces the node's unstarted children (`amendedPlan`): the split file recommitted
+ *  path-limited in its worktree (D66), the tree op `split` (`amend`), one `split` line `reason: review` (SIZE-10's crossing as a
+ *  split's). No `node` line: the node's state stays `split`. */
+async function amendSplit(d: SplitDeps, id: string, plan: SplitPlan, caps: Caps): Promise<Result<Omit<Split, "file">>> {
+  const n = nodeOf(d.nodes.tree.tree(), id);
+  if (!n?.split) return { ok: false, errors: [`node ${id} has no split to amend`] };
+  const next = amendedPlan(n, plan), c = await commitSplit(d.git, n.worktree, d.settings.plans.dir, id, next);
+  if (!c.ok) return c;
+  const problem = d.nodes.tree.apply({ op: "split", node: id, plan: next, amend: true });
+  if (problem !== undefined) return { ok: false, errors: [`the amended split of ${id} was committed at ${c.value.commit.slice(0, 7)} but not recorded: ${problem}`] };
+  const lines = planLinesOf(id, next);
+  d.nodes.log.split({ node: id, reason: "review", children: next.children.length, depth: n.depth, planLines: lines });
+  if (lines > caps.planLines) d.crossing?.(n, lines, caps.planLines);
+  return { ok: true, value: { node: id, commit: c.value.commit, children: next.children.map((x) => x.slug) } };
 }
 /** The verdict as the split's reply names it (absent: no plan review). */
 const verdictOf = (r: PlanReviewResult | undefined) => r && { verdict: r.outcome, reasons: r.reasons };

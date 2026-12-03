@@ -23,7 +23,7 @@ export interface Node {
 }
 export type TreeOp =
   | { op: "add"; node: Node } | { op: "state"; node: string; state: NodeState }
-  | { op: "split"; node: string; plan: SplitPlan; review?: true } | { op: "contact"; node: string; kind: ContactKind; commit?: string }
+  | { op: "split"; node: string; plan: SplitPlan; review?: true; amend?: true } | { op: "contact"; node: string; kind: ContactKind; commit?: string }
   | { op: "ladder"; node: string; step: LadderStep } | { op: "fit"; node: string; child: SplitChild };
 export type Tree = { readonly nodes: Readonly<Record<string, Node>> };
 export const EMPTY_TREE: Tree = { nodes: {} };
@@ -58,6 +58,10 @@ export function step(t: Tree, o: TreeOp): { tree: Tree; problem?: string } {
       return { tree: p ? put(t, next, { ...p, merged: add(p.merged, slugOf(n)) }) : put(t, next) };
     }
     case "split": { // review m4: only an active node that is not split yet splits (a second, concurrent split is refused)
+      if (o.amend === true) { // CON-12 c: a plan review's amendment replaces the split's unstarted children
+        if (n.state !== "split" || !n.split) return keep(`tree: node ${n.id} is ${n.state}, not split: no amendment`);
+        return { tree: put(t, { ...n, split: amendedPlan(n, o.plan) }) };
+      }
       if (n.state !== "active" || n.split) return keep(`tree: node ${n.id} is ${n.state}${n.split ? " (split already)" : ""}: no split`);
       return { tree: put(t, { ...n, state: "split", split: structuredClone(o.plan), ...(o.review === true && { pendingPlanReview: true as const }) }) };
     }
@@ -74,6 +78,17 @@ export function step(t: Tree, o: TreeOp): { tree: Tree; problem?: string } {
     default: { const _: never = o; return keep(`tree: unknown op ${JSON.stringify(_)}`); }
   }
 }
+/** CON-12 c (LF8.T4c): the split `n` has after the amendment `plan`: its children, a started one as the replaced split had it
+ *  (its slug, branch and contract stay; one the amendment dropped is kept, last). Idempotent: the result amends to itself. */
+export function amendedPlan(n: Pick<Node, "split" | "started">, plan: SplitPlan): SplitPlan {
+  const old = (s: string) => n.split?.children.find((c) => c.slug === s);
+  const kept = n.started.flatMap((s) => old(s) ?? []);
+  const children = plan.children.map((c) => old(c.slug) && n.started.includes(c.slug) ? old(c.slug)! : c);
+  return structuredClone({ summary: plan.summary, children: [...children, ...kept.filter((c) => !plan.children.some((x) => x.slug === c.slug))] });
+}
+/** CON-12 c: the tree op of a plan review's amendment (`split` with `amend`); a node that is not split is the problem. */
+export const applyAmendment = (t: Tree, id: string, plan: SplitPlan): { tree: Tree; problem?: string } =>
+  step(t, { op: "split", node: id, plan, amend: true });
 /** Pure: an unknown node leaves the tree unchanged (its problem: `step`). */
 export const apply = (t: Tree, o: TreeOp): Tree => step(t, o).tree;
 export const replay = (ops: readonly TreeOp[]): Tree => ops.reduce(apply, EMPTY_TREE);
