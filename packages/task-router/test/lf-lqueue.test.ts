@@ -432,3 +432,53 @@ test("LOC-6 c a reused name logs its new role (rv-lf10 n1)", async () => {
     ["x", "child", "child", "aborted"], ["z", "child", "child", "aborted"], ["x", "review", "child", "granted"], ["z", "review", "review", "granted"],
   ]);
 });
+
+// rv-lf10 m4: the cases the review found untested.
+test("XR-3 an error of the holder hands over at once (rv-lf10 m4)", async () => {
+  const s = session();
+  const p1 = await s.scout("c1"), p2 = await s.scout("c2");
+  await s.h.a.request("c1", p1, {});
+  const w = s.h.a.request("c2", p2, {});
+  await tick();
+  s.h.clock.t += 250;
+  s.h.a.emit({ type: "error", name: "c1", reason: "provider", ts: 0 });
+  await tick();
+  assert.deepEqual(s.h.a.held(), [], "granted at once, no affinity");
+  assert.equal((await w).outcome, "sent");
+  assert.deepEqual(s.lq(), [line("c2", "child", "child", 250, "granted")]);
+});
+
+test("LOC-6 b the main's hooks are registered once across profile switches (rv-lf10 m4)", async () => {
+  const count = (s: ReturnType<typeof session>) => s.h.f.hookNames().filter((n) => n === "before_provider_request").length;
+  const s = session();
+  assert.equal(count(s), 1);
+  const profile = (to: string) => s.h.f.commands.get("profile")!.handler(to, s.c);
+  for (const to of ["cloud-first", "local-first", "cloud-first", "local-first"]) await profile(to);
+  assert.equal(s.h.router.profile.current(), "local-first");
+  assert.equal(count(s), 1, "one handler: no duplicate lines");
+  // a cloud-first start registers none until its first switch
+  const cf = session({ profile: "cloud-first" });
+  assert.equal(count(cf), 0);
+  await cf.h.f.commands.get("profile")!.handler("local-first", cf.c);
+  await cf.h.f.commands.get("profile")!.handler("cloud-first", cf.c);
+  await cf.h.f.commands.get("profile")!.handler("local-first", cf.c);
+  assert.equal(count(cf), 1);
+});
+
+test("LOC-6 b the main never waits with the queue off, nor in a child session (rv-lf10 m4)", async () => {
+  // the queue off: the main on the local model passes while c1 requests
+  const off = manual(0, { localFirst: { experimental: true, localQueue: { enabled: false } } });
+  await off.h.a.request("c1", await off.scout("c1"), {});
+  const m = mainRequest(off, mainCtx(QWEN, new AbortController().signal));
+  await tick();
+  assert.ok(m.done, "enabled: false");
+  // a child session that loads the router: its own before_provider_request never queues it as the main
+  const s = manual();
+  await s.h.a.request("c1", await s.scout("c1"), {});
+  s.h.a.agents.push({ name: "k", parent: "main", sessionId: "s-k", model: QWEN, thinkingLevel: "high", state: "running" } as never);
+  const child = { ...mainCtx(QWEN, new AbortController().signal), sessionManager: { getSessionId: () => "s-k" } };
+  const k = mainRequest(s, child);
+  await tick();
+  assert.ok(k.done, "a child session's ctx");
+  assert.deepEqual([off.lq(), s.lq()], [[], []]);
+});
