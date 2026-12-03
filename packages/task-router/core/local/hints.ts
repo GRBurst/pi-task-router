@@ -2,6 +2,7 @@
 // and when a detection is delivered. Pure: the caller numbers the calls and owns delivery, logs and progress.
 import type { HintSettings, RouterSettings } from "../types.ts";
 import type { Trip } from "./tripwires.ts";
+import { BUDGET_UNSUPPORTED } from "./thinking.ts";
 
 /** `98304` → 96, `32000` → 32: a value that is a whole number of KiB (E14's levels) reads in KiB, else in thousands. */
 const kLabel = (tokens: number): number => (tokens % 1024 === 0 ? tokens / 1024 : Math.round(tokens / 1000));
@@ -23,6 +24,8 @@ export const HINT_TEXT: Record<Trip, (h: HintSettings, p: RouterSettings["plans"
   uncached: () => uncachedText(),
   // LOC-5 c (local-first): the main's fold hint, from `foldText`; this entry is the boundary one at the soft value
   "context-fold": (h) => foldText("boundary", h.contextSoftTokens),
+  // LF12.T3 (rv-lf12 M4): an outcome line only (a medium child's request went out without its E13 budget); the user's note is this text
+  "budget-unsupported": () => BUDGET_UNSUPPORTED,
   "context-stall": (h) => `Context is above ${h.contextPercent} % and nothing changed for ${h.stallTurns} turns. Hand the rest to a fresh agent with a task card, or fold finished work.`,
 };
 /** The fixed escalation (§3.1.2) while there is no steer overseer (L3; L4 runs the overseer when its budget has room). */

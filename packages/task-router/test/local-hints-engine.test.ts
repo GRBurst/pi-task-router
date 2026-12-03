@@ -23,6 +23,7 @@ const PINNED: Record<Trip, string> = {
   "context-stall": "Context is above 85 % and nothing changed for 25 turns. Hand the rest to a fresh agent with a task card, or fold finished work.",
   "outside-worktree": "write in the worktree; use absolute paths under it", // L5.T7: raised by the write guard
   uncached: "That request read a large uncached input: the local server prefilled it again, which takes minutes. Keep early context unchanged; fold only where the router names the point.", // LF12.T8 (X37 d)
+  "budget-unsupported": "task-router: budget-unsupported: the local server does not support a per-request thinking budget (llama.cpp b10964 or later, with a thinking end tag in the chat template); children at medium run without one", // LF12.T3 (rv-lf12 M4)
   "context-fold": "A package just merged and the context is above 32k tokens: fold finished work now, before the next package starts.", // LF12.T7 (X37 d)
 };
 

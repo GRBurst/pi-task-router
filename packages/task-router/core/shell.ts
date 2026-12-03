@@ -223,10 +223,17 @@ export function install(pi: PiLike, deps: Deps) {
     const r = await routed(args, caller);
     if ("reject" in r) return r;
     placed.add(args.name);
-    if (!hooked(r.model)) return r;
     const node = (r.meta as { node?: unknown } | undefined)?.node;
     const budget = r.thinkingLevel === "medium" && typeof node === "string" ? strategy.child(childArms(node)).budget : undefined;
-    return { ...r, ...requestHooks(settings, afterHold(holds.beforeRequest, (p, info) => thinking.rewrite(p, info.model, budget))) };
+    // rv-lf12 M4: a medium child whose E13 budget did not go out (an unverified or unsupported server, no room, no request hook at API 2)
+    // has one `hint` line, `budget-unsupported`, on its first such request: its spawn line's E13 arm was not applied.
+    let reported = false;
+    const unapplied = (): void => { if (!reported) { reported = true; log.hint(args.name, "budget-unsupported", "hint", 1); } };
+    if (!hooked(r.model)) {
+      if (budget !== undefined && byModel(settings.models, r.model)?.route === "local") unapplied();
+      return r;
+    }
+    return { ...r, ...requestHooks(settings, afterHold(holds.beforeRequest, (p, info) => thinking.rewrite(p, info.model, budget, unapplied))) };
   };
   const failover = createFailover({ ...pd, log });
   const guards = createGuards(pd);

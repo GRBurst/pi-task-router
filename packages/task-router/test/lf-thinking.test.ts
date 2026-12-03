@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServing, type ServingFetch } from "../core/local/serving.ts";
-import { BUDGET_BUILD, BUDGET_UNSUPPORTED, budgetSupported, createThinking, withBudget } from "../core/local/thinking.ts";
+import { BUDGET_BUILD, BUDGET_UNSUPPORTED, BUDGET_UNVERIFIED, budgetSupported, createThinking, withBudget } from "../core/local/thinking.ts";
 import { budgetField } from "../core/facts.ts";
 import { defaults, parseSettings } from "../core/settings.ts";
 import { localFirst } from "../core/strategy/local-first.ts";
@@ -153,7 +153,7 @@ test("LOC-3 payload: unbounded (no budget) → the payload unchanged; a non-loca
 });
 
 test("LOC-3 payload: an unsupported server → the payload unchanged and one budget-unsupported note per session", async () => {
-  for (const props of [{ build_info: "b10963-0000000", chat_template: TEMPLATE }, { build_info: "b10964-b29c606", chat_template: "{{ messages }}" }, undefined]) {
+  for (const props of [{ build_info: "b10963-0000000", chat_template: TEMPLATE }, { build_info: "b10964-b29c606", chat_template: "{{ messages }}" }]) {
     const x = thinking(props), p = { a: 1 };
     assert.equal(await x.t.rewrite(p, QWEN, 16384), p);
     assert.equal(await x.t.rewrite(p, QWEN, 32768), p);
@@ -165,6 +165,27 @@ test("LOC-3 payload: an unsupported server → the payload unchanged and one bud
   }
 });
 
+test("LOC-3 payload: a budget that was not applied is reported to the caller; a server that could not be read says so (rv-lf12 M4)", async () => {
+  const run = async (props: unknown, payload: unknown = { a: 1 }, budget: number | undefined = 16384, local = true) => {
+    const x = thinking(props, undefined, local), skips: string[] = [];
+    await x.t.rewrite(payload, QWEN, budget, (why) => skips.push(why));
+    return { skips, notes: x.notes };
+  };
+  assert.deepEqual(await run(GOOD), { skips: [], notes: [] }, "applied");
+  assert.deepEqual(await run({ build_info: "b10963-0000000", chat_template: TEMPLATE }), { skips: ["unsupported"], notes: [BUDGET_UNSUPPORTED] }, "an old build");
+  assert.deepEqual(await run({ build_info: "b10964-b29c606", chat_template: "{{ messages }}" }), { skips: ["unsupported"], notes: [BUDGET_UNSUPPORTED] }, "no end tag");
+  assert.deepEqual(await run(undefined), { skips: ["unverified"], notes: [BUDGET_UNVERIFIED] }, "/props not served: could not verify, not 'does not support'");
+  assert.ok(BUDGET_UNVERIFIED.startsWith("task-router: budget-unsupported: could not verify"), BUDGET_UNVERIFIED);
+  assert.deepEqual(await run(GOOD, { max_tokens: 1000 }), { skips: ["no-room"], notes: [] }, "no room for the answer: reported, no note");
+  assert.deepEqual(await run(GOOD, { a: 1 }, undefined), { skips: [], notes: [] }, "unbounded: nothing was asked");
+  assert.deepEqual(await run({ build_info: "b1", chat_template: "" }, { a: 1 }, 16384, false), { skips: [], notes: [] }, "a model that is not local: nothing was asked");
+  // each kind of note once per session
+  const x = thinking(undefined);
+  await x.t.rewrite({ a: 1 }, QWEN, 16384);
+  await x.t.rewrite({ a: 1 }, QWEN, 16384);
+  assert.deepEqual(x.notes, [BUDGET_UNVERIFIED]);
+});
+
 // LF12.T4 (LOC-3 c; plan S51, XR PS-1): the shell's request hook of a package child at medium: wait for the local stream (LF10.T6),
 // then set the budget. A real package node over real git, the actor's fake at API 3, a fake server behind the injected `servingFetch`.
 const SERVER = { models: { "qwen-local": { health: URL0, slots: 4 } } };
@@ -172,6 +193,8 @@ const E13 = (level: "unbounded" | "16k" | "32k") => medium([+(level === "unbound
 const request = (h: Awaited<ReturnType<typeof rig>>["h"], name: string, p: Placed, payload: unknown, model?: string) =>
   h.a.request(name, p, payload, model === undefined ? {} : { model });
 const tick = () => new Promise((r) => setImmediate(r));
+/** The `hint` lines of an unapplied budget: [child, trip, stage, count]. */
+const budgetLines = (s: Awaited<ReturnType<typeof rig>>) => s.h.lines().filter((l) => l.event === "hint" && l.trip === "budget-unsupported").map((l) => [l.taskId, l.trip, l.stage, l.count]);
 
 test("LOC-3 a medium child's every request carries its E13 budget; unbounded, an xhigh child and a cloud-retuned child carry none", async () => {
   for (const [level, tokens] of [["16k", 16384], ["32k", 32768]] as const) {
@@ -211,8 +234,29 @@ test("LOC-3 the field is the registry's compat field; an unsupported server or n
       assert.deepEqual(q.payload, { n }, `${why}: unchanged`);
       u.h.a.usage("p1", q.requestId);
     }
-    assert.deepEqual(u.notes, [BUDGET_UNSUPPORTED], `${why}: one note`);
+    assert.deepEqual(u.notes, [why === "no injected fetch (NR-5)" ? BUDGET_UNVERIFIED : BUDGET_UNSUPPORTED], `${why}: one note`);
+    assert.deepEqual(budgetLines(u), [["p1", "budget-unsupported", "hint", 1]], `${why}: one outcome line for the child, not one per request`);
   }
+  assert.deepEqual(budgetLines(s), [], "a child whose budget went out has no line");
+});
+
+test("LOC-3 a child's unapplied budget is on the outcome log once per child: each of two children has its line (rv-lf12 M4)", async () => {
+  const s = await rig({ ...SERVER, ...E13("16k") }, { servingFetch: served({ build_info: "b10963-0000000", chat_template: TEMPLATE }) });
+  const p1 = await s.pkg("p1"), p2 = await s.pkg("p2");
+  for (const [name, p] of [["p1", p1], ["p2", p2], ["p1", p1]] as const) s.h.a.usage(name, (await request(s.h, name, p, { n: 1 })).requestId);
+  assert.deepEqual(budgetLines(s), [["p1", "budget-unsupported", "hint", 1], ["p2", "budget-unsupported", "hint", 1]]);
+  assert.deepEqual(s.notes, [BUDGET_UNSUPPORTED], "the note stays one per session");
+});
+
+test("LOC-3 at API 2 (the degraded preview) there is no request hook: a medium child with a budget has its outcome line at the spawn (rv-lf12 M4)", async () => {
+  const s = await rig({ ...SERVER, ...E13("16k") }, { servingFetch: served(GOOD), policyApi: 2 });
+  const p1 = await s.pkg("p1");
+  assert.equal(p1.thinkingLevel, "medium");
+  assert.equal(p1.beforeRequest, undefined, "API 2: no hook");
+  assert.deepEqual(budgetLines(s), [["p1", "budget-unsupported", "hint", 1]]);
+  const un = await rig({ ...SERVER, ...E13("unbounded") }, { servingFetch: served(GOOD), policyApi: 2 });
+  await un.pkg("p1");
+  assert.deepEqual(budgetLines(un), [], "unbounded: no budget was asked for");
 });
 
 test("LOC-3 the hook composes with the queue: wait first, then rewrite; an aborted hold returns the payload unchanged (S51)", async () => {

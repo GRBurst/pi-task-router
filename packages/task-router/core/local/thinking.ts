@@ -14,10 +14,19 @@ export const BUDGET_BUILD = 10964;
 export const budgetSupported = (f: ServingFacts | "unknown" | undefined): boolean =>
   f !== undefined && f !== "unknown" && typeof f.build === "number" && f.build >= BUDGET_BUILD && f.templateEndTag !== undefined;
 
+/** The server's build was not read (the `/props` read failed or said no build, or nothing was read): unverified rather than unsupported. */
+const unverifiable = (f: ServingFacts | "unknown" | undefined): boolean => f === undefined || f === "unknown" || f.build === undefined;
+
 /** The note (once per session) when a medium child's budget cannot be sent: the server's build or chat template does not support it. */
 export const BUDGET_UNSUPPORTED =
   "task-router: budget-unsupported: the local server does not support a per-request thinking budget (llama.cpp b" + BUDGET_BUILD
   + " or later, with a thinking end tag in the chat template); children at medium run without one";
+
+/** The note when the server could not be read (a failed or malformed `/props`, no injected `fetch`): the budget is not known to be
+ *  unsupported, only unverified (rv-lf12 M4); it is read again at the child's next request. */
+export const BUDGET_UNVERIFIED =
+  "task-router: budget-unsupported: could not verify that the local server supports a per-request thinking budget (its /props could not be read); "
+  + "children at medium run without one until it can";
 
 /** S46: the payload with `field` = `n`; anything but a plain object (never what pi sends) comes back as given. The input is not changed.
  *  Like pi's own budget (`clampThinkingBudgetToAnswerRoom`), `n` leaves 1024 tokens of the payload's `max_tokens` (else
@@ -41,23 +50,31 @@ export type ThinkingDeps = {
   field(model: string): string;
   note(text: string): void;
 };
-/** LOC-3 b: `rewrite(payload, model, budget)` sets the budget field iff there is a budget (E13 `16k`/`32k`; none = `unbounded` or an
- *  xhigh child) and `model` is local and its server is verified (`budgetSupported`); a verified-less server leaves the payload as
- *  given and tells once per session (`reset`: the session's start). Total on its inputs: a facts failure counts as unsupported. */
+/** Why a budget that was asked for did not go out: the server's build or template cannot take it, its facts could not be read, or the
+ *  request leaves no room for an answer under it. */
+export type Skipped = "unsupported" | "unverified" | "no-room";
+/** LOC-3 b: `rewrite(payload, model, budget, skipped?)` sets the budget field iff there is a budget (E13 `16k`/`32k`; none = `unbounded`
+ *  or an xhigh child) and `model` is local and its server is verified (`budgetSupported`); otherwise the payload as given, `skipped`
+ *  says why (each time: the caller's record, rv-lf12 M4) and the note comes once per session and kind (`reset`: the session's start).
+ *  Total on its inputs: a facts failure counts as unverified. */
 export function createThinking(d: ThinkingDeps) {
-  let told = false;
+  const told = new Set<Skipped>();
   return {
-    async rewrite(payload: unknown, model: string, budget: number | undefined): Promise<unknown> {
+    async rewrite(payload: unknown, model: string, budget: number | undefined, skipped?: (why: Skipped) => void): Promise<unknown> {
       if (budget === undefined || !d.local(model)) return payload;
       let facts: ServingFacts | "unknown";
       try { facts = await d.facts(model); } catch { facts = "unknown"; }
       if (!budgetSupported(facts)) {
-        if (!told) { told = true; d.note(BUDGET_UNSUPPORTED); }
+        const why = unverifiable(facts) ? "unverified" : "unsupported";
+        if (!told.has(why)) { told.add(why); d.note(why === "unverified" ? BUDGET_UNVERIFIED : BUDGET_UNSUPPORTED); }
+        skipped?.(why);
         return payload;
       }
-      return withBudget(payload, d.field(model), budget);
+      const out = withBudget(payload, d.field(model), budget);
+      if (out === payload) skipped?.("no-room");
+      return out;
     },
-    reset(): void { told = false; },
+    reset(): void { told.clear(); },
   };
 }
 

@@ -16,18 +16,24 @@ export const THINK_END_TAGS = ["</think>"] as const;
 type Read = { status: number; body?: unknown };
 
 /** `url`: the server's base (a member's `health` URL); each read times out after `timeoutMs` (default 5 s); a failed read is
- *  status 0. */
+ *  status 0 and is not kept: the next `facts` reads it again (rv-lf12 M4: a server that was still loading, or a blip, must not decide
+ *  the whole session). An answer of any status is kept. */
 export function createServing(d: { fetch?: ServingFetch; url: string; timeoutMs?: number }): Serving {
   let cache = new Map<string, Promise<Read>>();
   const read = (path: string): Promise<Read> => {
     const fetch = d.fetch!;
-    if (!cache.has(path)) cache.set(path, (async (): Promise<Read> => {
-      try {
-        const r = await fetch(d.url + path, { signal: AbortSignal.timeout(d.timeoutMs ?? 5000) });
-        if (r.status !== 200) return { status: r.status };
-        try { return { status: 200, body: await r.json() }; } catch { return { status: 200 }; }
-      } catch { return { status: 0 }; }
-    })());
+    if (!cache.has(path)) {
+      const p = (async (): Promise<Read> => {
+        try {
+          const r = await fetch(d.url + path, { signal: AbortSignal.timeout(d.timeoutMs ?? 5000) });
+          if (r.status !== 200) return { status: r.status };
+          try { return { status: 200, body: await r.json() }; } catch { return { status: 200 }; }
+        } catch { return { status: 0 }; }
+      })();
+      cache.set(path, p);
+      const mine = cache;
+      void p.then((r) => { if (r.status === 0 && mine.get(path) === p) mine.delete(path); });
+    }
     return cache.get(path)!;
   };
   const obj = (x: unknown): Record<string, unknown> => (x && typeof x === "object" && !Array.isArray(x) ? x as Record<string, unknown> : {});

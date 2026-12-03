@@ -13,14 +13,14 @@ export const ROOT = { slug: "auth", goal: "add a login", check: "true", estimate
 export const PLAN = { summary: "one package", children: [
   { slug: "form", goal: "build the login form", files: ["src/form/**"], estimate: { lines: 60, kind: "code" }, check: "npm test -- form" }] };
 
-/** `second`: the split has a sibling package `auth.list`, started too. */
+/** `second`: the split has a sibling package `auth.list`, started too; `policyApi`: the actor's level (default 3). */
 const LIST = { slug: "list", goal: "build the login list", files: ["src/list/**"], estimate: { lines: 60, kind: "code" }, check: "npm test -- list" };
-export async function rig(raw: Record<string, unknown> = {}, o: { servingFetch?: unknown; registry?: unknown; second?: boolean } = {}) {
+export async function rig(raw: Record<string, unknown> = {}, o: { servingFetch?: unknown; registry?: unknown; second?: boolean; policyApi?: number } = {}) {
   const r = tempRepo();
   const git = createGit(gitRunner("git", r.env));
   const full = { experiments: { cloudOnlyShare: 0 }, profile: "local-first", localFirst: { experimental: true }, ...raw };
   const notes: string[] = [], usage = { tokens: 1000, percent: 10 };
-  const h = harness({ apiExt: true, policyApi: 3, extra: { git, settings: parseSettings(full, "9.9.9").settings, argv: ["--model"],
+  const h = harness({ apiExt: true, policyApi: o.policyApi ?? 3, extra: { git, settings: parseSettings(full, "9.9.9").settings, argv: ["--model"],
     ...(o.servingFetch !== undefined && { servingFetch: o.servingFetch }) } as never });
   provideSkills(h, ["tdd-implementation-planner", "code-reviewer"]);
   const ctx: Record<string, unknown> = { hasUI: true, cwd: r.dir, getContextUsage: () => usage, ui: { notify: (t: string) => notes.push(t), setStatus: () => {} }, ...(o.registry !== undefined && { modelRegistry: o.registry }),

@@ -375,7 +375,12 @@ placement sets the child's level itself).
   `/props`, once per session, through the `fetch` the package injects
   (`servingFetch`; without one, as in a test, nothing is read). On a server it
   cannot verify, a `medium` child runs without a budget and the router says so
-  once per session (`budget-unsupported`, a notice, not a log line).
+  once per session (`budget-unsupported`, a notice; "could not verify" when
+  the `/props` read failed, which is read again at the next request, "does not
+  support" when the server answered). The outcome log has one `hint` line
+  `budget-unsupported` for each child whose budget did not go out (also with
+  no room for an answer under it, or at policy API 2), so an E13 level is never
+  read as applied when it was not.
 - *Context values.* `localFirst.context` holds the defaults: a package
   child's soft hint `childSoftTokens` (65536), the main's `mainSoftTokens`
   (98304), the main's fold point `mainFoldTokens` (204800) and the uncached

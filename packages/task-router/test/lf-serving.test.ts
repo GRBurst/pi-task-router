@@ -34,6 +34,28 @@ test("LOC-8 the facts from /health, /props and /slots, one fetch per path per se
   assert.equal(f.calls.length, 6);
 });
 
+test("LOC-8 a read that got no answer (refused, timed out) is read again at the next facts; an answer, an error status too, is kept (rv-lf12 M4)", async () => {
+  let up = false;
+  const calls: string[] = [];
+  const fetch: ServingFetch = async (url) => {
+    calls.push(url);
+    if (!up) throw new Error("ECONNREFUSED");
+    return { status: 200, json: async () => (url.endsWith("/props") ? PROPS : url.endsWith("/slots") ? SLOTS : {}) };
+  };
+  const s = createServing({ fetch, url: URL0 });
+  assert.deepEqual(await s.facts(), { live: false });
+  up = true;
+  assert.deepEqual(await s.facts(), { live: true, build: 10964, templateEndTag: "</think>", slots: 1 }, "the server came up since: it is read again");
+  assert.equal(calls.length, 6);
+  await s.facts();
+  assert.equal(calls.length, 6, "the answers are kept");
+  const f = fake({ ...UP, "/props": { status: 503 } });
+  const t = createServing({ fetch: f.fetch, url: URL0 });
+  await t.facts();
+  await t.facts();
+  assert.equal(f.calls.filter((c) => c.endsWith("/props")).length, 1, "a server that answered an error has answered");
+});
+
 test("LOC-8 what a server does not say stays absent", async () => {
   const read = (answers: Record<string, Answer>) => createServing({ fetch: fake(answers).fetch, url: URL0 }).facts();
   // down: the health check fails; nothing else known
