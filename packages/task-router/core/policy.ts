@@ -242,11 +242,12 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     const offErrors = (errors: string[], why: string) => errors.map((e) => (e.startsWith(NO_MEMBER) ? `${e.split(" (")[0]} (${why})` : e));
     const names = skillNames(prof.value, card);
     const skilled = () => (names.length ? skillBlocks(names, d.skills() ?? { find: () => undefined, read: () => "" }) : { ok: true as const, value: "" });
-    // E0 v2 (D94, D107, D111): an unchosen spawn of an E0 v2 session whose profile is cloud-first has a task chain and the level its unit
-    // hashes to; the level applies when the spawn is triggered (path C), or to every unchosen spawn of a chain drawn cloud-only (path S,
-    // D107 c). A chosen spawn (a force, read once above and never again, or an explicit model) takes R3A's path, as does every spawn of a
-    // v1 or off session.
-    const e0 = base.e0, ch = e0?.mode() === "v2" && f === undefined && args.model === undefined && e0.cloudFirst() ? e0.chain(args.name, card.attemptOf) : undefined;
+    // E0 v2 (D94, D107, D109, D111): every routed spawn of an E0 v2 session has a task chain (its entry keeps the chain's root and level);
+    // an unchosen one whose profile is cloud-first (`drawn`) has the level its unit hashes to, which applies when the spawn is triggered
+    // (paths A, C), or to every such spawn of a chain drawn cloud-only (path S, D107 c). A chosen spawn (a force, read once above and never
+    // again, or an explicit model) takes R3A's path, as does every spawn of a v1 or off session.
+    const e0 = base.e0, ch = e0?.mode() === "v2" ? e0.chain(args.name, card.attemptOf) : undefined;
+    const drawn = ch && f === undefined && args.model === undefined && e0!.cloudFirst() ? ch : undefined;
     const ownKey = (m: AttemptState, src: AttemptState) => { const a = src.get(args.name); if (a) m.set(args.name, a); }; // D111: the spawn's own key
     const record = (e0b: E0bLevel | undefined) => ch && e0!.record({ v: 1, taskId: args.name, root: ch.root, ...(e0b ? { e0b } : {}) });
     // D106: the refusal of a spawn whose level applied (its kind, importance and ability are the card's and the profile's: arm-invariant)
@@ -255,7 +256,22 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     let sp: Result<SpawnPlan>, cfIn: Promise<Counterfactual> | undefined, onCf: ((cf: Counterfactual, c?: ChildBase) => void) | undefined;
     let e0Arm: E0bLevel | undefined; // the level applied before the selection (path C): the entry's arm
     let blocks: ReturnType<typeof skilled>;
-    if (ch && ch.prior !== "cloud-only" && ch.level === "cloud-only") {
+    if (drawn?.prior === "cloud-only") {
+      // Path S (D107 c): a chain drawn cloud-only routes every later unchosen spawn on the cloud table from the real attempt state, as
+      // R3A's v1 cloud-only session does (planSpawn commits its own key at once; a re-spawn draws no rng); the counterfactual's as-used
+      // plan runs on `shadow` (the as-used lineage), the real draws replayed, its cloud plan taken as given.
+      const draws: number[] = [];
+      sp = planSpawn({ ...cloud, rng: () => { const u = cloud.rng(); draws.push(u); return u; } }, spIn);
+      const dry = dryPlan({ settings: base.settings, attempts: shadow }, spIn, draws);
+      ownKey(shadow, dry.attempts);
+      cfIn = dry.plan.ok ? counterfactual(base, { planned: dry.plan.value.start.member, forced: false, explicit: false, cloudPlanOk: true })
+        : Promise.resolve({ triggered: false });
+      record("cloud-only");
+      if (!sp.ok) { refuse(await cfIn, "cloud-only", "no-plan"); return reject(offErrors(sp.errors, E0B_OFF)); }
+      blocks = skilled();
+      if (!blocks.ok) return reject(blocks.errors);
+      d = cloud; s = cloud.settings; e0Arm = "cloud-only";
+    } else if (drawn?.level === "cloud-only") {
       // Path C: the only spawn that awaits the probe before its selection (D111). The as-used plan draws from the router's rng (recorded);
       // the counterfactual cloud plan (R3A's lineage, `shadow`) and the plan that would run (the real attempt state, D107 a) replay its draws.
       const asUsed = dryPlan({ settings: base.settings, attempts: base.attempts }, spIn, [], base.rng);
@@ -271,7 +287,7 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
         if (!run.plan.ok) { refuse(cf, "cloud-only", "no-plan"); return reject(offErrors(run.plan.errors, E0B_OFF)); }
         sp = run.plan; d = cloud; s = cloud.settings; e0Arm = "cloud-only";
       } else {
-        ownKey(base.attempts, asUsed.attempts); ownKey(shadow, cfDry.attempts); record(ch.prior);
+        ownKey(base.attempts, asUsed.attempts); ownKey(shadow, cfDry.attempts); record(drawn.prior);
         sp = asUsed.plan;
       }
     } else {
@@ -294,10 +310,10 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
       cfIn = asUsed.ok
         ? counterfactual(base, { planned: plannedPlace ?? asUsed.value.start.member, forced: f !== undefined, explicit: args.model !== undefined, cloudPlanOk })
         : Promise.resolve({ triggered: false });
-      // Path A (E0 v2): a spawn whose unit is drawn as-used, or that has no chain: R3A's path; the level applies when the spawn is triggered,
+      // Path A (E0 v2): a spawn whose unit is drawn as-used, or a chosen one: R3A's path; the level applies when a drawn spawn is triggered,
       // and its chain entry carries it (or the level its chain drew before, D109)
       if (ch) onCf = (cf, c) => {
-        const applied = cf.triggered && ch.level === "as-used";
+        const applied = cf.triggered && drawn?.level === "as-used";
         if (applied && c) c.arms = ["E0b=as-used"]; // MEAS-6: the unit's arm on the spawn line
         record(applied ? "as-used" : ch.prior);
       };
@@ -319,7 +335,8 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
       // R3A review L2: a down local member made the as-used attempt fall back as the real selection did: the as-used lineage (the shadow
       // of a cloud-only session) ran where the real one ran, so a re-spawn's counterfactual escalates from there (`respawn`, `fromRan`)
       const sh = shadow.get(args.name);
-      if (cloudOnly && cf.localUp === false && c?.member && sh) sh.ranMember = c.member;
+      // (D107: a spawn of a chain drawn cloud-only too; the shadow holds its as-used lineage)
+      if ((cloudOnly || e0Arm === "cloud-only") && cf.localUp === false && c?.member && sh) sh.ranMember = c.member;
     };
     const entry: ChildBase = {
       parent: caller.name, parentSession: caller.sessionId, card, plan, cwd, importance,
@@ -382,7 +399,7 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     if (!to.ok) {
       // MEAS-11: refused at the selection after the level applied (drawn cloud-only before it, or triggered and drawn as-used)
       if (ch) {
-        const cf = await cfP, level = e0Arm ?? (cf.triggered && ch.level === "as-used" ? "as-used" : undefined);
+        const cf = await cfP, level = e0Arm ?? (cf.triggered && drawn?.level === "as-used" ? "as-used" : undefined);
         onCf?.(cf);
         if (level && to.none) refuse(cf, level, to.none === "no member up" ? "no-member-up" : "no-member-free");
       }

@@ -312,3 +312,77 @@ test("MEAS-11 a triggered spawn refused after its level applies writes one refus
   assert.ok("reject" in (await place(v1, "n1", card())).r);
   assert.deepEqual([spawns(v1), refuses(v1)], [[], []]);
 });
+
+// ---- T6d: re-spawn lineage and stickiness (MEAS-12, D107) ----
+const escalates = (b: Begun) => b.h.lines().filter((l) => l.event === "escalate");
+const lineOf = (b: Begun, name: string) => b.h.lines().find((l) => l.event === "spawn" && l.taskId === name);
+const QWEN = "llama/qwen3.8";
+
+test("MEAS-12 a chain drawn cloud-only stays cloud-only: its retry escalates from the cloud member it ran on, also when not triggered", async () => {
+  const b = v2("s-12", 1);
+  const r1 = await place(b, "r1", card());
+  assert.deepEqual([r1.line?.triggered, r1.line?.arms], [true, ["E0b=cloud-only"]]);
+  const C = String(r1.line?.workerMember), n = r1.line?.workerLevel as number;
+  assert.notEqual(routeOf(C), "local");
+  b.h.clock.t += 61_000;
+  // the retry escalates above the local member's level: planned on a cloud member, so it is not triggered; its chain keeps the arm
+  const r2 = await place(b, "r2", card({ attemptOf: "r1" }));
+  assert.ok(!("reject" in r2.r), JSON.stringify(r2.r));
+  assert.equal(r2.line?.triggered, false);
+  assert.deepEqual(r2.line?.arms, ["E0b=cloud-only"], "sticky: the chain's arm");
+  assert.ok((r2.line?.workerLevel as number) >= n + 1, `level ${r2.line?.workerLevel} after ${n}`);
+  assert.notEqual(routeOf(r2.line?.workerMember), "local");
+  assert.deepEqual(b.h.router.routing.children.get("r2")!.failover.filter((m) => routeOf(m) === "local"), []);
+  const [esc] = escalates(b);
+  assert.deepEqual([esc?.taskId, esc?.from, esc?.fromModel, esc?.fromLevel], ["r2", routeOf(C), defaults().models[C]!.model, n], JSON.stringify(esc));
+});
+
+test("MEAS-12 a chain whose first triggered spawn is a re-spawn after an as-used attempt on L escalates from L", async () => {
+  // a second local member one write level up: the re-spawn of a card that ran on qwen-local is planned on it (triggered)
+  const big = { models: { "qwen-big": { model: "llama/qwen-big", tier: "qwen", route: "local", abilities: { write: 1, read: 1 }, efforts: ["xhigh"],
+    contextWindow: 262144, cost: 0.5, order: 0, slots: 1, health: "http://localhost:11545" } } }; // cheaper than every cloud member
+  const b = v2("s-12b", 1, big);
+  // the root names the local model: chosen, so not triggered; it runs on L as used
+  const r1 = await place(b, "r1", card(), { model: QWEN });
+  assert.ok(!("reject" in r1.r), JSON.stringify(r1.r));
+  assert.deepEqual([r1.line?.workerMember, r1.line?.triggered, "arms" in r1.line!], ["qwen-local", false, false]);
+  b.h.clock.t += 61_000;
+  const r2 = await place(b, "r2", card({ attemptOf: "r1" }));
+  assert.ok(!("reject" in r2.r), JSON.stringify(r2.r));
+  assert.deepEqual([r2.line?.planned, r2.line?.triggered, r2.line?.arms], ["qwen-big", true, ["E0b=cloud-only"]]);
+  assert.notEqual(routeOf(r2.line?.workerMember), "local");
+  const [esc] = escalates(b);
+  assert.deepEqual([esc?.taskId, esc?.from, esc?.fromModel], ["r2", "local", QWEN], JSON.stringify(esc));
+});
+
+test("MEAS-12 a sticky re-spawn at a level only a local member reaches is refused with a refuse line (no-plan, cloud-only)", async () => {
+  // the local member sits above every cloud member (lf-e0 › "MEAS-4 triggered: a card only a local member reaches"): a critical card has no
+  // cloud plan
+  const top = { models: { "qwen-local": { abilities: { write: 2, read: 3 } }, sonnet: { model: "" }, opus: { model: "" } } };
+  const b = v2("s-12c", 1, top);
+  const r1 = await place(b, "r1", card());
+  assert.ok(!("reject" in r1.r), JSON.stringify(r1.r));
+  assert.deepEqual([r1.line?.triggered, r1.line?.arms], [true, ["E0b=cloud-only"]]);
+  b.h.clock.t += 61_000;
+  const r2 = await place(b, "r2", card({ attemptOf: "r1", importance: "critical" }));
+  assert.ok("reject" in r2.r && /E0b/.test(String(r2.r.reject)), JSON.stringify(r2.r));
+  assert.deepEqual(refuses(b).map((l) => [l.taskId, l.attemptOf, l.reason, l.planned, l.arms]), [["r2", "r1", "no-plan", "qwen-local", ["E0b=cloud-only"]]]);
+  assert.equal(lineOf(b, "r2"), undefined);
+});
+
+test("MEAS-12 a forced or explicit-model re-spawn of a sticky chain takes the chosen path (no arm); the chain stays sticky after it", async () => {
+  const b = v2("s-12d", 1);
+  const r1 = await place(b, "r1", card());
+  assert.deepEqual(r1.line?.arms, ["E0b=cloud-only"]);
+  b.h.clock.t += 61_000;
+  const r2 = await place(b, "r2", card({ attemptOf: "r1" }), { model: "anthropic/claude-sonnet-5-5" });
+  assert.deepEqual([r2.line?.workerMember, "arms" in r2.line!], ["sonnet", false]);
+  b.h.clock.t += 61_000;
+  await b.h.f.commands.get("force")!.handler("qwen-local next:1", b.c);
+  const r3 = await place(b, "r3", card({ attemptOf: "r2" }));
+  assert.deepEqual([r3.line?.forced, r3.line?.workerMember, "arms" in r3.line!], [true, "qwen-local", false]);
+  b.h.clock.t += 61_000;
+  const r4 = await place(b, "r4", card({ attemptOf: "r3" }));
+  assert.deepEqual(r4.line?.arms, ["E0b=cloud-only"], "the chain r1 → r2 → r3 → r4 keeps its arm");
+  assert.notEqual(routeOf(r4.line?.workerMember), "local");
+});
