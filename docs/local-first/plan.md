@@ -1350,7 +1350,7 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - Depends: LF7.T2 (API 3 events in `fake-api`); XR PS-1.
 - RED: `tool_result` events: three failing `npm test` runs → one `hint` line `trip: "same-test"` and the ladder entered; under API 2 → only today's trips (XR-2).
 
-#### LF8.T8 The ladder driver `[ ] todo`
+#### LF8.T8 The ladder driver `[x] done`
 - Files: `core/local/ladderdrive.ts` (new), `core/local/install.ts`; test `lf-ladder-shell` (new) "driver".
 - RED: a trip or a red gate check on a node → `strategy.ladder` consulted, op `ladder`, one `ladder` line; the step's action invoked through injected ports (fakes record them).
 - Review LF4 m4 (recorded, not fixed in LF4): a crash between a split's commit and its tree op leaves the committed file and no
@@ -1361,6 +1361,10 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   tree would see it only at the next `session_start`. Verify against pi's reload first (does the old instance's
   `appendEntry` still reach the session?); if so, resolve the store at call time (a `globalThis` handle of the live instance).
   RED: harness reload between a package spawn and its `submit_split` → the live tree has the node `split`.
+- As built: `createLadderDrive({tree, strategy, arms, log, quotaWait, actions})` → `enter(entry)`: serial per node; the op `ladder` before the action; an action that cannot run (no port, a refused spawn, a throw) is an `error` line and the next step is taken at once; `stop` is final (`done`), and a closed or stopped node takes no step (`none`, no line); `wait` writes nothing. `quotaWait` is `false` until LF9 (Q-3). The merge's `ladder` port (LF8.T3) and the shell's handle `ladder` reach it; `NodeDeps.log` gains `ladder`.
+- As built: the package steps kill the node's routed children (`LocalDeps.packageChildren`, the shell's routed children whose card names the package) and spawn a fresh child through the actor's spawn API as `main` (`respawn`): the policy places it (worktree, brief, `submit_split`); its card is the last child's, else one from the contract; its message `Package <id>: <goal>` / `Check:` / why and what to do / `Last failure:` (≤ 2000 characters). The split step asks it to `submit_split` and end.
+- As built (m4): `commitSplit` takes a HEAD that already holds the same rendered file as the commit (`git.show`/`sha`, optional ports).
+- As built (m9): verified against pi 1.7: after a reload the old instance's `pi.appendEntry`/`sendMessage` throw (`assertActive`: "This extension ctx is stale after session replacement or reload"). `submit_split` now resolves the live instance's split deps at call time (`setLiveSplit(sessionId, deps)` at each `start`, a `globalThis` map by the main session's id; the last start wins).
 
 #### LF8.T9 Retry at xhigh (LOC-4) `[ ] todo`
 - Files: `core/local/ladderdrive.ts`, `core/local/package.ts`; test `lf-ladder` "LOC-4".

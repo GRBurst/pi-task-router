@@ -19,7 +19,7 @@ import { amendedPlan, contractOf, nodeLine, nodeOf, rootOf, type Caps, type Node
 
 /** `crossing`: SIZE-10, an accepted split whose rendering has more than `planLines` lines (its `crossing` line, kind `plan`).
  *  `review`: the plan-review contact's ports (CON-12); absent: no plan review. */
-export type SplitDeps = { git: Pick<Git, "commitPath">; branches: Pick<BranchStore, "active" | "all">; settings: RouterSettings; nodes: NodeDeps;
+export type SplitDeps = { git: Pick<Git, "commitPath"> & Partial<Pick<Git, "show" | "sha">>; branches: Pick<BranchStore, "active" | "all">; settings: RouterSettings; nodes: NodeDeps;
   crossing?(n: Node, lines: number, budget: number): void; review?: SplitReviewPorts };
 /** The overseer (a plan review runs only while it is ready), the clock and the main checkout (the reviewer's cwd). */
 export type SplitReviewPorts = { overseer: Pick<OverseerPort, "run" | "ready">; now(): number; base(): string };
@@ -128,15 +128,26 @@ async function amendSplit(d: SplitDeps, id: string, plan: SplitPlan, caps: Caps)
 const verdictOf = (r: PlanReviewResult | undefined) => r && { verdict: r.outcome, reasons: r.reasons };
 const record = (p: unknown): Record<string, unknown> => (typeof p === "object" && p !== null ? p : {}) as Record<string, unknown>;
 
+/** Review LF4 m9 (LF8.T8): after a /reload pi 1.7 makes the old instance's session-bound calls throw ("This extension ctx is
+ *  stale ..."), while a child's `submit_split` keeps the closure of the instance that spawned it. So the tool resolves the live
+ *  instance's deps at call time, by the main session's id (globalThis: one process's instances share it; the last start wins). */
+const LIVE = "__taskRouterLiveSplit_v1";
+type LiveSplit = SplitDeps & { tell(text: string): void };
+const lives = (): Map<string, () => LiveSplit> => ((globalThis as Record<string, unknown>)[LIVE] ??= new Map()) as Map<string, () => LiveSplit>;
+/** The live instance of session `session` (its start): its split deps. */
+export const setLiveSplit = (session: string, deps: () => LiveSplit): void => { lives().set(session, deps); };
+
 /** TREE-13: a package child's `submit_split` for its node `node`; a valid split ends the child and sends `tell` one message
- *  naming the node (the main starts the children). An invalid one is an error the child may answer with another. */
-export function submitSplitTool(d: SplitDeps & { tell(text: string): void }, node: string): ChildTool {
+ *  naming the node (the main starts the children). An invalid one is an error the child may answer with another. `session`: the
+ *  main session's id, whose live instance (`setLiveSplit`) applies the split; absent or unknown: `d`. */
+export function submitSplitTool(base: LiveSplit, node: string, session?: string): ChildTool {
   return {
     name: "submit_split",
     description: "Split your package into smaller packages instead of doing it: a summary and 1 to maxChildren children, each with a "
       + "slug, goal, files, estimate and check. Commits the plan on your node's branch and ends your session; the main starts them.",
     parameters: SUBMIT_SPLIT_SCHEMA,
     async execute(input) {
+      const d = (session === undefined ? undefined : lives().get(session)?.()) ?? base;
       const r = await splitNode(d, node, record(input));
       if (!r.ok) return { text: r.errors.join("; "), isError: true };
       const { review, ...split } = r.value, v = { ...split, ...(review && { review: verdictOf(review) }) };

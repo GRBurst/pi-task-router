@@ -1,7 +1,7 @@
 // The `start_branch` tool (design §3.3.2; plan D48): the main session's way to a worktree. The logic is `startBranch`; this is
 // the tool's shape: the schema, and the result as text plus `details`. In a local-first session it starts a node of the work
 // tree (local-first spec §2.3, TREE-1): `parent` cuts it from that node's tip, else from the main tip (the request node, D65).
-import type { NodeLogInput, SplitLogInput } from "../outcome.ts";
+import type { LadderInput, NodeLogInput, SplitLogInput } from "../outcome.ts";
 import type { Arms, Strategy } from "../strategy/types.ts";
 import type { Result } from "../types.ts";
 import { nodeLine, nodeOf, startable, type Caps, type Estimate, type Node, type SplitChild } from "./tree.ts";
@@ -53,7 +53,7 @@ export type NodeDeps = { tree: TreeStore; localFirst(): boolean; caps(): Caps; s
    *  review). Required (review lf14 L4): a composition that forgot it would silently run no E3 (the m9 bug class), so it fails to
    *  typecheck; a rig without E3 passes `() => []`. The session's `arms` hold no review factor. */
   reviewArms(unit: string): Arms;
-  log: { node(i: Omit<NodeLogInput, "now">): void; split(i: Omit<SplitLogInput, "now">): void } & ContactLog };
+  log: { node(i: Omit<NodeLogInput, "now">): void; split(i: Omit<SplitLogInput, "now">): void; ladder(i: Omit<LadderInput, "now">): void } & ContactLog };
 const fail = (e: string): Result<never> => ({ ok: false, errors: [e] });
 const estimateOf = (x: unknown): Estimate | undefined => {
   const e = x as Partial<Estimate> | null;

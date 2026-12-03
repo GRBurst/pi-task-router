@@ -9,11 +9,11 @@ import { join, relative, resolve } from "node:path";
 import type { ApiEvent, ChildTool, SubagentsApiV1 } from "../api.ts";
 import type { ForcePort } from "../forceinstall.ts";
 import type { createOutcomeLog } from "../log.ts";
-import type { RouterSettings } from "../types.ts";
+import type { Card, RouterSettings } from "../types.ts";
 import { BRANCH_TYPE, createBranchStore } from "./branches.ts";
 import type { BranchRecord } from "./branches.ts";
 import { startBranchTool } from "./branchtool.ts";
-import { SPLIT_MESSAGE_TYPE, splitTool, submitSplitTool } from "./splittool.ts";
+import { setLiveSplit, SPLIT_MESSAGE_TYPE, splitTool, submitSplitTool } from "./splittool.ts";
 import { nodeOf, nodeOfBranch, openIn, openParents } from "./tree.ts";
 import type { Node } from "./tree.ts";
 import type { NodeDeps, RouterTool } from "./branchtool.ts";
@@ -41,7 +41,8 @@ import type { Bypass } from "./merge.ts";
 import { runCheck } from "../gate.ts";
 import type { Runner } from "../gate.ts";
 import { tmpdir } from "node:os";
-import type { FixerPort } from "./merge.ts";
+import type { FixerPort, LadderEntry } from "./merge.ts";
+import { createLadderDrive, splitStep } from "./ladderdrive.ts";
 import { STEER_RECORDS, STEER_TYPE, cmdOf, createSteer } from "./steer.ts";
 import type { Budget, Tickets } from "./overseer.ts";
 import { callKey, callTrips, changed, checkPassed, contextSoft, contextStall, errSig, normOf, overSize, push, riskGlobsOf, sizeBudget } from "./tripwires.ts";
@@ -82,6 +83,8 @@ export type LocalDeps = {
   nodes?: NodeDeps;
   /** The calls of a routed child its guard saw (the shell's child tripwires); default 0. */
   childCalls?(child: string): number;
+  /** CON-4 (LF8.T8): the routed children working on package node `node` now, with their cards (the ladder's steps replace them). */
+  packageChildren?(node: string): { name: string; card: Card }[];
 };
 
 const WRITERS = new Set(["edit", "write"]);
@@ -123,6 +126,10 @@ export function installLocal(pi: Pi, d: LocalDeps) {
   });
   // CON-12 (LF8.T4b): the plan-review contact's ports, for the main's split and a child's submit_split
   const planReview = { overseer, now: d.now, base: () => base ?? process.cwd() };
+  // CON-4 (LF8.T8): the ladder driver of the nodes; its steps' actions on the package child (LF8.T9–T12 add theirs)
+  const pkg = d.nodes && { api: d.api, children: (node: string) => d.packageChildren?.(node) ?? [], caps: d.nodes.caps, hex: d.hex, tree: d.nodes.tree };
+  const ladder = d.nodes && pkg && createLadderDrive({ tree: d.nodes.tree, strategy: d.nodes.strategy, arms: d.nodes.arms, log: d.nodes.log,
+    quotaWait: () => false, actions: { split: splitStep(pkg) } });
   const runner = gitRunner(), git = d.git ?? createGit(runner);
   /** CLS-2 (LF6.T7 obligation 4): the policy file's reader, over the runner `createGit` is built on. */
   const policy = d.policyGit ?? policyGit(runner);
@@ -189,11 +196,17 @@ export function installLocal(pi: Pi, d: LocalDeps) {
   };
   /** A branch whose fixer this process did not spawn, or whose fixer is gone, is active again (review F5). */
   const fixerGone = (name: string | undefined): boolean => name === undefined || !ours(name) || ended.has(name) || !listed(name);
+  /** TREE-13: a package child's split deps; `tell` wakes the main (a steer). */
+  const splitDeps = (nodes: NodeDeps) => ({ git, branches, settings: d.settings, nodes, crossing, review: planReview,
+    tell: (content: string) => pi.sendMessage?.({ customType: SPLIT_MESSAGE_TYPE, content, display: true }, { deliverAs: "steer", triggerTurn: true }) });
   const handle = {
-    overseer, budget, branches, approvals, plans,
+    overseer, budget, branches, approvals, plans, ladder,
     start(ctx: any): void {
       if (typeof ctx?.cwd === "string") base = ctx.cwd;
       mainCtx = ctx;
+      // review LF4 m9: this instance applies the splits of the package children spawned before a reload
+      const sid = d.sessionId(), nodes = d.nodes;
+      if (sid !== undefined && nodes) setLiveSplit(sid, () => splitDeps(nodes));
       let branch: unknown;
       try { branch = ctx?.sessionManager?.getBranch?.(); } catch { branch = undefined; }
       const entries = Array.isArray(branch) ? branch : [];
@@ -284,8 +297,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     /** PRO-7: registers the tools and hooks of the components on now that are not yet (the shell, in a local-first session). */
     attach: (): void => attach(),
     /** TREE-13: a package child's `submit_split` for its node; it tells the main (a steer that wakes an idle main). */
-    submitSplit: (node: string): ChildTool | undefined => d.nodes && submitSplitTool({ git, branches, settings: d.settings, nodes: d.nodes, crossing, review: planReview,
-      tell: (content) => pi.sendMessage?.({ customType: SPLIT_MESSAGE_TYPE, content, display: true }, { deliverAs: "steer", triggerTurn: true }) }, node),
+    submitSplit: (node: string): ChildTool | undefined => d.nodes && submitSplitTool(splitDeps(d.nodes), node, d.sessionId()),
     /** The tools registered so far, each with whether its component is on in the session's profile now (PRO-7). */
     tools: (): { name: string; on: boolean }[] => owned.map((t) => ({ name: t.name, on: t.live() })),
   };
@@ -318,7 +330,8 @@ export function installLocal(pi: Pi, d: LocalDeps) {
       const gated = (i: { branch?: string }): { plans?: PlanStore } => (lfNode(i) ? activeSet(s, true) : act()).plans ? { plans } : {};
       register(requestMergeTool((signal, input) => ({ git, run: d.run ?? runCheck, overseer, branches, approvals, settings: s,
         append: appendRef, tmp: redTmp, fixer: handle.fixer, log: gateLog.merge, policy, ...gated(input),
-        exclusive, fixerGone, now: d.now, ...(d.nodes && { nodes: d.nodes }), ...(signal && { signal }) }), () => ready), gateOn);
+        exclusive, fixerGone, now: d.now, ...(d.nodes && { nodes: d.nodes }), ...(ladder && { ladder: (x: LadderEntry) => ladder.enter(x) }),
+        ...(signal && { signal }) }), () => ready), gateOn);
     }
     // plan_request and amend_plan (design §3.5.2, §3.5.4) while plans are active (D40); submit_plan is the plan author's child tool.
     if (x.plans) {

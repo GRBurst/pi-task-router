@@ -16,7 +16,7 @@ import type { createOverseer } from "./overseer.ts";
 import { cleanupBranch, refreshFacts, vetCheck } from "./worktree.ts";
 import { verdictSubmit } from "./overseer.ts";
 import { approve, findingLine, TASK_ID, targetPath } from "./verdict.ts";
-import { riskGlobsOf } from "./tripwires.ts";
+import { riskGlobsOf, type BreakerTrip } from "./tripwires.ts";
 import { globMatch } from "../glob.ts";
 import { check } from "./schema.ts";
 import type { Schema } from "./schema.ts";
@@ -214,8 +214,8 @@ export type MergePorts = {
   /** The clock of a review contact's `durationMs` (CON-2); absent: `Date.now`. */
   now?(): number;
 };
-/** What the ladder is entered with (CON-4): the node, why, and the failure the next step works from. */
-export type LadderEntry = { node: string; reason: LadderReason; failure: string; reviewId?: string; commit?: string };
+/** What the ladder is entered with (CON-4): the node, why (a breaker's `trip`), and the failure the next step works from. */
+export type LadderEntry = { node: string; reason: LadderReason; failure: string; reviewId?: string; commit?: string; trip?: BreakerTrip };
 export type LadderPort = (x: LadderEntry) => Promise<{ detail: string }>;
 /** Where a merge goes (TREE-7 a): the parent node's branch and tip (`parent`), else the main branch. */
 export type Target = { name: string; sha: string; parent?: Node };

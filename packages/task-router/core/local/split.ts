@@ -105,13 +105,19 @@ export const isSplitFile = (plansDir: string, path: string): boolean => path.sta
 
 /** D66: writes the plan's file in the node's worktree and commits it alone on the node's branch (`commitPath`); a failure (a
  *  hook's refusal) gives its output and restores the file as it was. */
-export async function commitSplit(git: Pick<Git, "commitPath">, worktree: string, plansDir: string, node: string, plan: SplitPlan): Promise<Result<{ commit: string; file: string }>> {
-  const file = splitFile(plansDir, node), abs = join(worktree, file);
+export async function commitSplit(git: Pick<Git, "commitPath"> & Partial<Pick<Git, "show" | "sha">>, worktree: string, plansDir: string, node: string,
+  plan: SplitPlan): Promise<Result<{ commit: string; file: string }>> {
+  const file = splitFile(plansDir, node), abs = join(worktree, file), text = renderSplit(node, plan);
   let old: string | undefined;
   try { old = readFileSync(abs, "utf8"); } catch { old = undefined; }
+  // review LF4 m4 (LF8.T8): a crash between the commit and the tree op left the same file committed at HEAD: it is the commit
+  if (old === text && git.show && git.sha && (await git.show(worktree, "HEAD", file))?.trimEnd() === text.trimEnd()) {
+    const head = await git.sha(worktree, "HEAD");
+    if (head !== undefined) return { ok: true, value: { commit: head, file } };
+  }
   try {
     mkdirSync(dirname(abs), { recursive: true });
-    writeFileSync(abs, renderSplit(node, plan));
+    writeFileSync(abs, text);
   } catch (e) { return { ok: false, errors: [`split file: ${(e as Error).message}`] }; }
   const r = await git.commitPath(worktree, file, `task-router: split ${node}`);
   if (r.ok) return { ok: true, value: { commit: r.out, file } };

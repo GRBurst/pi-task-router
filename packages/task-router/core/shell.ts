@@ -455,6 +455,7 @@ export function install(pi: PiLike, deps: Deps) {
     node: (i: Parameters<typeof log.node>[0]) => log.node({ ...i, sessionId: i.sessionId ?? sessionId }),
     split: (i: Parameters<typeof log.split>[0]) => log.split({ ...i, sessionId: i.sessionId ?? sessionId }),
     contact: (i: Parameters<typeof log.contact>[0]) => log.contact({ ...i, sessionId: i.sessionId ?? sessionId }),
+    ladder: (i: Parameters<typeof log.ladder>[0]) => log.ladder({ ...i, sessionId: i.sessionId ?? sessionId }),
   };
   // CON-2 (LF8.T2): the node's contact counters, a view over the tree and the node log
   const contacts = createContacts(tree, nodeLog);
@@ -465,6 +466,7 @@ export function install(pi: PiLike, deps: Deps) {
   const lm = installLocal(pi, { settings, log, isChild, sessionId: () => sessionId, hash: deps.hash, detect: deps.detect, git: deps.git, onTrip: (t) => { hint = t; render(); },
     api, tickets, hex, now: nowMs, sleep: pd.sleep, onBudget: render, force: force.port, run: deps.run, policyOn: () => off.length > 0,
     placed: (n) => placed.has(n), local: () => profile.current() !== "cloud-first", childCalls: (n) => childTrips.calls(n),
+    packageChildren: (node) => [...pd.children].filter(([, c]) => c.card.package === node).map(([name, c]) => ({ name, card: c.card })),
     ...(settings.localFirst.experimental && { nodes: { tree, localFirst: () => profile.current() === "local-first", caps: () => strategy.treeCaps(armMap()),
       strategy, arms: armMap, log: nodeLog,
       // LF14.T1: E3's unit is the review: the session's id, the node and the reviewed commit (the same node's same commit keeps its draw)
@@ -510,5 +512,5 @@ export function install(pi: PiLike, deps: Deps) {
   });
 
   // `routing`: the policy's children and attempt state, test-only (E0 v2, MEAS-7, MEAS-13): nothing outside the tests reads it
-  return { log, settings, arms, profile, tree, tickets, routing: { children: pd.children, attempts: pd.attempts, shadow: pd.shadow! }, overseer: lm.overseer, budget: lm.budget, branches: lm.branches, approvals: lm.approvals, fixer: lm.fixer, ready: lm.ready, settled: lm.settled, contacts };
+  return { log, settings, arms, profile, tree, tickets, routing: { children: pd.children, attempts: pd.attempts, shadow: pd.shadow! }, overseer: lm.overseer, budget: lm.budget, branches: lm.branches, approvals: lm.approvals, fixer: lm.fixer, ready: lm.ready, settled: lm.settled, contacts, ladder: lm.ladder };
 }

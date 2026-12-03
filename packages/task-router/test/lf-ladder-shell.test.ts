@@ -1,0 +1,147 @@
+// Local-first plan LF8.T8–T13 (spec CON-4, CON-7, CON-10; design §5.5; plan S40): the ladder driver. A breaker trip or a failed
+// check enters a node's ladder: the strategy's next step (S40), the tree op `ladder`, one `ladder` line, the step's action through
+// its port. An action that cannot run is an `error` step and the next step is taken; `stop` is final.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createLadderDrive, type LadderActions } from "../core/local/ladderdrive.ts";
+import { createTreeStore } from "../core/local/treestore.ts";
+import type { Node, SplitPlan } from "../core/local/tree.ts";
+import { renderSplit, splitFile } from "../core/local/split.ts";
+import { localFirst } from "../core/strategy/local-first.ts";
+import { parseSettings } from "../core/settings.ts";
+import { card, provideSkills } from "./harness.ts";
+import { LF, treeRig } from "./tree-rig.ts";
+
+const SETTINGS = parseSettings({}).settings;
+const node = (over: Partial<Node> = {}): Node => ({ id: "auth.form", parent: "auth", depth: 1, kind: "leaf", branch: "lm/auth.form",
+  worktree: "/r/w/auth.form", base: "0".repeat(40), profile: "local-first", estimate: { lines: 60, kind: "code" }, state: "active",
+  started: [], merged: [], contacts: {}, ladder: [], effort: "medium", ...over });
+const ROOT_NODE = node({ id: "auth", parent: undefined, depth: 0, kind: "plan", branch: "lm/auth", state: "split",
+  split: { summary: "s", children: [{ slug: "form", goal: "the form", files: ["src/form/**"], estimate: { lines: 60, kind: "code" }, check: "true" }] },
+  started: ["form"] });
+
+/** A driver over a live tree store with recording action fakes; `fail`: the steps whose action cannot run. */
+function driver(o: { fail?: string[]; actions?: (keyof LadderActions)[]; quotaWait?: boolean; arms?: Record<string, string> } = {}) {
+  const entries: { type: string; data: Record<string, any> }[] = [], lines: Record<string, unknown>[] = [], acts: [string, string, string][] = [];
+  const tree = createTreeStore((type, data) => entries.push({ type, data: data as Record<string, any> }));
+  tree.apply({ op: "add", node: ROOT_NODE });
+  tree.apply({ op: "add", node: node() });
+  const actions: LadderActions = {};
+  for (const s of o.actions ?? ["retry-xhigh", "split", "corrective", "handoff", "steer", "stop"] as const) {
+    actions[s] = async (n, e) => { acts.push([s, n.id, e.failure]); return o.fail?.includes(s) ? { ok: false, detail: `${s} refused` } : { ok: true, detail: `${s} ran` }; };
+  }
+  const d = createLadderDrive({ tree, strategy: localFirst(SETTINGS), arms: () => o.arms ?? {}, log: { ladder: (i) => lines.push(i) },
+    quotaWait: () => o.quotaWait ?? false, actions });
+  return { d, tree, entries, lines, acts, ops: () => entries.filter((e) => e.data.op === "ladder").map((e) => [e.data.node, e.data.step]) };
+}
+
+test("driver", async () => {
+  const x = driver();
+  const r = await x.d.enter({ node: "auth.form", reason: "check", failure: "2 tests failing" });
+  // a medium child's first step: the strategy's (S40), the op, one line, its action through the port
+  assert.deepEqual(r, { step: "retry-xhigh", detail: "retry-xhigh ran" });
+  assert.deepEqual(x.ops(), [["auth.form", "retry-xhigh"]]);
+  assert.deepEqual(x.lines, [{ node: "auth.form", step: "retry-xhigh", reason: "check", outcome: "started" }]);
+  assert.deepEqual(x.acts, [["retry-xhigh", "auth.form", "2 tests failing"]]);
+  // a breaker's entry names its trip; each step once per node: the next entry takes the next step
+  await x.d.enter({ node: "auth.form", reason: "breaker", trip: "same-test", failure: "npm test ×3" });
+  assert.deepEqual(x.lines.at(-1), { node: "auth.form", step: "split", reason: "breaker", trip: "same-test", outcome: "started" });
+  assert.deepEqual(x.tree.tree().nodes["auth.form"]!.ladder, ["retry-xhigh", "split"]);
+});
+
+test("driver: an action that cannot run is an error step, the next is taken; stop is final", async () => {
+  const x = driver({ fail: ["retry-xhigh", "split", "corrective"], actions: ["retry-xhigh", "split", "corrective", "stop"] });
+  const r = await x.d.enter({ node: "auth.form", reason: "check", failure: "red" });
+  // handoff has no port here: an error too; stop's report is done
+  assert.deepEqual(x.lines.map((l) => [l.step, l.outcome]), [["retry-xhigh", "error"], ["split", "error"], ["corrective", "error"], ["handoff", "error"], ["stop", "done"]]);
+  assert.equal(r.step, "stop");
+  assert.deepEqual(x.ops().map(([, s]) => s), ["retry-xhigh", "split", "corrective", "handoff", "stop"]);
+  // after stop: no further step, line or action for the node
+  const n = x.lines.length, a = x.acts.length;
+  assert.equal((await x.d.enter({ node: "auth.form", reason: "breaker", trip: "turns", failure: "again" })).step, "none");
+  assert.equal(x.lines.length, n);
+  assert.equal(x.acts.length, a);
+});
+
+test("driver: a quota wait, an unknown or closed node: no step", async () => {
+  const w = driver({ quotaWait: true });
+  assert.equal((await w.d.enter({ node: "auth.form", reason: "check", failure: "red" })).step, "wait");
+  assert.deepEqual([w.lines, w.ops(), w.acts], [[], [], []]);
+  const x = driver();
+  assert.equal((await x.d.enter({ node: "nope", reason: "check", failure: "red" })).step, "none");
+  x.tree.apply({ op: "state", node: "auth.form", state: "merged" });
+  assert.equal((await x.d.enter({ node: "auth.form", reason: "check", failure: "red" })).step, "none");
+  assert.deepEqual([x.lines, x.acts], [[], []]);
+});
+
+test("driver: two entries at once take one step each, in turn", async () => {
+  const x = driver({ arms: { E11: "corrective" } });
+  await Promise.all([x.d.enter({ node: "auth.form", reason: "check", failure: "a" }), x.d.enter({ node: "auth.form", reason: "check", failure: "b" })]);
+  assert.deepEqual(x.ops().map(([, s]) => s), ["retry-xhigh", "split"]);
+});
+
+// ── the shell: the driver's ports ──
+const ROOT = { slug: "auth", goal: "add a login form", check: "true", estimate: { kind: "plan", lines: 0 } };
+const ONE: SplitPlan = { summary: "one package", children: [
+  { slug: "form", goal: "build the login form", files: ["lib/form/**"], estimate: { lines: 60, kind: "code" }, check: "true" }] };
+/** A local-first session with the spawn API: node auth split into form, form started, its package child `p1` spawned. */
+async function pkgRig() {
+  const s = treeRig(LF, undefined, { apiExt: true });
+  provideSkills(s.h, ["tdd-implementation-planner", "code-reviewer"]);
+  await s.start(ROOT);
+  assert.equal((await s.call("split", ONE as never)).isError, undefined);
+  assert.equal((await s.start({ parent: "auth", child: "form" })).isError, undefined);
+  const p1 = await s.h.a.api.spawn!({ name: "p1", systemPrompt: "sys", message: "do the form",
+    task: card({ kind: "implement", files: ["lib/form/a.ts"], package: "auth.form" } as never) });
+  assert.equal(p1.ok, true, JSON.stringify(p1));
+  return { ...s, ladder: () => s.h.lines().filter((l) => l.event === "ladder") };
+}
+
+test("driver: the shell's split step kills the node's child and spawns a fresh one that splits", async () => {
+  const s = await pkgRig();
+  const r = await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "2 tests failing" });
+  assert.equal(r.step, "split");
+  // LF8.T8: the retry has no port yet (LF8.T9)
+  assert.deepEqual(s.ladder().map((l) => [l.node, l.step, l.reason, l.outcome, l.sessionId]),
+    [["auth.form", "retry-xhigh", "check", "error", "s-main"], ["auth.form", "split", "check", "started", "s-main"]]);
+  assert.deepEqual(s.ops().filter((o) => o.op === "ladder").map((o) => o.step), ["retry-xhigh", "split"]);
+  assert.deepEqual(s.h.a.killed, ["p1"]);
+  const sp = s.h.a.apiSpawns.at(-1)!;
+  assert.equal(sp.result.ok, true, JSON.stringify(sp.result));
+  assert.equal((sp.args.task as { package?: string }).package, "auth.form");
+  assert.ok(sp.args.message.startsWith("Package auth.form: build the login form\n"), sp.args.message);
+  assert.ok(sp.args.message.includes("submit_split"), sp.args.message);
+  assert.ok(sp.args.message.includes("2 tests failing"), sp.args.message);
+  assert.deepEqual((sp.policy as { childTools?: { name: string }[] }).childTools?.map((t) => t.name), ["submit_split"]);
+});
+
+test("driver: review LF4 m4: a split committed before its op is taken as it is", async () => {
+  const s = treeRig(LF);
+  await s.start(ROOT);
+  const auth = s.h.router.tree.tree().nodes.auth!, file = splitFile(s.h.router.settings.plans.dir, "auth");
+  const head = s.r.commit(file, renderSplit("auth", ONE), "task-router: split auth", auth.worktree); // the crash: committed, no op
+  const r = await s.call("split", ONE as never);
+  assert.equal(r.isError, undefined, r.content[0]!.text);
+  assert.equal(r.details.commit, head);
+  assert.equal(s.h.router.tree.tree().nodes.auth!.state, "split");
+  assert.equal(s.r.git(["rev-parse", "HEAD"], auth.worktree), head, "no second commit");
+});
+
+test("driver: review LF4 m9: a submit_split across a reload reaches the live instance", async () => {
+  const s = await pkgRig();
+  const p1 = s.h.a.apiSpawns.find((x) => x.args.name === "p1")!;
+  const submit = (p1.policy as { childTools: { name: string; execute(v: unknown): Promise<{ text: string; isError?: boolean }> }[] }).childTools
+    .find((t) => t.name === "submit_split")!;
+  // the reload: the old instance's session-bound calls throw (pi 1.7: "This extension ctx is stale ..."), a new instance starts
+  const stale = () => { throw new Error("This extension ctx is stale after session replacement or reload."); };
+  Object.assign(s.h.f.pi, { appendEntry: stale, sendMessage: stale });
+  const s2 = treeRig(LF, () => s.h.f.entries.map((e) => ({ type: e.type, data: e.data })), { apiExt: true, extra: { git: s.git } });
+  await s2.h.router.ready();
+  const r = await submit.execute({ summary: "two parts", children: [
+    { slug: "view", goal: "the view", files: ["lib/form/view.ts"], estimate: { lines: 30, kind: "code" }, check: "true" },
+    { slug: "logic", goal: "the logic", files: ["lib/form/logic.ts"], estimate: { lines: 30, kind: "code" }, check: "true" }] });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(s2.h.router.tree.tree().nodes["auth.form"]!.state, "split");
+  assert.ok(s2.ops().some((o) => o.op === "split" && o.node === "auth.form"), "the op is the live session's entry");
+  assert.ok(s2.h.f.sent.some((m) => (m.msg as { customType?: string }).customType === "task-router/split"), "the live instance tells the main");
+});
