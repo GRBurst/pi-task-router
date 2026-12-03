@@ -53,6 +53,8 @@ const KEYS = [
   // the review and merge lines (LF6.T7, spec §2.4): the reviewer chosen, binding or advisory, a re-review, what it reviews, a
   // sample stratum, a batch, the classifier proxies that fired; `sessionId` (the main session) also on plan and gatebypass lines
   "reviewer", "binding", "rereview", "of", "sample", "batch", "classBy",
+  // the lqueue line (LF10.T4, LOC-6): who waited behind whom, how long; `outcome` above
+  "waiter", "holder", "waitedMs",
   // NOT listed: `arms` (RND-6, S33) is added by log.ts after the builders, and is not clipped to MAX_ITEMS: the registry has 21
   // factors, so a line can carry 21 `id=level` items, one more than the cap.
 ];
@@ -192,7 +194,7 @@ export const planEvent = (i: PlanLogInput & { now: Date }) =>
     sessionId: i.sessionId });
 
 /** The events v2 added (local-first spec §2.4, LOG-2); a consumer reads the event list from here. */
-export const EVENTS_V2 = ["session", "profile", "node", "split", "crossing", "refuse"] as const;
+export const EVENTS_V2 = ["session", "profile", "node", "split", "crossing", "refuse", "lqueue"] as const;
 /** The review line's `fallback` values (D86): `local-unavailable` = a local reviewer could not run, `transient` = the retries of a
  *  transient provider error ran out (REV-9). */
 export const FALLBACKS = ["budget", "error", "local-unavailable", "transient"] as const;
@@ -218,6 +220,9 @@ type ActualTier = (typeof ACTUAL_TIERS)[number];
 const REVIEWERS = ["haiku", "sonnet", "opus", "qwen"] as const;
 const SAMPLES = ["inert", "ungated", "shadow"] as const;
 /** The classifier's proxies (`core/strategy/classify.ts`) and the gate's fail-closed `error` (S38, CLS-2). */
+/** Who waits in or holds the local queue (LOC-6): the main session on a local model, a local child, a router's review ticket. */
+const LQUEUE_ROLES = ["main", "child", "review"] as const;
+const LQUEUE_OUTCOMES = ["granted", "aborted", "timeout"] as const;
 const CLASS_BY = ["risk", "ci", "policy-edit", "gate-config", "public-api", "weakened-tests", "coupled", "multi-component-config", "error"] as const;
 /** Every v2 enumerated field's values, by `"<event>.<field>"` (LOG-4); the lists only grow. A key in `ARRAY_FIELDS_V2` is a
  *  `string[]` field: each of its items is one of the values; every other key holds one value. */
@@ -245,6 +250,9 @@ export const ENUMS_V2: Readonly<Record<string, readonly (string | number)[]>> = 
   "merge.actualTier": ACTUAL_TIERS,
   "merge.classBy": CLASS_BY,
   "refuse.reason": REFUSE_REASONS,
+  "lqueue.waiter": LQUEUE_ROLES,
+  "lqueue.holder": LQUEUE_ROLES,
+  "lqueue.outcome": LQUEUE_OUTCOMES,
 };
 /** The `ENUMS_V2` keys whose field is a `string[]` (review lf56 M3): its values apply per item. Append-only, like `ENUMS_V2`. */
 export const ARRAY_FIELDS_V2: readonly string[] = ["review.classBy", "merge.classBy"];
@@ -288,6 +296,17 @@ export type CrossingInput = { now: Date; node: string; stage: (typeof STAGES)[nu
 export const crossingEvent = (i: CrossingInput) =>
   finish({ ...base("crossing", i.now, i.node), node: i.node, stage: i.stage, lines: i.lines, budget: i.budget, estimate: i.estimate, tier: i.tier,
     class: i.class, depth: i.depth, kind: i.kind, turn: i.turn, call: i.call, sinceStartMs: i.sinceStartMs, sessionId: i.sessionId });
+
+export type LQueueRole = (typeof LQUEUE_ROLES)[number];
+export type LQueueOutcome = (typeof LQUEUE_OUTCOMES)[number];
+export type LQueueInput = { now: Date; name: string; waiter: LQueueRole; holder?: LQueueRole; waitedMs: number; outcome: LQueueOutcome;
+  sessionId?: string };
+/** A wait in the local queue (LOC-6, spec §2.4): `taskId` is the waiting session's name ("main" or the child's); `holder` the
+ *  session it waited behind, `waitedMs` (whole ms) how long, `outcome` how it ended (granted the stream, its signal aborted, a
+ *  hold timeout); `sessionId` the main session's. Never the request's payload. */
+export const lqueueEvent = (i: LQueueInput) =>
+  finish({ ...base("lqueue", i.now, i.name), waiter: i.waiter, holder: i.holder, waitedMs: Math.max(0, Math.round(i.waitedMs)), outcome: i.outcome,
+    sessionId: i.sessionId });
 
 export const serializeEvent = (e: OutcomeEvent): string => `${JSON.stringify(e)}\n`;
 

@@ -1450,11 +1450,15 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - RED: property over random interleavings of `acquire`/`end`/timer/`kill` with a fake clock: never two holders; FIFO hand-over; the holder's re-acquire within `affinitySec` keeps the stream; `kill` of the holder hands over.
 - GREEN: S44.
 
-#### LF10.T4 `lqueue` builder `[ ] todo`
+#### LF10.T4 `lqueue` builder `[x] done`
 - Files: `core/outcome.ts`; test `lf-outcome` "lqueue".
 - RED: `lqueueEvent` → every spec §2.4 `lqueue` field; `waiter`, `outcome` (`granted | aborted | timeout`)
   ∈ `ENUMS_V2`; `waitedMs` an integer; fails first: no builder.
 - GREEN: the builder; `EVENTS_V2` += `lqueue`.
+- As built: `lqueueEvent({now, name, waiter, holder?, waitedMs, outcome, sessionId?})`: `taskId` is the waiting session's name
+  (`"main"` or the child's, as on `hint` lines), `waitedMs` rounded to whole ms (≥ 0), `sessionId` the main session's; `ENUMS_V2`
+  += `lqueue.waiter`, `lqueue.holder` (both `main | child | review`) and `lqueue.outcome`. Consumers: PE-3 (pi-economics'
+  `log-contract` renders `EVENTS_V2`/`ENUMS_V2`; a `LINE` template for `lqueue` there).
 
 #### LF10.T5 The main in the queue (LOC-6 b) `[ ] todo`
 - Files: `core/shell.ts`; test `lf-lqueue` "main".

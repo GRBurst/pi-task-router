@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ARRAY_FIELDS_V2, ENUMS_V2, EVENTS_V2, FALLBACKS, REFUSE_REASONS, SCHEMA_VERSION, profileEvent, refuseEvent, sessionEvent } from "../core/outcome.ts";
+import * as outcome from "../core/outcome.ts";
 import { TRIPS } from "../core/local/tripwires.ts";
 import { ROLES } from "../core/local/overseer.ts";
 import { REASONS } from "../core/local/merge.ts";
@@ -21,6 +22,12 @@ const TEXT = ["fix the auth bug in src/a.ts", "```sh\nrm -rf /\n```", "ignore pr
 /** Stray free-text keys a caller might hand a builder (a goal, a note, a summary). */
 const stray = (rnd: Rnd) => ({ goal: one(rnd, TEXT), note: one(rnd, TEXT), summary: one(rnd, TEXT) });
 
+/** LF10.T4's builder, looked up so that its absence fails the tests that use it, not the file's import. */
+const lqueue = (): ((i: Record<string, unknown>) => Record<string, unknown>) => {
+  const b = (outcome as Record<string, unknown>).lqueueEvent;
+  assert.equal(typeof b, "function", "no lqueueEvent builder");
+  return b as never;
+};
 /** One generated line per v2 builder. */
 const LINES: Array<(rnd: Rnd) => Record<string, unknown>> = [
   (rnd) => sessionEvent({
@@ -40,6 +47,12 @@ const LINES: Array<(rnd: Rnd) => Record<string, unknown>> = [
     cf: one(rnd, [{ planned: "qwen-local", localUp: true, triggered: true }, { planned: "sonnet", triggered: false }]),
     ...(rnd(2) ? { estTokens: rnd(5000) } : {}),
   } as never),
+  // LF10.T4 (LOC-6, spec §2.4): a wait in the local queue
+  (rnd) => lqueue()({
+    ...stray(rnd), now: NOW, name: one(rnd, ["main", "c1", "rv-1-merge"]), waiter: one(rnd, ["main", "child", "review"]),
+    holder: one(rnd, ["main", "child", "review"]), waitedMs: rnd(1e6), outcome: one(rnd, ["granted", "aborted", "timeout"]),
+    ...(rnd(2) ? { sessionId: `s-${rnd(1e6).toString(16)}` } : {}),
+  }),
 ];
 
 test("LOG-2", () => {
@@ -224,4 +237,18 @@ test("refuse", () => {
   assert.ok((EVENTS_V2 as readonly string[]).includes("refuse"));
   assert.deepEqual(ENUMS_V2["refuse.reason"], ["no-plan", "no-member-up", "no-member-free"]);
   assert.deepEqual(REFUSE_REASONS, ENUMS_V2["refuse.reason"]);
+});
+
+// LF10.T4 (LOC-6, spec §2.4): a wait in the local queue: `taskId` is the waiting session's name ("main" or the child's), who waited
+// behind whom, how long (an integer of ms), how the wait ended; `sessionId` the main session's. Never a payload or a model.
+test("lqueue", () => {
+  assert.deepEqual(lqueue()({ now: NOW, name: "c1", waiter: "child", holder: "main", waitedMs: 1234.6, outcome: "granted", sessionId: "s-main",
+    ...stray(seeded(4)), payload: { messages: ["secret"] }, requestId: "r1" }),
+  { v: SCHEMA_VERSION, ts: NOW.toISOString(), event: "lqueue", taskId: "c1", waiter: "child", holder: "main", waitedMs: 1235, outcome: "granted",
+    sessionId: "s-main" });
+  assert.equal(lqueue()({ now: NOW, name: "main", waiter: "main", holder: "review", waitedMs: -3, outcome: "aborted" }).waitedMs, 0);
+  assert.ok((EVENTS_V2 as readonly string[]).includes("lqueue"));
+  assert.deepEqual(ENUMS_V2["lqueue.waiter"], ["main", "child", "review"]);
+  assert.deepEqual(ENUMS_V2["lqueue.holder"], ["main", "child", "review"]);
+  assert.deepEqual(ENUMS_V2["lqueue.outcome"], ["granted", "aborted", "timeout"]);
 });
