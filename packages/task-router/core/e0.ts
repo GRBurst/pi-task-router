@@ -8,3 +8,7 @@ export type TriggerIn = { forced: boolean; explicit: boolean; plannedLocal: bool
 /** R3A's predicate (policy.ts `counterfactual`), extracted so the line and the E0b draw read one function; ticket and unrouted spawns
  *  return before planning and never reach it (MEAS-4). */
 export const triggerOf = (t: TriggerIn): boolean => !t.forced && !t.explicit && t.plannedLocal && t.localUp && t.cloudPlanOk;
+
+/** E0b's levels (D99): the as-used plan, or the plan on the table without local members. */
+export type E0bLevel = "as-used" | "cloud-only";
+export const E0B_LEVELS: readonly E0bLevel[] = ["as-used", "cloud-only"];
