@@ -36,8 +36,10 @@ export function lqueueStep(q0: LQueue, e: LQueueEvent, now: number, affinityMs: 
   switch (e.type) {
     case "acquire": {
       if (!holder) { granted.push({ sid: e.sid, waitedMs: 0 }); return { queue: { holder: { sid: e.sid, since: now }, waiters: q.waiters }, granted }; }
+      // S44: the holder's own acquire is always granted, idle in its affinity or with a request in flight (a missed `end`
+      // never stalls it, review rv-lfb3 I1); it clears `lastEnd`: the affinity starts again at its next end
       if (holder.sid === e.sid) {
-        if (holder.lastEnd !== undefined) granted.push({ sid: e.sid, waitedMs: 0 });
+        granted.push({ sid: e.sid, waitedMs: 0 });
         return { queue: { holder: { sid: holder.sid, since: holder.since }, waiters: q.waiters }, granted };
       }
       if (q.waiters.some((w) => w.sid === e.sid)) return { queue: q, granted };

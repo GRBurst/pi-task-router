@@ -41,6 +41,16 @@ test("LOC-6 the holder's re-acquire within affinitySec keeps the stream; at the 
   assert.deepEqual(late.q.waiters, [{ sid: "main", since: 10 + AFF }]);
 });
 
+test("LOC-6 the holder's acquire with a request in flight is granted at once (S44; a missed end never stalls it)", () => {
+  const r = run([[0, acq("a")], [1, acq("b")], [5, acq("a")]]);
+  assert.deepEqual(r.grants, [[0, "a", 0], [5, "a", 0]]);
+  assert.deepEqual(r.q, { holder: { sid: "a", since: 0 }, waiters: [{ sid: "b", since: 1 }] });
+  // the re-acquire clears an idle holder's lastEnd: its affinity starts again at its next end
+  const idle = run([[0, acq("a")], [1, acq("b")], [2, end("a")], [3, acq("a")], [3 + AFF, TIMER]]);
+  assert.deepEqual(idle.grants, [[0, "a", 0], [3, "a", 0]]);
+  assert.equal(idle.q.holder?.sid, "a");
+});
+
 test("LOC-6 FIFO hand-over", () => {
   const r = run([[0, acq("a")], [1, acq("b")], [2, acq("c")], [3, acq("b")], [4, end("a")], [4 + AFF, TIMER], [5 + AFF, end("b")], [5 + 2 * AFF, TIMER]]);
   assert.deepEqual(r.grants.map((g) => g[1]), ["a", "b", "c"]);
@@ -93,13 +103,13 @@ test("LOC-6 property over random interleavings: never two holders, FIFO, the aff
       if (roll < 2 && deadline !== undefined) { now = Math.max(now, deadline); e = TIMER; }
       else {
         now += [0, 1, 50, AFF / 2, AFF][rnd(5)]!;
-        if (roll < 6) { if (requesting.has(sid) || waiting.includes(sid)) continue; e = acq(sid); }
+        if (roll < 6) { if (waiting.includes(sid) || (requesting.has(sid) && rnd(3) > 0)) continue; e = acq(sid); }
         else if (roll < 9) { const r = [...requesting][0]; if (!r) continue; e = end(r); }
         else e = kill(sid);
       }
       log.push(`${now} ${JSON.stringify(e)}`);
       const ctx = () => log.join("\n");
-      const before = last;
+      const before = last, wasRequesting = e.type === "acquire" && requesting.has(e.sid);
       const s = lqueueStep(q, e, now, AFF);
       q = s.queue;
       if (s.timer !== undefined) deadline = s.timer;
@@ -129,6 +139,8 @@ test("LOC-6 property over random interleavings: never two holders, FIFO, the aff
       if (e.type === "acquire" && before?.sid === e.sid && before.end !== undefined && now < before.end + AFF) {
         assert.deepEqual(s.granted.map((g) => g.sid), [e.sid], ctx());
       }
+      // the holder's acquire with a request in flight (a missed end) is granted at once, never queued (S44)
+      if (wasRequesting && e.type === "acquire") assert.deepEqual([s.granted, q.holder?.sid], [[{ sid: e.sid, waitedMs: 0 }], e.sid], `re-acquire in flight\n${ctx()}`);
     }
   }
 });
