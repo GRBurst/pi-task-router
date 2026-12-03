@@ -89,8 +89,9 @@ test("XR-2 API 3: a local-first spawn gets the request hooks with hookTimeoutMs"
   // the timeout follows the settings
   const t = session({ ...XP, localFirst: { ...XP.localFirst, localQueue: { hookTimeoutSec: 5 } } }, 3);
   assert.equal((await t.scout("k1")).hookTimeoutMs, 5000);
-  // D114 (PS-1 Q8): only a local placement gets the hooks (the actor stops cache warming for a hooked child): a cloud-placed spawn
-  // and the router's own children (an overseer's review, a fixer) on any model get none
+  // D114 (PS-1 Q8): only a local placement gets the hooks (the actor stops cache warming for a hooked child; a local model is never
+  // warmed), whatever the role: a cloud-placed spawn gets none; the router's own children (an overseer's review, a fixer) get them
+  // on a local member (D69: qwen reviews join the local queue) and none on the cloud
   const none = (r: Placed, what: string) => assert.deepEqual([r.model !== QWEN || what, r.beforeRequest, r.hookTimeoutMs], [true, undefined, undefined], what);
   provideSkills(s.h, ["tdd-implementation-planner", "code-reviewer"]);
   const review = accepted(await s.h.a.spawn({ name: "k2", task: card({ kind: "review" }) } as never)) as Placed;
@@ -103,7 +104,7 @@ test("XR-2 API 3: a local-first spawn gets the request hooks with hookTimeoutMs"
     const id = o.h.router.tickets.issue({ role, reviewId: "rv", member: model === QWEN ? "qwen-local" : "opus", model, effort: "high", cwd: "/work", childTools: [] });
     const r = accepted(await o.h.a.spawn({ name: `t-${role}`, task: { ticket: id } } as never)) as Placed;
     assert.equal(r.model, model, role);
-    assert.deepEqual([r.beforeRequest, r.hookTimeoutMs], [undefined, undefined], role);
+    assert.deepEqual([typeof r.beforeRequest, r.hookTimeoutMs], model === QWEN ? ["function", 600_000] : ["undefined", undefined], role);
   }
   // cloud-first at API 3: no hooks
   const cf = session({}, 3);

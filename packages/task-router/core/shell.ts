@@ -177,15 +177,15 @@ export function install(pi: PiLike, deps: Deps) {
   // restored by the actor (installLocal, `placed`).
   const placed = new Set<string>(), routed = createPolicy(pd);
   // XR-2 (spec §2.6): at API 3 a local-first session's local placements get the request hooks; below it (the degraded preview)
-  // none. D114 (PS-1 Q8): the actor stops cache warming for a hooked child, so a cloud placement and the router's own children
-  // (a ticket: an overseer's review, a fixer) get none.
-  const hooked = (name: string, model: string): boolean => profile.current() === "local-first" && api3Of(api()).level === 3
-    && tickets.owner(name) === undefined && byModel(settings.models, model)?.route === "local";
+  // none. D114 (PS-1 Q8): the actor stops cache warming for a hooked child and a local model is never warmed, so the hooks go to
+  // a local placement, whatever the role (the router's own children too: D69's qwen reviews), and never to a cloud one.
+  const hooked = (model: string): boolean => profile.current() === "local-first" && api3Of(api()).level === 3
+    && byModel(settings.models, model)?.route === "local";
   const policy: SpawnPolicy = async (args, caller) => {
     const r = await routed(args, caller);
     if ("reject" in r) return r;
     placed.add(args.name);
-    return hooked(args.name, r.model) ? { ...r, ...requestHooks(settings) } : r;
+    return hooked(r.model) ? { ...r, ...requestHooks(settings) } : r;
   };
   const failover = createFailover({ ...pd, log });
   const guards = createGuards(pd);

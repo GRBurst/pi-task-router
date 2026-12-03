@@ -1257,9 +1257,10 @@ with one notice per process ("task-router: local-first on the actor's spawn
 policy API 2 is a degraded preview: no child gating, budgets, breakers from
 results or contextFiles"): spawns are placed, without request hooks. At API 3
 a local placement's policy result carries the hooks, `hookTimeoutMs` =
-`localFirst.localQueue.hookTimeoutSec` × 1000; a cloud placement and the
-router's own children (an overseer's review, a fixer) get none, since the actor
-stops cache warming for a hooked child. Without Nix (`pi install`), a missing
+`localFirst.localQueue.hookTimeoutSec` × 1000, whatever its role (the router's
+own overseer reviews and fixers on a local member too); a cloud placement gets
+none, since the actor stops cache warming for a hooked child (a local model is
+never warmed). Without Nix (`pi install`), a missing
 actor is reported once at `session_start` ("task-router: needs
 pi-actor-subagents with the spawn-policy API (__subagentsApi_v1), which is
 not loaded; task-router routing is off …"): no `task_verdict`, no
