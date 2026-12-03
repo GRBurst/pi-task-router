@@ -460,3 +460,56 @@ test("REV-9 held", async () => {
     assert.deepEqual(reviews, [[1, "opus", "approve", null]]);
   } finally { delete g.__quotaWait_v1; }
 });
+// review rv-lf9 m6: T8's reruns are bounded: one per quota-wait episode (its `waitId`), and none for a spawn the actor refused (a
+// member at its dailyCap or without a slot: deterministic, an episode does not change it).
+function qwRig() {
+  const g = globalThis as { __quotaWait_v1?: unknown };
+  const fns = new Set<(e: unknown) => void>(), active: Record<string, unknown>[] = [];
+  g.__quotaWait_v1 = { version: 1, waits: () => [...active], subscribe(fn: (e: unknown) => void) { fns.add(fn); return () => void fns.delete(fn); } };
+  const h = harness({ apiExt: true, policyApi: 3, extra: { argv: ["--model"], settings: parseSettings({ profile: "local-first",
+    localFirst: { experimental: true }, experiments: { cloudOnlyShare: 0 } }, "0.4.0").settings } as never });
+  h.f.fire("session_start", { reason: "startup" }, { hasUI: true, ui: { notify: () => {}, setStatus: () => {} },
+    model: { provider: "anthropic", id: "claude-opus-5-5" }, sessionManager: { getSessionId: () => "s-x", getBranch: () => [] } });
+  const at = new Date(h.clock.t + 3_600_000).toISOString();
+  const w1 = { waitId: "w1", sessionId: "s-x", provider: "anthropic", model: "claude-opus-5-5", window: "5h", resetAt: at, wakeAt: at,
+    since: new Date(h.clock.t).toISOString(), role: "lead", mode: "hold" };
+  const end = () => { for (const f of [...fns]) f({ v: 1, ts: at, type: "end", sessionId: "s-x", provider: "anthropic", model: "claude-opus-5-5",
+    waitId: "w1", window: "5h", resetAt: at, waitedMs: 1000, rearms: 0, role: "lead", mode: "hold", outcome: "resumed" }); };
+  const spawns = () => h.a.apiSpawns.filter((x) => x.args.name.startsWith("ovs-"));
+  const run = () => h.router.overseer.run({ role: "merge", input: "review this", cwd: "/work", submit: verdictSubmit(), retryTransient: true,
+    choice: { reviewer: "opus", binding: true, fresh: true, orthogonal: false }, line: { class: "standard", reviewer: "opus" } });
+  const reviews = () => h.lines().filter((l) => l.event === "review").map((l) => [l.attempt, l.member, l.outcome, l.fallback ?? null]);
+  return { h, active, w1, end, spawns, run, reviews, close: () => { delete g.__quotaWait_v1; } };
+}
+
+test("REV-9 wait bounds", async () => {
+  // one rerun per episode: the rerun errs while the same wait is listed again → no second wait-out, the next step runs
+  const x = qwRig();
+  try {
+    let phase = 0, waitedAgain = false;
+    x.h.hooks.onSleep = () => {
+      const n = x.spawns().length;
+      if (phase === 0 && n === 1) { phase = 1; x.active.push(x.w1); x.h.a.emit({ type: "error", name: x.spawns()[0]!.args.name, reason: "Claude usage limit reached", ts: 0 }); }
+      else if (phase === 1 && n === 1) { phase = 2; x.active.length = 0; x.end(); }
+      else if (phase === 2 && n === 2) { phase = 3; x.active.push(x.w1); x.h.a.emit({ type: "error", name: x.spawns()[1]!.args.name, reason: "Claude usage limit reached", ts: 0 }); }
+      else if (phase === 3 && n === 2) { waitedAgain = true; x.active.length = 0; x.end(); }
+      else if (phase === 3 && n === 3) { phase = 4; void (x.spawns()[2]!.policy as { childTools: { execute(v: unknown): unknown }[] }).childTools[0]!.execute(VALID); }
+    };
+    const out = await x.run();
+    assert.equal(out.ok, true, JSON.stringify(out));
+    assert.equal(waitedAgain, false, "the same episode is waited out once");
+    assert.deepEqual(x.reviews(), [[1, "opus", "error", null], [2, "opus", "error", null], [3, "opus", "approve", "error"]]);
+  } finally { x.close(); }
+  // a spawn refusal during an episode: no wait-out, no rerun
+  const y = qwRig();
+  try {
+    y.active.push(y.w1);
+    y.h.a.control.spawnFail = "opus is at its dailyCap";
+    let recheck = 0;
+    y.h.hooks.onSleep = () => { if (y.h.sleeps.at(-1) === 60_000 && ++recheck === 3) { y.active.length = 0; y.end(); } };
+    const out = await y.run();
+    assert.deepEqual(out, { ok: false, outcome: "error", why: "opus is at its dailyCap" });
+    assert.equal(recheck, 0, "no wait-out");
+    assert.equal(y.h.a.apiSpawns.length, 2, "steps 1 and 2, no rerun");
+  } finally { y.close(); }
+});

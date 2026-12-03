@@ -1580,6 +1580,8 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   episode is not `fallback: transient`. No new line or key (the episode's `start`/`end` are T4's `quota` lines).
 - Review rv-lf9 M1 (D125, test "REV-9 held"): `OverseerDeps.waiting(name)` (the shell's T5 `waiting`, through `LocalDeps.waiting`);
   `attempt()`'s poll skips the deadline and the reminder while it lists the child, and takes that time off the clock (`held`).
+- Review rv-lf9 m6 (test "REV-9 wait bounds"): a step reruns once per episode (the run remembers the `waitId`s it waited out) and
+  never after a spawn the actor refused (an error with `why`: a dailyCap, no slot).
 
 #### LF9.T9 Docs `[x] done`
 - Files: `docs/task-router.md` (quota, the fallback, quota-wait as optional).
