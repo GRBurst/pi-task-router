@@ -27,7 +27,7 @@ import { composeGuards, toolsFor } from "./toolguard.ts";
 import type { Guard, SyncGuard } from "./toolguard.ts";
 import { resolveCwd, verifyT0 } from "./verify.ts";
 import type { FsPort } from "./verify.ts";
-import type { Counterfactual, Forced } from "./outcome.ts";
+import type { Counterfactual, Forced, RefuseIn, RefuseReason } from "./outcome.ts";
 import { triggerOf } from "./e0.ts";
 import type { E0Mode, E0bLevel } from "./e0.ts";
 import type { ChainEntry } from "./chainstore.ts";
@@ -89,6 +89,8 @@ export type E0Port = {
   /** `level`: the snapshot's draw for the unit, `assign(x, "E0b", u)`; it applies only to a triggered spawn (or a sticky chain). */
   chain(taskId: string, attemptOf: string | undefined): { u: string; root: string; level: E0bLevel; prior?: E0bLevel };
   record(e: ChainEntry): void;
+  /** MEAS-11 (D106): a spawn refused after its level applied writes a `refuse` line in its arm; the shell adds the main session's id. */
+  refuse(r: RefuseIn, level: E0bLevel): void;
 };
 
 /** The cause a cloud-only session (E0) gives for a refusal only its blank local members explain. */
@@ -156,11 +158,13 @@ async function counterfactual(d: PolicyDeps, x: { planned: string; forced: boole
  *  synchronous (AC3, RD5): the pick writes the child's entry before any other spawn or move can look, and it sweeps the
  *  ghosts, entries pi does not list whose reservation has ended (mi11; only with an API, whose listing is the evidence). */
 export type Selected = { member: Named; effort: ThinkingLevel; waitMs: number; why: string };
+/** A leg's selection: the member, or the errors and, for an unpinned leg, the selection's `none` (E0 v2: a `refuse` line's reason, D106). */
+export type LegResult = { ok: true; value: Selected } | { ok: false; errors: string[]; none?: string };
 export async function resolveLeg(d: PolicyDeps, x: {
   name: string; cands: Named[]; planned: Named; step: number; effort?: ThinkingLevel; pinned: boolean; failover: string[]; entry: ChildBase;
   /** A pinned start's rejection from its cause ("down", "no free slot after N s"); default: the explicit model's. */
   explain?: (cause: string) => string;
-}): Promise<Result<Selected>> {
+}): Promise<LegResult> {
   const t0 = d.now(), deadline = t0 + d.settings.queueMaxSec * 1000;
   for (;;) {
     const health = await Promise.all(x.cands.map((m) => (m.health ? d.probe(m.health) : Promise.resolve(undefined))));
@@ -182,7 +186,7 @@ export async function resolveLeg(d: PolicyDeps, x: {
     }
     if ("none" in p) {
       const cause = p.none === "no member up" ? "down" : `no free slot after ${d.settings.queueMaxSec} s`;
-      return { ok: false, errors: [!x.pinned ? `no member for this leg: ${p.none}`
+      return { ok: false, ...(!x.pinned && { none: p.none }), errors: [!x.pinned ? `no member for this leg: ${p.none}`
         : x.explain ? x.explain(cause) : `explicit model ${x.cands[0].model}: ${cause}; leave \`model\` unset to let the router choose`] };
     }
     await d.sleep(POLL_MS);
@@ -245,6 +249,9 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     const e0 = base.e0, ch = e0?.mode() === "v2" && f === undefined && args.model === undefined && e0.cloudFirst() ? e0.chain(args.name, card.attemptOf) : undefined;
     const ownKey = (m: AttemptState, src: AttemptState) => { const a = src.get(args.name); if (a) m.set(args.name, a); }; // D111: the spawn's own key
     const record = (e0b: E0bLevel | undefined) => ch && e0!.record({ v: 1, taskId: args.name, root: ch.root, ...(e0b ? { e0b } : {}) });
+    // D106: the refusal of a spawn whose level applied (its kind, importance and ability are the card's and the profile's: arm-invariant)
+    const refuse = (cf: Counterfactual, level: E0bLevel, reason: RefuseReason) => e0!.refuse({ taskId: args.name, card, importance,
+      ability: prof.value.ability ?? "write", reason, cf }, level);
     let sp: Result<SpawnPlan>, cfIn: Promise<Counterfactual> | undefined, onCf: ((cf: Counterfactual, c?: ChildBase) => void) | undefined;
     let e0Arm: E0bLevel | undefined; // the level applied before the selection (path C): the entry's arm
     let blocks: ReturnType<typeof skilled>;
@@ -261,7 +268,7 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
       cfIn = Promise.resolve(cf);
       if (cf.triggered) {
         ownKey(base.attempts, run.attempts); ownKey(shadow, asUsed.attempts); record("cloud-only");
-        if (!run.plan.ok) return reject(offErrors(run.plan.errors, E0B_OFF));
+        if (!run.plan.ok) { refuse(cf, "cloud-only", "no-plan"); return reject(offErrors(run.plan.errors, E0B_OFF)); }
         sp = run.plan; d = cloud; s = cloud.settings; e0Arm = "cloud-only";
       } else {
         ownKey(base.attempts, asUsed.attempts); ownKey(shadow, cfDry.attempts); record(ch.prior);
@@ -372,7 +379,15 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
       name: args.name, cands: st.pinned ? [M] : leg, planned: leg[0], step: plan.worker.step,
       effort: st.pinned ? st.effort : args.thinkingLevel, pinned: st.pinned, failover, entry,
     });
-    if (!to.ok) return reject(to.errors);
+    if (!to.ok) {
+      // MEAS-11: refused at the selection after the level applied (drawn cloud-only before it, or triggered and drawn as-used)
+      if (ch) {
+        const cf = await cfP, level = e0Arm ?? (cf.triggered && ch.level === "as-used" ? "as-used" : undefined);
+        onCf?.(cf);
+        if (level && to.none) refuse(cf, level, to.none === "no member up" ? "no-member-up" : "no-member-free");
+      }
+      return reject(to.errors);
+    }
     plan.reasons.push(to.value.why);
     await withCf();
     return result(to.value.member.model, to.value.effort);

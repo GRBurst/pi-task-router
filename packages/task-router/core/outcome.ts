@@ -94,6 +94,20 @@ export const spawnEvent = (i: { now: Date; taskId: string; card: Card; plan: Log
     ...(i.cf ? { planned: i.cf.planned, localUp: i.cf.localUp, triggered: i.cf.triggered } : {}),
     ...(i.forced ? { forced: true, forceSource: i.forced.source, routedModel: i.forced.routedModel, routedEffort: i.forced.routedEffort } : {}),
   });
+/** E0 v2 (D106, MEAS-11): why a spawn was refused after its E0b level applied: its cloud plan failed (`no-plan`), or the selection's
+ *  `none` (`select.ts`). `ENUMS_V2["refuse.reason"]`; the list only grows. */
+export const REFUSE_REASONS = ["no-plan", "no-member-up", "no-member-free"] as const;
+export type RefuseReason = (typeof REFUSE_REASONS)[number];
+/** What the policy knows of a refused E0b spawn: its card, the plan's importance and ability (both arm-invariant), the as-used plan's
+ *  counterfactual. The shell adds the main session's id and the time. */
+export type RefuseIn = { taskId: string; card: Card; importance: string; ability: string; attemptOf?: string; reason: RefuseReason; cf: Counterfactual;
+  estTokens?: number };
+/** The line of a spawn refused after its E0b level applied (D106): no child, so no worker fields and no child session; `sessionId`
+ *  is the main session's. `arms` are added by log.ts. */
+export const refuseEvent = (i: RefuseIn & { now: Date; sessionId: string }) =>
+  finish({ ...base("refuse", i.now, i.taskId), kind: i.card.kind, importance: i.importance, ability: i.ability, sessionId: i.sessionId,
+    attemptOf: i.attemptOf ?? i.card.attemptOf, reason: i.reason, planned: i.cf.planned, localUp: i.cf.localUp, triggered: i.cf.triggered,
+    estTokens: i.estTokens });
 /** A failover's line: the routes and, when known, the models on both (spec §6.4). */
 export const rerouteEvent = (i: { now: Date; taskId: string; from: string; to: string; reason: string; fromModel?: string; toModel?: string }) =>
   finish({ ...base("reroute", i.now, i.taskId), from: i.from, to: i.to, reason: i.reason, fromModel: i.fromModel, toModel: i.toModel });
@@ -174,7 +188,7 @@ export const planEvent = (i: PlanLogInput & { now: Date }) =>
     sessionId: i.sessionId });
 
 /** The events v2 added (local-first spec §2.4, LOG-2); a consumer reads the event list from here. */
-export const EVENTS_V2 = ["session", "profile", "node", "split", "crossing"] as const;
+export const EVENTS_V2 = ["session", "profile", "node", "split", "crossing", "refuse"] as const;
 /** The review line's `fallback` values (D86): `local-unavailable` = a local reviewer could not run, `transient` = the retries of a
  *  transient provider error ran out (REV-9). */
 export const FALLBACKS = ["budget", "error", "local-unavailable", "transient"] as const;
@@ -226,6 +240,7 @@ export const ENUMS_V2: Readonly<Record<string, readonly (string | number)[]>> = 
   "merge.tier": TIERS,
   "merge.actualTier": ACTUAL_TIERS,
   "merge.classBy": CLASS_BY,
+  "refuse.reason": REFUSE_REASONS,
 };
 /** The `ENUMS_V2` keys whose field is a `string[]` (review lf56 M3): its values apply per item. Append-only, like `ENUMS_V2`. */
 export const ARRAY_FIELDS_V2: readonly string[] = ["review.classBy", "merge.classBy"];

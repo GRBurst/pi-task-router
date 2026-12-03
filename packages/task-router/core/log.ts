@@ -1,5 +1,5 @@
 // Outcome log with verdict tracking: a task killed without a verdict is logged `unjudged`.
-import { checkEvent, correctiveEvent, crossingEvent, escalateEvent, forceEvent, gatebypassEvent, hintEvent, mergeEvent, nodeEvent, planEvent, splitEvent, rerouteEvent, reviewEvent, spawnEvent, spotcheckEvent, ticketSpawnEvent, verdictEvent } from "./outcome.ts";
+import { checkEvent, correctiveEvent, crossingEvent, escalateEvent, forceEvent, gatebypassEvent, hintEvent, mergeEvent, nodeEvent, planEvent, refuseEvent, splitEvent, rerouteEvent, reviewEvent, spawnEvent, spotcheckEvent, ticketSpawnEvent, verdictEvent } from "./outcome.ts";
 import type { CrossingInput, EscalateFields, HintStage, MergeInput, NodeLogInput, OutcomeEvent, PlanLogInput, SplitLogInput, ReviewInput, Verdict } from "./outcome.ts";
 import type { Trip } from "./local/tripwires.ts";
 
@@ -18,6 +18,8 @@ export function createOutcomeLog(d: OutcomeLogDeps) {
   const wa = (e: OutcomeEvent, unit: readonly string[] = []) => (d.armed?.() || !unit.length ? w(e, unit) : d.append({ ...e, arms: [...unit].sort() }));
   return {
     // E0 v2 (D98): `arms` (E0b's, a cloud-first spawn's) are written whatever `armed()` (a local-first session's)
+    /** E0 v2 (D106): a spawn refused after its E0b level applied; no child, so no open task. */
+    refuse(i: Omit<Parameters<typeof refuseEvent>[0], "now">, arms: readonly string[]) { wa(refuseEvent({ ...i, now: d.now() }), arms); },
     spawn(i: Omit<Parameters<typeof spawnEvent>[0], "now">, arms?: readonly string[]) {
       known.add(i.taskId); open.add(i.taskId); wa(spawnEvent({ ...i, now: d.now() }), arms);
     },

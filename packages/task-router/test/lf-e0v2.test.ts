@@ -274,3 +274,41 @@ test("MEAS-6 a triggered spawn carries arms [E0b=<its unit's level>]; an untrigg
     assert.deepEqual([line?.triggered, "arms" in line!], [true, false], name);
   }
 });
+
+// ---- T6c: a spawn refused after its E0b level applies leaves a `refuse` line in its arm (MEAS-11, D106) ----
+const CAPPED = { models: { haiku: { dailyCap: 0 }, sonnet: { dailyCap: 0 }, opus: { dailyCap: 0 } } }; // no cloud member is up
+const REFUSE_KEYS = ["v", "ts", "event", "taskId", "kind", "importance", "ability", "sessionId", "reason", "planned", "localUp", "triggered", "arms"];
+const refuses = (b: Begun) => b.h.lines().filter((l) => l.event === "refuse");
+const spawns = (b: Begun) => b.h.lines().filter((l) => l.event === "spawn");
+
+test("MEAS-11 a triggered spawn refused after its level applies writes one refuse line in its arm, and no spawn line", async () => {
+  // cloud-only (s = 1): the cloud plan's members are all capped, so the selection finds none up
+  const off = v2("s-r1", 1, CAPPED);
+  const r1 = await place(off, "r1", card());
+  assert.ok("reject" in r1.r && /no member for this leg: no member up/.test(String(r1.r.reject)), JSON.stringify(r1.r));
+  assert.deepEqual(spawns(off), []);
+  assert.deepEqual(refuses(off), [{ v: 2, ts: "2026-10-02T12:00:00.000Z", event: "refuse", taskId: "r1", kind: "implement", importance: "normal",
+    ability: "write", sessionId: "s-r1", reason: "no-member-up", planned: "qwen-local", localUp: true, triggered: true, arms: ["E0b=cloud-only"] }]);
+  assert.deepEqual(Object.keys(refuses(off)[0]!).sort(), [...REFUSE_KEYS].sort());
+  // as-used (s = 0.5, a unit drawn as-used): the local member is up but busy (its /slots says 503) and every cloud member capped: the
+  // as-used selection waits out queueMaxSec and finds no member free
+  const busy = { health: { health: 200, slots: 503 } };
+  const half = v2("s-r2", 0.5, CAPPED, busy), x = half.h.router.arms.snapshot()!;
+  let k = 0;
+  while (assign(x, "E0b", `s-r2:u${k}`) !== "as-used") k++;
+  const u = await place(half, `u${k}`, card());
+  assert.ok("reject" in u.r && /no member free/.test(String(u.r.reject)), JSON.stringify(u.r));
+  assert.deepEqual(spawns(half), []);
+  assert.deepEqual(refuses(half).map((l) => [l.taskId, l.reason, l.triggered, l.localUp, l.arms]), [[`u${k}`, "no-member-free", true, true, ["E0b=as-used"]]]);
+  // no applied level, no line: the same refusals at s = 0 (E0 off), and an untriggered spawn (the local member down) at s = 1
+  for (const [name, b] of [["s = 0", v2("s-r3", 0, CAPPED, busy)], ["untriggered", v2("s-r4", 1, CAPPED, { health: { health: 0, slots: 200 } })]] as const) {
+    const r = await place(b, "n1", card());
+    assert.ok("reject" in r.r, name);
+    assert.deepEqual([spawns(b), refuses(b)], [[], []], name);
+  }
+  // a v1 session (0.4.0) refuses as R3A left it: no line (lf-e0 › "MEAS-4 a triggered spawn refused at the selection writes no spawn line")
+  const v1 = begin("s-r5", { settings: share(1, CAPPED), routerVersion: "0.4.0" });
+  provideSkills(v1.h, SKILLS);
+  assert.ok("reject" in (await place(v1, "n1", card())).r);
+  assert.deepEqual([spawns(v1), refuses(v1)], [[], []]);
+});

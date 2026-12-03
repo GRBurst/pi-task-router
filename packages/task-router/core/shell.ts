@@ -153,6 +153,7 @@ export function install(pi: PiLike, deps: Deps) {
     // E0 v2 (D94, D109): the session's design, a spawn's chain (its unit on the main session's id, its root, the level its chain drew)
     // and the level the session's snapshot draws for the unit (D61's draw, its weights from the share)
     e0: { mode: () => e0mode, cloudFirst: () => profile.current() === "cloud-first", record: (e) => chains.put(e),
+      refuse: (r, level) => log.refuse({ ...r, sessionId: mainSid ?? "" }, [`E0b=${level}`]),
       chain: (taskId, attemptOf) => {
         const u = e0Unit(mainSid ?? "", taskId, attemptOf, chains), prior = attemptOf !== undefined ? chains.get(attemptOf)?.e0b : undefined;
         return { u, root: rootOf(taskId, attemptOf, chains), level: assign(arms.snapshot() ?? settings.experiments, "E0b", u) as E0bLevel,

@@ -2,14 +2,14 @@
 // log's closed sets from. Each later builder task adds its builder to `LINES` and its event to `EVENTS_V2`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ARRAY_FIELDS_V2, ENUMS_V2, EVENTS_V2, FALLBACKS, SCHEMA_VERSION, profileEvent, sessionEvent } from "../core/outcome.ts";
+import { ARRAY_FIELDS_V2, ENUMS_V2, EVENTS_V2, FALLBACKS, REFUSE_REASONS, SCHEMA_VERSION, profileEvent, refuseEvent, sessionEvent } from "../core/outcome.ts";
 import { TRIPS } from "../core/local/tripwires.ts";
 import { ROLES } from "../core/local/overseer.ts";
 import { REASONS } from "../core/local/merge.ts";
 import { TRIGGERS } from "../core/local/plan.ts";
 import { PLAN_TYPE } from "../core/local/plans.ts";
 import { BRANCH_TYPE } from "../core/local/branches.ts";
-import { harness } from "./harness.ts";
+import { card, harness } from "./harness.ts";
 import { seeded } from "./rand.ts";
 import { textFree } from "./text-free.ts";
 
@@ -32,6 +32,13 @@ const LINES: Array<(rnd: Rnd) => Record<string, unknown>> = [
     ...stray(rnd), now: NOW, sessionId: `s-${rnd(1e6).toString(16)}`, from: one(rnd, ["cloud-first", "local-first", "local-mode"] as const),
     to: one(rnd, ["cloud-first", "local-first"] as const), by: one(rnd, ["settings", "command"] as const),
   }),
+  // LF20.T6c (E0 v2, D106): a spawn refused after its E0b level applies
+  (rnd) => refuseEvent({
+    ...stray(rnd), now: NOW, taskId: `t-${rnd(1e6).toString(16)}`, card: card({ kind: one(rnd, ["implement", "mechanical", "scout"]) }),
+    importance: one(rnd, ["normal", "high", "critical"]), ability: one(rnd, ["write", "read"]), sessionId: `s-${rnd(1e6).toString(16)}`,
+    ...(rnd(2) ? { attemptOf: `t-${rnd(1e6).toString(16)}` } : {}), reason: one(rnd, REFUSE_REASONS),
+    cf: one(rnd, [{ planned: "qwen-local", localUp: true, triggered: true }, { planned: "sonnet", triggered: false }]),
+  } as never),
 ];
 
 test("LOG-2", () => {
@@ -204,4 +211,16 @@ test("review fields: sessionId on the gate's lines", async () => {
   const lines = m.h.lines().filter((l) => ["review", "merge", "gatebypass"].includes(l.event as string));
   assert.deepEqual([...new Set(lines.map((l) => l.event))].sort(), ["gatebypass", "merge", "review"]);
   for (const l of lines) assert.equal(l.sessionId, "s-main", JSON.stringify(l));
+});
+
+// LF20.T6c (E0 v2, D106, MEAS-11): the refuse line of a spawn refused after its E0b level applies: the card's kind, the plan's importance
+// and ability, the main session's id, the reason from `ENUMS_V2["refuse.reason"]`, the counterfactual; no child, so no worker fields.
+test("refuse", () => {
+  assert.deepEqual(refuseEvent({ now: NOW, taskId: "t1", card: card({ attemptOf: "t0" }), importance: "high", ability: "write", sessionId: "s-main",
+    reason: "no-member-up", cf: { planned: "qwen-local", localUp: true, triggered: true }, ...stray(seeded(2)) } as never),
+  { v: SCHEMA_VERSION, ts: NOW.toISOString(), event: "refuse", taskId: "t1", kind: "implement", importance: "high", ability: "write",
+    sessionId: "s-main", attemptOf: "t0", reason: "no-member-up", planned: "qwen-local", localUp: true, triggered: true });
+  assert.ok((EVENTS_V2 as readonly string[]).includes("refuse"));
+  assert.deepEqual(ENUMS_V2["refuse.reason"], ["no-plan", "no-member-up", "no-member-free"]);
+  assert.deepEqual(REFUSE_REASONS, ENUMS_V2["refuse.reason"]);
 });
