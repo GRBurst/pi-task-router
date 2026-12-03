@@ -18,11 +18,15 @@ export interface Batch { leaves: string[]; lines: number; base: string; head: st
 /** CON-9: an inert leaf, or a small one of any class but elevated. */
 export const batchable = (l: BatchLeaf): boolean => l.cls !== "elevated" && (l.cls === "inert" || l.actual === "small");
 
+/** Whether `leaf` is batched (its review deferred to its batch's), whatever the parent's batches: batchable and within the cap.
+ *  rv-lf8 m4: the gate decides once, before its merge, and the op after it agrees by construction. */
+export const joins = (l: BatchLeaf, cap: number): boolean => batchable(l) && l.lines <= cap;
+
 const close = (b: readonly Batch[]): Batch[] => b.map((x) => (x.closed ? x : { ...x, closed: true }));
 
 /** The parent's batches after `leaf` merged into it, and whether the leaf is batched (its review deferred to the batch's). */
 export function select(batches: readonly Batch[], leaf: BatchLeaf, cap: number): { batches: Batch[]; batched: boolean } {
-  if (!batchable(leaf) || leaf.lines > cap) return { batches: close(batches), batched: false };
+  if (!joins(leaf, cap)) return { batches: close(batches), batched: false };
   const open = batches.at(-1);
   if (open && !open.closed && open.head === leaf.base && open.lines + leaf.lines <= cap) {
     return { batches: [...batches.slice(0, -1), { ...open, leaves: [...open.leaves, leaf.id], lines: open.lines + leaf.lines, head: leaf.head }], batched: true };

@@ -2,7 +2,7 @@
 // merge into it with their checks only and are reviewed together, up to the cap, before the parent merges up; elevated never.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BATCH_CAP, batchable, select, type Batch, type BatchLeaf } from "../core/local/batch.ts";
+import { BATCH_CAP, batchable, joins, select, type Batch, type BatchLeaf } from "../core/local/batch.ts";
 import type { Arms } from "../core/strategy/types.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -81,6 +81,8 @@ test("select: property: no batch above the cap, no elevated or standard-size lea
     }
     assert.ok(r.batches.slice(0, -1).every((b) => b.closed));
     leaves.forEach((l, i) => assert.equal(r.batched[i], batchable(l) && l.lines <= BATCH_CAP));
+    // rv-lf8 m4: the decision is the leaf's and the cap's alone (`joins`): the gate decides once, before its merge, no tree read
+    leaves.forEach((l, i) => assert.equal(r.batched[i], joins(l, BATCH_CAP)));
     assert.equal(r.batches.flatMap((b) => b.leaves).length, r.batched.filter(Boolean).length);
   }
 });

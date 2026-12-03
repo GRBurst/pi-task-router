@@ -30,7 +30,7 @@ import { createContacts, type ContactRecord } from "./contacts.ts";
 import { linesOf, withoutSplits } from "./size.ts";
 import { cutBytes, fileHunks, overCapInput } from "./overcap.ts";
 import { spotInput, type SpotUnit } from "./spot.ts";
-import { BATCH_CAP, select, type Batch, type BatchLeaf } from "./batch.ts";
+import { BATCH_CAP, joins, type Batch, type BatchLeaf } from "./batch.ts";
 
 export const REASONS = ["main-branch", "dirty", "behind", "fixer-running", "abandoned", "blocked", "size", "scope",
   "check", "main-dirty", "plan-changed", "no-worktree", "review-unavailable", "aborted", "git"] as const;
@@ -544,7 +544,7 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     // (no review here: its batch's review runs before the parent merges up)
     if (arms.E4 === "on" && !self!.split && self!.parent !== undefined && target.parent?.id === self!.parent) {
       batchLeaf = { id: self!.id, cls: c.cls, actual: actualTier, lines: z.lines, base: target.sha, head: commit };
-      batched = select(target.parent.batches ?? [], batchLeaf, BATCH_CAP).batched;
+      batched = joins(batchLeaf, BATCH_CAP); // rv-lf8 m4: decided once, the leaf's and the cap's alone (the op after the merge agrees)
     }
     // CON-9: a parent's batches not reviewed yet, one review each, before its own review and its merge up
     for (const b of (self!.batches ?? []).filter((x) => !x.reviewed)) {
@@ -667,8 +667,10 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   let detail = `merged ${branch} into ${target.name} at ${commit.slice(0, 7)}${adv.push}`;
   const pushed = adv.pushed;
   // CON-9: the leaf joins its parent's batch, or closes the open one; batched, the parent reviews it before it merges up
-  if (batchLeaf && p.nodes!.tree.apply({ op: "batch", node: target.parent!.id, leaf: batchLeaf, cap: BATCH_CAP }) === undefined && batched) {
-    detail += `; its review is batched (CON-9): one review of the batch runs before ${target.name} merges up`;
+  const unbatched = batchLeaf && p.nodes!.tree.apply({ op: "batch", node: target.parent!.id, leaf: batchLeaf, cap: BATCH_CAP });
+  if (batched) {
+    detail += unbatched === undefined ? `; its review is batched (CON-9): one review of the batch runs before ${target.name} merges up`
+      : `; its review was deferred to a batch the tree did not record (${unbatched}): ask for a review of ${commit.slice(0, 7)}`;
   }
   // TREE-11: the node is merged (its parent counts it), one op and one `node` line
   const node = p.nodes && nodeOfBranch(p.nodes.tree.tree(), branch);
