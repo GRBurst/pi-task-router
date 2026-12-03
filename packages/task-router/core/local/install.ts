@@ -584,8 +584,9 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     if (x.plans) guardPlans();
     if (x.mergeGate) watchMain();
     if (hints) hk("turn_end", hintTurn);
-    // LOC-5 d (LF12.T8): local-first only (NR-7: the legacy local mode's hooks are pinned): once, while the hints are on
-    if (d.nodes && !usageAttached && on("hints")) { usageAttached = true; hk("message_end", usageHint); }
+    // LOC-5 d (LF12.T8): local-first only (NR-7: the legacy local mode's hooks are pinned, even with localFirst.experimental on): once,
+    // while the hints are on; a switch to local-first attaches again
+    if (d.nodes?.localFirst() && !usageAttached && on("hints")) { usageAttached = true; hk("message_end", usageHint); }
   };
   attach();
   return handle;

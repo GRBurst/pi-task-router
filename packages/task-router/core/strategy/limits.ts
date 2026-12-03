@@ -1,6 +1,7 @@
 // A package child's thinking and the context values (local-first spec LOC-2, LOC-3, LOC-5; design §5.7; plan LF12): pure parts of
 // the strategy, composed in `local-first.ts` (NR-6). `child`: E12's effort and, within `medium`, E13's budget; `context`: the
 // hint, fold and breaker values (E14c, E14m, E14f, E14b). No I/O.
+import type { RouterSettings } from "../types.ts";
 import type { Strategy } from "./types.ts";
 
 /** `64k` → 65536: a factor level's `<n>k` is n × 1024 tokens (E13's `16k` is the payload's 16384); anything else → none. */
@@ -18,7 +19,7 @@ export const child: Strategy["child"] = (a) => {
 };
 
 /** The settings' context values (`localFirst.context`): the levels' defaults when no E14 factor is drawn. */
-export type ContextBase = { childSoftTokens: number; mainSoftTokens: number; mainFoldTokens: number; uncachedBreakerTokens: number };
+export type ContextBase = RouterSettings["localFirst"]["context"];
 
 /** LOC-5: E14c (children's soft hint), E14m (the main's), E14f (the main's fold point), E14b (the uncached breaker) from the session's
  *  arms; a factor that is not drawn, or a level that is no `<n>k`, leaves the settings' value. */

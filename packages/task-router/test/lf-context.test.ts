@@ -10,8 +10,9 @@ import { card, harness } from "./harness.ts";
 import { rig } from "./pkg-rig.ts";
 
 const K = 1024;
-const SOFT64 = "Context is above 64k tokens. Fold finished work or hand off with a task card.";
-const SOFT32 = "Context is above 32k tokens. Fold finished work or hand off with a task card.";
+// a package child's text (rv-lf12 N8): it has no task card to hand off with and its fold is the main's to name; it wraps up
+const SOFT64 = "Context is above 64k tokens. Wrap this package up: commit what passes and report what is left to the main.";
+const SOFT32 = "Context is above 32k tokens. Wrap this package up: commit what passes and report what is left to the main.";
 /** One factor forced to its second level (weights [0, 1]). */
 const second = (id: string) => ({ experiments: { cloudOnlyShare: 0, factors: { [id]: { enabled: true, weights: [0, 1] } } } });
 
@@ -341,6 +342,13 @@ test("LOC-5 uncached (main): E14b = 32k moves the value; a cloud model, a user m
   h.f.fire("tool_call", { toolName: "read", toolCallId: "a", input: { path: "a" } }, ctx);
   const out = h.f.fire("tool_result", { toolName: "read", toolCallId: "a", input: { path: "a" }, content: [{ type: "text", text: "ok" }], isError: false }, ctx).find((x) => x !== undefined);
   assert.equal(out, undefined, "legacy local mode: the breaker is local-first's");
+});
+
+test("LOC-5 uncached (main): the legacy local mode, even with localFirst.experimental on, registers no message_end hook (NR-7; rv-lf12 N3)", async () => {
+  const h = harness({ apiExt: true, policyApi: 3, settings: { mode: "local", localFirst: { experimental: true } } as never });
+  const ctx = { sessionManager: { getSessionId: () => "s-legacy" }, cwd: "/work", getContextUsage: () => ({ tokens: 1000, percent: 1 }), hasUI: true, ui: { setStatus: () => {}, notify: () => {} } };
+  h.f.fire("session_start", { reason: "startup" }, ctx);
+  assert.equal(h.f.hookNames().filter((n) => n === "message_end").length, 0);
 });
 
 test("LOC-5 uncached (main): a session that starts cloud-first and switches to local-first gets the hook at the switch, once", async () => {

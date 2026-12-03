@@ -5,13 +5,13 @@
 // throws (it runs on the actor's event path). Its own file, not `childtrips.ts`: LF8.T7 extends that one in parallel (decision lf12).
 import type { SubagentsApiV1 } from "../api.ts";
 import type { createOutcomeLog } from "../log.ts";
-import type { HintSettings, RouterSettings } from "../types.ts";
-import { block, HINT_TEXT } from "./hints.ts";
+import type { HintSettings } from "../types.ts";
+import { block, childSoftText } from "./hints.ts";
 import { contextSoft } from "./tripwires.ts";
 
 export type ChildContext = { turn(child: string): void; forget(child: string): void };
 /** `limit`: the soft value now (E14c, the strategy's `context(arms).childSoft`); `on`: the hints are on and the session local-first. */
-export function createChildContext(d: { hints: HintSettings; plans: RouterSettings["plans"]; api(): SubagentsApiV1 | undefined;
+export function createChildContext(d: { hints: HintSettings; api(): SubagentsApiV1 | undefined;
   log: Pick<ReturnType<typeof createOutcomeLog>, "hint">; limit(): number; on(): boolean }): ChildContext {
   const state = new Map<string, { armed: boolean; n: number }>();
   return {
@@ -25,7 +25,7 @@ export function createChildContext(d: { hints: HintSettings; plans: RouterSettin
         state.set(child, st);
         if (!r.fire) return;
         st.n += 1;
-        void d.api()?.send(child, block("context-soft", st.n, HINT_TEXT["context-soft"](h, d.plans)), "router")?.catch?.(() => undefined);
+        void d.api()?.send(child, block("context-soft", st.n, childSoftText(d.limit())), "router")?.catch?.(() => undefined);
         d.log.hint(child, "context-soft", "hint", st.n);
       } catch { /* a hint is advisory */ }
     },

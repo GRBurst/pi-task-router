@@ -154,7 +154,7 @@ export function install(pi: PiLike, deps: Deps) {
   // A routed child's tripwires (design §3.1.3): the policy composes their guard in local mode with hints on.
   const childTrips = createChildTrips({ settings, api, log });
   // LOC-5 a (LF12.T5): a package child's soft context hint at E14c, from its `contextTokens` at each of its turns
-  const childContext = createChildContext({ hints: settings.hints, plans: settings.plans, api, log, limit: () => strategy.context(armMap()).childSoft,
+  const childContext = createChildContext({ hints: settings.hints, api, log, limit: () => strategy.context(armMap()).childSoft,
     on: () => profile.current() === "local-first" && componentOn(settings, "hints", true) });
   const children = new Map<string, Child>();
   const hex = (bytes: number): string => randomBytes(bytes).toString("hex");

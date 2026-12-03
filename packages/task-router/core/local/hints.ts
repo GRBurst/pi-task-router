@@ -64,6 +64,11 @@ export function createHintEngine(h: HintSettings, p: RouterSettings["plans"]): {
   };
 }
 
+/** LOC-5 a (local-first, rv-lf12 N8): a package child's soft hint at E14c's value: the child has no task card to hand off with, and its
+ *  fold is not the router's to name. */
+export const childSoftText = (tokens: number): string =>
+  `Context is above ${kLabel(tokens)}k tokens. Wrap this package up: commit what passes and report what is left to the main.`;
+
 /** LOC-5 b (local-first): the soft hint of a local-first main at E14m's value. It names no fold: the main folds only where the router
  *  says (`context-fold`, LOC-5 c). */
 export const mainSoftText = (tokens: number): string =>
