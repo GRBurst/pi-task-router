@@ -1271,10 +1271,22 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   does not hold writes nothing and returns the tree's problem. `NodeDeps.log` gains `contact` (the shell adds the main session's id,
   as on the node and split lines); `createOutcomeLog` gains `contact` and `ladder`; `install` returns `contacts`.
 
-#### LF8.T3 Leaf rounds, diff-only re-review (CON-1) `[ ] todo`
+#### LF8.T3 Leaf rounds, diff-only re-review (CON-1) `[x] done`
 - Files: `core/local/merge.ts`, `core/local/overseer.ts`; test `lf-contacts` (new) "CON-1".
 - RED: overseer rig: round 1 `revise`, the child commits, round 2 → the payload's diff = `last-reviewed..commit` only; after `points.rounds` (2) rejections → the ladder (not today's fixer).
 - GREEN: the last reviewed commit per node (tree op `contact` carries it).
+- As built: the review contact (CON-2) is recorded by the gate for a local-first node: `kind: review`, `shape: bounded`, the
+  class and the session's drawn tier, `round` = the branch record's rejections + 1, `durationMs` (`MergePorts.now`), the review
+  id and `commit` on a verdict; a failed review (timeout, invalid, error; an Esc = `error`) is a contact too, named by its last
+  attempt (`RunArgs.onAttempt`, told each attempt's member and model; `RunResult` unchanged), and carries no commit. The tree op
+  `contact` gains `commit?`, `Node` gains `reviewed?` (set by it). A re-review reads `reviewed..commit` (numstat, diff, risky
+  paths; one "Re-review (round n)" line) while `reviewed` is an ancestor of the commit (a rebase: the whole diff again); its
+  review line has `rereview: true` (decision: `rereview` marks the diff-only re-review; MQ-2 adds the rebase case); its
+  over-cap by the delta's size. decision: with the ladder port (`MergePorts.ladder`) a local-first node has no gate fixer:
+  `revise` until `points(n, arms).rounds` rejections, then `ladder({node, reason: "check", failure: the findings, reviewId,
+  commit})`, whose `detail` the `revise` answer carries; `reason: check` (spec §2.4's list has no `review`: a rejected review is
+  the failed gate check). Without the port (until LF8.T8 wires it) today's fixer path stays. E10 is read from the session's
+  arms map (its `package` unit's draw is LF17.T2's; absent → 2).
 
 #### LF8.T4 Review points (CON-3) `[x] done`
 - Files: `core/strategy/points.ts` (new), `core/strategy/local-first.ts`; test `lf-contacts` "CON-3".

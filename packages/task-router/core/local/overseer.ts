@@ -88,7 +88,9 @@ export type RunArgs<T> = { role: RunRole; input: string; cwd?: string; worktree?
   /** The review's own arms (LF14.T1, E3): on each of its review lines, with the session's. */
   arms?: readonly string[];
   /** Local-first (REV-9): an attempt ended by a transient provider error is retried on its member after a backoff. */
-  retryTransient?: boolean };
+  retryTransient?: boolean;
+  /** CON-2 (LF8.T3): told the member and model of each attempt as it starts (a failed run's contact names its last). */
+  onAttempt?(a: { member: string; model: string }): void };
 export type OverseerDeps = {
   api(): SubagentsApiV1 | undefined; settings: RouterSettings; tickets: Tickets;
   /** The router's own spawn policy is registered (review F1): without it a ticket reaches no one, so nothing is spawned. */
@@ -341,6 +343,7 @@ export function createOverseer(d: OverseerDeps) {
           d.append(BUDGET_TYPE, { opusUsed: d.budget.opusUsed, steerUsed: d.budget.steerUsed });
         };
         const reviewId = `rv-${d.hex(4)}`, t0 = d.now();
+        r.onAttempt?.({ member: p.member, model });
         const o = await attempt(a, r, no, p.member, model, p.effort, reviewId, charge).finally(unhold);
         // The line's outcome: a verdict's approval (V2), else how the attempt ended; an aborted attempt is an `error`.
         const v = o.kind === "ok" && r.submit.name === "submit_verdict" ? o.value as Verdict : undefined;

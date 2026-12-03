@@ -6,8 +6,9 @@ import type { ContactInput } from "../outcome.ts";
 import type { ContactKind } from "../strategy/types.ts";
 import type { TreeStore } from "./treestore.ts";
 
-/** A contact as its caller knows it; the log adds the time and the main session's id. */
-export type ContactRecord = Omit<ContactInput, "now" | "sessionId">;
+/** A contact as its caller knows it; the log adds the time and the main session's id. `commit`: the commit a review contact
+ *  judged (CON-1), carried by the tree op into `node.reviewed`, never on the line. */
+export type ContactRecord = Omit<ContactInput, "now" | "sessionId"> & { commit?: string };
 export type ContactLog = { contact(i: Omit<ContactInput, "now">): void };
 export type Contacts = {
   /** Counts the contact on its node and writes its line; on a node the tree does not hold, neither (the problem is returned). */
@@ -19,8 +20,9 @@ export type Contacts = {
 export function createContacts(tree: Pick<TreeStore, "tree" | "apply">, log: ContactLog): Contacts {
   return {
     record(c) {
-      const problem = tree.apply({ op: "contact", node: c.node, kind: c.kind });
-      if (problem === undefined) log.contact(c);
+      const { commit, ...line } = c;
+      const problem = tree.apply({ op: "contact", node: c.node, kind: c.kind, ...(commit !== undefined && { commit }) });
+      if (problem === undefined) log.contact(line);
       return problem;
     },
     count: (node, kind) => (Object.hasOwn(tree.tree().nodes, node) ? tree.tree().nodes[node]!.contacts[kind] ?? 0 : 0),

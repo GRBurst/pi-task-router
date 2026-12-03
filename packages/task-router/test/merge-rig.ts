@@ -63,6 +63,7 @@ export function mergeRig(o: { settings?: Record<string, unknown> } = {}) {
       reviews.push(a as RunArgs<unknown>);
       hooks.review?.(a as RunArgs<unknown>);
       const v = verdicts.shift() ?? APPROVE;
+      a.onAttempt?.({ member: "opus", model: "anthropic/claude-opus-5-5" });
       return v === "fail" ? { ok: false, outcome: "error" } : { ok: true, value: v as T, reviewId: `rv-${reviews.length}`, member: "opus", model: "anthropic/claude-opus-5-5" };
     },
   };

@@ -4,7 +4,7 @@
 import { basename } from "node:path";
 import type { Runner } from "../gate.ts";
 import type { Card, RouterSettings } from "../types.ts";
-import type { MergeInput, ReviewFields } from "../outcome.ts";
+import type { LadderReason, MergeInput, ReviewFields } from "../outcome.ts";
 import type { Arms, Classification, ReviewerChoice, ReviewerName } from "../strategy/types.ts";
 import { armsToLines } from "../strategy/arms.ts";
 import { strength } from "../strategy/local-first.ts";
@@ -26,6 +26,7 @@ import { mergedUnits, type PlanStore } from "./plans.ts";
 import type { NodeDeps, RouterTool } from "./branchtool.ts";
 import { contractOf, nodeLine, nodeOf, nodeOfBranch, openChildren, parentOf, refFormatOk, type Node, type Tree } from "./tree.ts";
 import { isSplitFile } from "./split.ts";
+import { createContacts, type ContactRecord } from "./contacts.ts";
 import { linesOf, withoutSplits } from "./size.ts";
 import { cutBytes, fileHunks, overCapInput } from "./overcap.ts";
 
@@ -117,7 +118,9 @@ export function createApprovals(append: (customType: string, data: unknown) => v
 
 // ── step 8: the review input (S27) ──
 export type ReviewFacts = { goal?: string; summary?: string; checks: CheckRun[]; red: Red; risky: string[]; invariants?: string;
-  stat: Stat; base: string; commit: string; diff: string; maxLines: number };
+  stat: Stat; base: string; commit: string; diff: string; maxLines: number;
+  /** CON-1: a re-review's round; its `base` is the last reviewed commit and its stat and diff are the changes since. */
+  round?: number };
 const none = (x: string | undefined): string => (x === undefined || x.trim() === "" ? "none" : x);
 /** What the merge overseer reads (S27): the router renders it; no file bodies beyond the diff. */
 const checkLines = (checks: readonly CheckRun[]): string[] =>
@@ -129,6 +132,7 @@ export const reviewInput = (x: ReviewFacts): string => [
   `Red run at base: ${RED_TEXT[x.red]}`,
   `Risky paths: ${x.risky.length ? x.risky.map(quotePath).join(", ") : "none"}`,
   `Invariants: ${none(x.invariants)}`,
+  ...(x.round !== undefined ? [`Re-review (round ${x.round}): ${x.base} was reviewed already; the numstat and the diff are the changes since`] : []),
   "Numstat:",
   ...x.stat.map((f) => `${f.added}\t${f.deleted}\t${quotePath(f.path)}`),
   `Diff ${x.base}..${x.commit} (≤ ${x.maxLines} lines):`,
@@ -204,7 +208,15 @@ export type MergePorts = {
   nodes?: Pick<NodeDeps, "tree" | "log" | "strategy" | "arms" | "reviewArms">;
   /** The policy file's reader (local-first, CLS-2): `policyGit` over the runner `git` is built on; absent: the class fails closed. */
   policy?: PolicyGit;
+  /** CON-1, CON-4 (LF8.T3): a local-first node whose review rounds are used up enters the escalation ladder; its `detail` is the
+   *  merge's answer. Absent: today's fixer path. */
+  ladder?: LadderPort;
+  /** The clock of a review contact's `durationMs` (CON-2); absent: `Date.now`. */
+  now?(): number;
 };
+/** What the ladder is entered with (CON-4): the node, why, and the failure the next step works from. */
+export type LadderEntry = { node: string; reason: LadderReason; failure: string; reviewId?: string; commit?: string };
+export type LadderPort = (x: LadderEntry) => Promise<{ detail: string }>;
 /** Where a merge goes (TREE-7 a): the parent node's branch and tip (`parent`), else the main branch. */
 export type Target = { name: string; sha: string; parent?: Node };
 /** TREE-7 a: the target of a merge of `branch`: its node's parent node (its branch's tip in `repo`); the root, a nodeless
@@ -490,6 +502,7 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   if (p.signal?.aborted) return aborted(commit);
   // ── local-first (LF6.T8): the class, after the checks (CLS-3); the reviewer by the class and the diff's actual tier (REV-1) ──
   let choice: ReviewerChoice | undefined, line: ReviewFields | undefined, drawn: Arms = {};
+  let counted: Pick<ContactRecord, "class" | "tier"> | undefined; // a local-first review's contact (CON-2): the class and drawn tier
   if (lf) {
     const lfs = p.nodes!.strategy, arms = p.nodes!.arms(), c = await classOf(p, repo, main.sha, st, g.extraChecks.length > 0);
     const actualTier = lfs.tierOfLines(z.lines), tier = lfs.sessionTier(arms);
@@ -499,6 +512,7 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     drawn = p.nodes!.reviewArms(`${self?.id ?? branch}:${commit}`);
     choice = lfs.reviewer({ cls: c.cls, actual: actualTier, inertLike: c.inertLike, review: drawn });
     Object.assign(seen, { class: c.cls, classBy: c.why, tier, actualTier, node: self!.id });
+    counted = { class: c.cls, tier };
     line = { class: c.cls, classBy: c.why, tier, actualTier, ...(choice.reviewer !== "none" && { reviewer: choice.reviewer }), binding: choice.binding };
     // REV-3 (LF6.T10; decision lf56-fix, review m1): elevated = Opus plus an orthogonal check, before any ticket: a configured
     // extra check (they all passed: a failing one refused at step 5) or a red run that failed at the target (design §5.4 lists
@@ -519,26 +533,43 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     // ── 8 review: the merge overseer in the main checkout, the worktree by its absolute path (LD14) ──
     // review lf56 m7: local-first budgets the diff from its own numstat (every file, the split files too), so it is never cut
     // below `over`; the legacy gate from mergeGate.maxDiffLines/maxDiffFiles (what its size gate lets through)
+    // CON-1 (LF8.T3): a local-first node's round is its rejections + 1; a re-review reads only the changes since the node's last
+    // reviewed commit (`node.reviewed`), while that is an ancestor of this commit (a rebase: the whole diff again)
+    const round = (rec?.rejections ?? 0) + 1, last = lf ? self!.reviewed : undefined;
+    const since = last !== undefined && last !== commit && await git.isAncestor(repo, last, commit) ? last : undefined;
+    const from = since ?? target.sha, dst = since === undefined ? st : await git.numstat(repo, since, commit);
+    if (dst === undefined) return gitError(`cannot diff ${since}...${commit}`, commit);
     const globs = riskGlobsOf(s), paths = st.map((f) => f.path);
-    const budget = diffBudget(lf ? { maxDiffLines: linesOf(st), maxDiffFiles: st.length } : g);
+    const budget = diffBudget(lf ? { maxDiffLines: linesOf(dst), maxDiffFiles: dst.length } : g);
     // SIZE-8 (local-first): above `large` is an over-cap review of the whole diff's riskiest hunks (a cut diff, which the
     // numstat's budget should never give, too)
-    let overCap = lf && p.nodes!.strategy.tierOfLines(z.lines) === "over";
-    let diff = overCap ? "" : await git.diff(repo, target.sha, commit, budget); // TREE-7 c: the diff against the target
+    let overCap = lf && p.nodes!.strategy.tierOfLines(since === undefined ? z.lines : sizeOf(withoutSplits(dst, s.plans.dir)).lines) === "over";
+    let diff = overCap ? "" : await git.diff(repo, from, commit, budget); // TREE-7 c: the diff against the target
     if (lf && cutDiff(diff)) overCap = true;
-    if (overCap) diff = await git.diff(repo, target.sha, commit, Number.MAX_SAFE_INTEGER);
+    if (overCap) diff = await git.diff(repo, from, commit, Number.MAX_SAFE_INTEGER);
     if (!overCap && cutDiff(diff)) { // review F9: the review never approves hunks it did not see
       return done("error", "review-unavailable", `${reasonText("review-unavailable", {})}: the diff ${target.name}..${commit.slice(0, 7)} is longer than the review's ${budget} lines`, commit);
     }
-    if (diff === "" && st.length > 0) return gitError(`cannot read the diff ${target.name}..${commit}`, commit);
+    if (diff === "" && dst.length > 0) return gitError(`cannot read the diff ${since ?? target.name}..${commit}`, commit);
     const goal = bound ? (bound.tasks.length === 1 && bound.tasks[0]!.id === bound.id ? bound.tasks[0]!.goal : bound.milestone.goal) : rec?.goal;
     const invariants = bound ? [...bound.sk.invariants, ...bound.tasks.flatMap((x) => x.forbidden.map((f) => `${x.id} forbidden: ${f}`))].join("; ") : undefined;
     const risk = (f: string): boolean => globs.some((x) => globMatch(x, f));
-    const facts = { goal, summary: input.summary, invariants, checks, red, risky: paths.filter(risk), stat: st, base: target.sha, commit, diff };
+    const facts = { goal, summary: input.summary, invariants, checks, red, risky: dst.map((f) => f.path).filter(risk), stat: dst, base: from, commit, diff,
+      ...(since !== undefined && { round }) };
     const text = overCap ? overCapReview(facts, s.localFirst.overCapBytes, risk) : reviewInput({ ...facts, maxLines: budget });
-    const out = await p.overseer.run({ role: "merge", input: text, cwd: p.branches.facts.mainCheckout.get(repo) ?? repo, worktree: wt.dir,
+    const clock = p.now ?? Date.now, t0 = clock();
+    let tried: { member: string; model: string } | undefined; // the last attempt that ran (a failed review's contact)
+    const out = await p.overseer.run({ role: "merge", input: text, onAttempt: (a) => { tried = a; }, cwd: p.branches.facts.mainCheckout.get(repo) ?? repo, worktree: wt.dir,
       submit: verdictSubmit(new Set(paths)), commit, branch, signal: p.signal, ...(overCap && { overCap }),
-      ...(Object.keys(drawn).length > 0 && { arms: armsToLines(drawn) }), ...(lf && { retryTransient: true }), ...(choice && { choice }), ...(line && { line }) });
+      ...(Object.keys(drawn).length > 0 && { arms: armsToLines(drawn) }), ...(lf && { retryTransient: true }), ...(choice && { choice }),
+      ...(line && { line: since === undefined ? line : { ...line, rereview: true } }) });
+    // CON-2 (LF8.T3): a local-first review is a counted contact on its node; a verdict carries the reviewed commit into the tree
+    if (counted && (out.ok || tried !== undefined)) {
+      createContacts(p.nodes!.tree, p.nodes!.log).record({ node: self!.id, kind: "review", shape: "bounded", ...counted, round,
+        durationMs: Math.max(0, clock() - t0),
+        ...(out.ok ? { member: out.member, model: out.model, reviewId: out.reviewId, commit, outcome: approve(out.value.findings) ? "approve" : "revise" }
+          : { ...tried!, outcome: out.outcome === "timeout" || out.outcome === "invalid" ? out.outcome : "error" }) });
+    }
     // REV-4 (LF6.T9; review lf56 m2): an advisory reviewer's verdict is logged (`binding: false`) and never blocks, nor does its
     // failure (timeout, invalid, error: the merge has no review id and records no approval); an Esc still aborts
     const advisory = choice?.binding === false;
@@ -551,6 +582,16 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
       const now = p.branches.get(repo, branch) ?? { repo, branch, worktree: wt.dir, base: target.sha, state: "active" as const, rejections: 0, fixerRuns: 0, handmade: true as const };
       const rej: BranchRecord = { ...now, rejections: now.rejections + 1 }, findings = out.value.findings.map(findingLine);
       const answer = { commit, reviewId: out.reviewId, findings };
+      // CON-1 (LF8.T3): local-first has no gate fixer (it is the ladder's hand-off step): revise until the node's E10 rounds are used
+      // up, then the escalation ladder
+      if (counted && p.ladder) {
+        p.branches.update(rej);
+        const n = self!, rounds = p.nodes!.strategy.points({ depth: n.depth, kind: n.kind, children: n.split?.children.length ?? 0,
+          cls: counted.class, lines: z.lines }, p.nodes!.arms()).rounds;
+        if (rej.rejections < rounds) return { status: "revise", detail: REVISE_TEXT, ...answer };
+        const l = await p.ladder({ node: n.id, reason: "check", failure: findings.join("\n"), reviewId: out.reviewId, commit });
+        return { status: "revise", detail: `${REVISE_TEXT}; the review rounds are used up (${rounds}): ${l.detail}`, ...answer };
+      }
       // S28: a fixer round rejected again with fixerRounds used up blocks the branch; else the fixer after enough rejections.
       if (rej.fixerRuns >= g.fixerRounds && rej.fixerRuns > 0) {
         p.branches.update({ ...rej, state: "blocked" });

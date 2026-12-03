@@ -10,6 +10,12 @@ import { FACTORS } from "../core/strategy/arms.ts";
 import { localFirst } from "../core/strategy/local-first.ts";
 import { defaults } from "../core/settings.ts";
 import { seeded } from "./rand.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { nodeRig } from "./node-rig.ts";
+import { REVISE } from "./merge-rig.ts";
+import { rig as overseerRig } from "./overseer-rig.ts";
+import { TREE_TYPE } from "../core/local/treestore.ts";
 
 type Facts = Parameters<typeof points>[0];
 const node = (over: Partial<Facts> = {}): Facts => ({ depth: 0, kind: "plan", children: 1, cls: "standard", lines: 0, ...over });
@@ -78,4 +84,87 @@ test("CON-3 the composition's points (localFirst, D92)", () => {
   for (const n of [node(), node({ children: 2 }), node({ depth: 1, cls: "elevated", lines: 151 })]) {
     for (const a of [{}, { E7: "off", E9: "off" }, { E8: "off", E10: "1" }] as Arms[]) assert.deepEqual(s.points(n, a), points(n, a));
   }
+});
+
+// LF8.T3 (spec CON-1; design §5.5): a leaf has at most E10 review rounds (default 2); a re-review reads only the diff since the
+// last reviewed commit, which the review contact carries into the tree (tree op `contact`); once the rounds are used up, the
+// rejection enters the escalation ladder instead of today's fixer. Real git (the node rig).
+const text = (n: number, tag: string): string => Array.from({ length: n }, (_, k) => `export const ${tag}${k} = ${k};\n`).join("");
+async function leaf(arms: Arms = {}) {
+  const x = nodeRig();
+  x.nodes.arms = () => arms;
+  const fixers: unknown[] = [], ladders: Array<Record<string, unknown>> = [];
+  x.ports.fixer = async (f) => { fixers.push(f); return { ok: true, name: "fixer-1" }; };
+  x.ports.ladder = async (l) => { ladders.push(l); return { detail: "the ladder: retry-xhigh" }; };
+  const n = await x.node({ slug: "feat", estimate: { kind: "code", lines: 40 } });
+  const put = (files: Record<string, number>): string => {
+    for (const [p, k] of Object.entries(files)) {
+      mkdirSync(dirname(join(n.worktree, p)), { recursive: true });
+      writeFileSync(join(n.worktree, p), text(k, p.replace(/\W/g, "")));
+    }
+    x.r.git(["add", "-A"], n.worktree); x.r.git(["commit", "-q", "-m", "work"], n.worktree);
+    return x.r.git(["rev-parse", "HEAD"], n.worktree);
+  };
+  return { ...x, n, put, fixers, ladders, mergeIt: () => x.merge({ branch: n.branch }) };
+}
+
+test("CON-1", async () => {
+  const x = await leaf();
+  const c1 = x.put({ "src/a.ts": 20 });
+  x.verdicts.push(REVISE, REVISE);
+  const r1 = await x.mergeIt();
+  assert.equal(r1.status, "revise", r1.detail);
+  assert.ok(x.reviews[0]!.input.includes(`Diff ${x.n.base}..${c1}`), "round 1: the diff against the target");
+  assert.ok(x.reviews[0]!.input.includes("+++ b/src/a.ts"));
+  assert.equal(x.reviews[0]!.line?.rereview, undefined);
+  // the review contact: counted, its line, the reviewed commit carried by the tree op
+  assert.equal(x.tree.tree().nodes.feat!.contacts.review, 1);
+  assert.equal(x.tree.tree().nodes.feat!.reviewed, c1);
+  assert.deepEqual(x.contactLines.map((l) => [l.kind, l.shape, l.member, l.round, l.outcome, l.reviewId, l.class, l.tier]),
+    [["review", "bounded", "opus", 1, "revise", "rv-1", "standard", "standard"]]);
+  assert.deepEqual(x.entries.filter((e) => e.type === TREE_TYPE && e.data.op === "contact").map((e) => e.data.commit), [c1]);
+  // round 2: the child commits again; the re-review reads c1..c2 only
+  const c2 = x.put({ "src/b.ts": 5 });
+  const r2 = await x.mergeIt();
+  const in2 = String(x.reviews[1]!.input);
+  assert.ok(in2.includes(`Diff ${c1}..${c2}`), in2.slice(0, 600));
+  assert.ok(in2.includes("+++ b/src/b.ts") && !in2.includes("src/a.ts"), "only the diff since the last reviewed commit");
+  assert.equal(x.reviews[1]!.line?.rereview, true);
+  assert.deepEqual(x.contactLines.map((l) => [l.round, l.outcome]), [[1, "revise"], [2, "revise"]]);
+  // E10's 2 rounds used up: the ladder, not today's fixer
+  assert.equal(x.fixers.length, 0, "no fixer in local-first once the rounds are used up");
+  assert.equal(x.ladders.length, 1);
+  assert.deepEqual([x.ladders[0]!.node, x.ladders[0]!.reason, x.ladders[0]!.reviewId, x.ladders[0]!.commit], ["feat", "check", "rv-2", c2]);
+  assert.ok(String(x.ladders[0]!.failure).includes("defect F1"));
+  assert.equal(r2.status, "revise");
+  assert.ok(r2.detail!.includes("the ladder: retry-xhigh"), r2.detail);
+});
+
+test("CON-1 rounds = E10, a failed review", async () => {
+  // E10 = 1: the first rejection enters the ladder
+  const one = await leaf({ E10: "1" });
+  one.put({ "src/a.ts": 10 });
+  one.verdicts.push(REVISE);
+  await one.mergeIt();
+  assert.equal(one.ladders.length, 1);
+  assert.equal(one.fixers.length, 0);
+  // a failed review: a contact (outcome error) without a reviewed commit; the next review is round 1 again, the full diff
+  const f = await leaf();
+  const c1 = f.put({ "src/a.ts": 10 });
+  f.verdicts.push("fail");
+  assert.equal((await f.mergeIt()).status, "error");
+  assert.deepEqual(f.contactLines.map((l) => [l.round, l.outcome, l.member]), [[1, "error", "opus"]]);
+  assert.equal(f.tree.tree().nodes.feat!.reviewed, undefined);
+  f.verdicts.push(REVISE);
+  await f.mergeIt();
+  assert.ok(String(f.reviews[1]!.input).includes(`Diff ${f.n.base}..${c1}`));
+  assert.deepEqual(f.contactLines.map((l) => [l.round, l.outcome]), [[1, "error"], [1, "revise"]]);
+});
+
+test("CON-1 overseer: each attempt's member and model are told as it starts", async () => {
+  const r = overseerRig(), tried: Array<{ member: string; model: string }> = [];
+  const res = await r.run({ onAttempt: (a) => tried.push(a) }); // both attempts time out
+  assert.equal(res.ok, false);
+  const m = r.h.router.settings.models;
+  assert.deepEqual(tried, [{ member: "opus", model: m.opus!.model }, { member: "sonnet", model: m.sonnet!.model }]);
 });
