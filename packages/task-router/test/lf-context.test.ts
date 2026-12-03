@@ -278,3 +278,19 @@ test("LOC-5 uncached (main): E14b = 32k moves the value; a cloud model, a user m
   const out = h.f.fire("tool_result", { toolName: "read", toolCallId: "a", input: { path: "a" }, content: [{ type: "text", text: "ok" }], isError: false }, ctx).find((x) => x !== undefined);
   assert.equal(out, undefined, "legacy local mode: the breaker is local-first's");
 });
+
+test("LOC-5 uncached (main): a session that starts cloud-first and switches to local-first gets the hook at the switch, once", async () => {
+  const h = harness({ apiExt: true, policyApi: 3, settings: { localFirst: { experimental: true } } as never });
+  const ctx = { sessionManager: { getSessionId: () => "s-sw" }, cwd: "/work", getContextUsage: () => ({ tokens: 1000, percent: 1 }), hasUI: true, ui: { setStatus: () => {}, notify: () => {} } };
+  h.f.fire("session_start", { reason: "startup" }, ctx);
+  const count = () => h.f.hookNames().filter((n) => n === "message_end").length;
+  assert.equal(count(), 0, "cloud-first default: no hook (PRO-7)");
+  await h.f.commands.get("profile")!.handler("local-first", ctx);
+  await h.f.commands.get("profile")!.handler("cloud-first", ctx);
+  await h.f.commands.get("profile")!.handler("local-first", ctx);
+  assert.equal(count(), 2, "one of the uncached hint, one of the local queue's main hold: each once across switches");
+  h.f.fire("message_end", { message: { role: "assistant", ...LOCAL, usage: { input: 70_000, cacheRead: 0, cacheWrite: 0, output: 1 } } }, ctx);
+  h.f.fire("tool_call", { toolName: "read", toolCallId: "a", input: { path: "a" } }, ctx);
+  const out = h.f.fire("tool_result", { toolName: "read", toolCallId: "a", input: { path: "a" }, content: [{ type: "text", text: "ok" }], isError: false }, ctx).find((x) => x !== undefined) as { content: { text: string }[] };
+  assert.equal(out.content[1]!.text, block("uncached", 1, UNCACHED("70k", "64k")));
+});

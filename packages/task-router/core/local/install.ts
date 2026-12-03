@@ -561,6 +561,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
   /** PRO-7: registers, once each, the tools and hooks of the components on now: at install, and when a session turns local-first
    *  (the shell). The hint recorder's `tool_call` comes before the guards', so a blocked call is recorded first. */
   const attached = new Set<LocalComponent>();
+  let usageAttached = false;
   const attach = (): void => {
     const a = act(), take = (c: LocalComponent, live: boolean): boolean => live && !attached.has(c) && attached.add(c).has(c);
     const x: Active = { worktrees: take("worktrees", a.worktrees), mergeGate: take("mergeGate", a.mergeGate), plans: take("plans", a.plans) };
@@ -571,7 +572,9 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     if (x.mergeGate) guardMain();
     if (x.plans) guardPlans();
     if (x.mergeGate) watchMain();
-    if (hints) { hk("turn_end", hintTurn); hk("message_end", usageHint); }
+    if (hints) hk("turn_end", hintTurn);
+    // LOC-5 d (LF12.T8): local-first only (NR-7: the legacy local mode's hooks are pinned): once, while the hints are on
+    if (d.nodes && !usageAttached && on("hints")) { usageAttached = true; hk("message_end", usageHint); }
   };
   attach();
   return handle;

@@ -1700,7 +1700,10 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   are not a re-prefill). Consumers: PE-3 (as T7: `TRIPS` grows by `uncached`; the `hint` template covers it); `docs/outcome-log.md` lists
   it. **X34 resolved**: pi's usage for llama.cpp has `input` = the prompt tokens the server evaluated, net of the cached ones (the meter's
   local lines: `input` = `promptN`, `cacheRead` = `cacheN`, `cacheWrite` = 0; e.g. `input 50736, cacheRead 11860`), so D72's sum
-  `input + cacheWrite` needs no correction. Test `lf-context` "LOC-5 uncached (main) …".
+  `input + cacheWrite` needs no correction. The `message_end` hook is registered only with the work tree on (`localFirst.experimental`) and
+  the hints on, once, at install or at the first switch to local-first (PRO-7); the legacy local mode's pinned hook list (`local-hints`) is
+  untouched (NR-7; the first version registered it for every hints session and the full loop caught it). Test `lf-context` "LOC-5 uncached
+  (main) …" (a cloud-first start that switches).
 - **Blocked, not built (child half)**: a package child's `usage` ≥ E14b → trip `uncached` → ladder is LF8.T7's `createBreakers` (counts
   `uncached` per request from the `usage` event) + LF8.T8's ladder, both only on branch lf8. They read the limit from
   `settings.localFirst.context.uncachedBreakerTokens` (`install.ts` `limits: () => ({ ...breakers, uncached: … })`); after lf8 merges the
