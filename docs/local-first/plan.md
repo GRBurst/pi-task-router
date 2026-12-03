@@ -1929,18 +1929,29 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 
 ### LF13 — Lean children (design §5.7, E18 mechanism; gap 28)
 
-#### LF13.T1 Lean brief and tools (LOC-7 a) `[ ] todo`
+#### LF13.T1 Lean brief and tools (LOC-7 a) `[x] done`
 - Files: `core/strategy/brief.ts` (new), `core/strategy/local-first.ts`; test `lf-lean` (new) "brief".
 - RED: S47; property over random package contracts: the contract lines are in both `full` and `lean`; lean tools ≤ 12.
+- As built: `core/strategy/brief.ts` existed (SIZE-9's `budgetLine`); `lean(brief)` and `LEAN_TOOLS` (9 tools) are added to
+  it, re-exported by `local-first.ts` (NR-6). The lean system prompt is a preamble plus the brief unchanged, so every
+  contract line is in it (property: 200 seeded contracts, seed 47). Red: `test/lf-lean.test.ts` did not load (no export),
+  committed as `b60a9a9`; green `7466a62`.
 
-#### LF13.T2 Lean placement (LOC-7 b) `[ ] todo`
+#### LF13.T2 Lean placement (LOC-7 b) `[x] done`
 - Files: `core/local/package.ts`; test `lf-lean` "LOC-7".
 - Depends: LF7.T2; XR PS-1.
 - RED: `{E18: "lean"}` → `systemPrompt`, `tools`, `contextFiles: false` in the policy result; `full` → none of them; API 2 (the experimental preview) → `full` + the XR-2 notice.
 - GREEN: spread `lean(brief)` into the placement's `PolicyResult` when `arms.E18 === "lean"`.
+- As built: the placement carries `lean` (instead of `brief`) when the local-first view's `api3` is set and
+  `strategy.child(arms).brief === "lean"`; `policy.ts`'s `result()` spreads it after `toolsFor` (its `tools` win; the file
+  guard of `edit`/`write` stays). `limits.ts` `child().brief` now follows E18 (not in the task's file list). `shell.ts` adds
+  `api3: api3Of(api()).level === 3` to the view (the one shell edit). The lean arm also covers a `t2` package child on the
+  cloud (the factor's unit is the package child). Full node suite 1456/1456 green. The XR-2 notice is the existing one
+  (`requireApi3`), not a new line.
 
-#### LF13.T3 Docs `[ ] todo`
+#### LF13.T3 Docs `[x] done`
 - Files: `docs/task-router.md` (lean children).
+- As built: a "Lean children (local-first)" section before "Contacts, the ladder and spot-checks".
 
 ### LF14 — Factors, stage 1: E2, E3 (after LF6)
 

@@ -406,6 +406,21 @@ placement sets the child's level itself).
   another model prefill by themselves and give none. The main has no ladder. A package child's own uncached breaker
   (`usage` event, ladder) is one of the breakers below.
 
+### Lean children (local-first)
+
+A package child's brief and tool set are a factor (local-first spec LOC-7, design §5.7, E18; plan LF13). `full`
+(the default) is today's: the spawner's system prompt, the profile's tools, the repository's context files. `lean`
+puts the package contract in the child's system prompt, behind a short preamble (goal, files, budget, check,
+forbidden, the do-or-split rule when it applies, the budgets line); the contract is not sent twice. The tools are
+nine (`LEAN_TOOLS`: `read`, `bash`, `edit`, `write`, `grep`, `find`, `ls`, `context_map`, `context_peek`); `edit` and
+`write` still stop at the card's files. The child loads no `AGENTS.md`/`CLAUDE.md` context files. Nothing else
+changes: the checks, the breakers and the git allow-list are the same.
+
+- *Enabling.* E18 (`full`, `lean`; unit: a package child) ships disabled; see "Experiments".
+- *API 3 only.* The system prompt, tools and context-file switch are the actor's API 3 (the request-hooks patch);
+  below it (the experimental preview) every child stays `full`, and the preview's notice says so.
+- *Scope.* A package child on the cloud route (a `t2` card) takes the same factor.
+
 ### Contacts, the ladder and spot-checks (local-first)
 
 Every time the router asks a cloud model about a node on its own behalf is a
