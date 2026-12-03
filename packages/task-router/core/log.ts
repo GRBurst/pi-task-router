@@ -2,6 +2,7 @@
 import { checkEvent, correctiveEvent, crossingEvent, escalateEvent, forceEvent, gatebypassEvent, hintEvent, mergeEvent, nodeEvent, planEvent, refuseEvent, splitEvent, rerouteEvent, reviewEvent, spawnEvent, spotcheckEvent, ticketSpawnEvent, verdictEvent } from "./outcome.ts";
 import type { CrossingInput, EscalateFields, HintStage, MergeInput, NodeLogInput, OutcomeEvent, PlanLogInput, SplitLogInput, ReviewInput, Verdict } from "./outcome.ts";
 import type { Trip } from "./local/tripwires.ts";
+import { lqueueEvent, type LQueueInput } from "./outcome.ts";
 
 export type OutcomeLogDeps = {
   append: (e: OutcomeEvent) => void; now: () => Date;
@@ -49,6 +50,8 @@ export function createOutcomeLog(d: OutcomeLogDeps) {
     node(i: Omit<NodeLogInput, "now">) { w(nodeEvent({ ...i, now: d.now() })); },
     split(i: Omit<SplitLogInput, "now">) { w(splitEvent({ ...i, now: d.now() })); },
     crossing(i: Omit<CrossingInput, "now">) { w(crossingEvent({ ...i, now: d.now() })); },
+    /** A wait in the local queue (LOC-6). */
+    lqueue(i: Omit<LQueueInput, "now">) { w(lqueueEvent({ ...i, now: d.now() })); },
     /** A ticket child (D26): no verdict slot, so its kill logs no `unjudged`. */
     ticketSpawn(i: Omit<Parameters<typeof ticketSpawnEvent>[0], "now">) { w(ticketSpawnEvent({ ...i, now: d.now() })); },
     killed(taskId: string) { if (open.delete(taskId)) w(verdictEvent({ now: d.now(), taskId, verdict: "unjudged" })); },

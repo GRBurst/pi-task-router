@@ -33,6 +33,7 @@ import { createTreeStore } from "./local/treestore.ts";
 import { createChildTrips } from "./local/childtrips.ts";
 import { createTickets, hasSpawnApi, NO_SPAWN_API } from "./local/overseer.ts";
 import { api3Of, requestHooks, requireApi3 } from "./local/api3.ts";
+import { createHolds } from "./local/holds.ts";
 import type { LocalDeps } from "./local/install.ts";
 import type { Trip } from "./local/tripwires.ts";
 import { byModel, enabled } from "./members.ts";
@@ -183,11 +184,18 @@ export function install(pi: PiLike, deps: Deps) {
   // Decided at spawn: a failover retune or an actor restore does not change it (D114's limit; LF10's hook reads `info.model`).
   const hooked = (model: string): boolean => profile.current() === "local-first" && api3Of(api()).level === 3
     && byModel(settings.models, model)?.route === "local";
+  // LOC-6 b, c (LF10.T5, T6): the local queue's holds: the main on a local model, the hooked children and qwen reviews (a ticket
+  // child other than a fixer); its lines name the main session.
+  const lqs = settings.localFirst.localQueue;
+  const holds = createHolds({ now: nowMs, sleep: pd.sleep, affinityMs: () => lqs.affinitySec * 1000,
+    queued: (model) => lqs.enabled && byModel(settings.models, model)?.route === "local",
+    roleOf: (sid) => (sid === "main" ? "main" : (tickets.owner(sid)?.role ?? "fixer") === "fixer" ? "child" : "review"),
+    log: (i) => log.lqueue({ ...i, sessionId }) });
   const policy: SpawnPolicy = async (args, caller) => {
     const r = await routed(args, caller);
     if ("reject" in r) return r;
     placed.add(args.name);
-    return hooked(r.model) ? { ...r, ...requestHooks(settings) } : r;
+    return hooked(r.model) ? { ...r, ...requestHooks(settings, holds.beforeRequest) } : r;
   };
   const failover = createFailover({ ...pd, log });
   const guards = createGuards(pd);
@@ -221,6 +229,7 @@ export function install(pi: PiLike, deps: Deps) {
     // L4 note, decided in L6: a ticket child's turns count toward its member's cap too; a forced one runs on another model.
     const tt = e.type === "turn" && !c ? tickets.owner(e.name) : undefined;
     if (tt && !tt.forced && settings.models[tt.member]?.dailyCap !== undefined) counter.bump(tt.member);
+    holds.onEvent(e); // before the kill forgets a ticket
     failover(e);
     gate(e);
     guards(e);

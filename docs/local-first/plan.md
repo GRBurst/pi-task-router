@@ -314,7 +314,7 @@ factors with `enabled` by settings.
 | `lf-integration` over-cap | the full diff sent, no `overCap` | input ≤ `overCapBytes`, `overCap: true` | [ ] |
 | `lf-spotcheck` REV-11 | the E17 shadow drawn with `spotCheckShare` | the 0.5 frequency per arm | [ ] |
 | `lf-api3` XR-3 | the fake ignores `signal` | the aborted hold settles | [ ] |
-| `lf-lqueue` XR-3 (LF10.T6) | an aborted waiter stays queued | the next waiter is granted at once | [ ] |
+| `lf-lqueue` XR-3 (LF10.T6) | an aborted waiter stays queued | the next waiter is granted at once | [x] |
 | `lf-outcome` ENUMS_V2 | a builder writes `kind: "other"` | the `∈ ENUMS_V2` assertion | [x] |
 | `lf-arms-shell` stage n (LF14–LF18) | a factor drawn without its `enabled` setting | the "without the settings → no arm" case | [ ] |
 | module-eval `localMode.enable` (LF19.T7a) | the option still sets `mode = "local"` | the expected HM-1 b list | [ ] |
@@ -1469,7 +1469,7 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   → the hold ends after `mainHoldSec` (600 s, fake clock) with `outcome: "timeout"` and the request proceeds.
 - GREEN: S51 for the main.
 
-#### LF10.T6 Children and qwen reviews in the queue (LOC-6 c) `[ ] todo`
+#### LF10.T6 Children and qwen reviews in the queue (LOC-6 c) `[x] done`
 - Files: `core/local/package.ts`, `core/local/overseer.ts` (local-member tickets); test `lf-lqueue` "children".
 - Depends: LF7.T2; XR PS-1.
 - RED: two local children's `beforeRequest`s → serialised; a qwen review ticket's request waits behind a child; `usage` with the same `requestId` ends a request; the fake aborts a held child (kill, pause) → it leaves the queue, the next waiter is granted at once, one `lqueue` line `outcome: "aborted"`; a hold past `hookTimeoutMs` → `outcome: "timeout"` (S51).
@@ -1478,6 +1478,15 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   `byModel(settings.models, info.model)?.route === "local"` and returns the payload at once for any other model (a hooked
   child a failover retuned to the cloud); a local child without hooks (retuned from the cloud, or restored by the actor
   after a restart) is outside the queue: RED case for the cloud model returning at once.
+- As built (done before T5, whose RED then has a real hooked child as the holder): the files moved with D114: the hooks are
+  attached by the shell's policy wrapper (`requestHooks(settings, holds.beforeRequest)`, `core/local/api3.ts`), and the queue's
+  impure side is `core/local/holds.ts` (`createHolds`: `hold(sid, signal?, boundMs?)`, `end`, `drop`, `beforeRequest`,
+  `onEvent`), not `package.ts`/`overseer.ts`. A request joins the queue when `localQueue.enabled` and its `info.model` is a
+  `route: "local"` member's. A child's granted request ends at the `usage` of its requestId; `kill`, `pause` and `error` of a
+  session release at once (its waits leave `aborted`); a waiter's signal with reason `"timeout"` (the actor's `hookTimeoutMs`) →
+  `timeout`, any other → `aborted`. Roles: `"main"`, a ticket child other than a fixer → `review`, else `child` (taken at the
+  session's first request). Every queued wait writes its line, also one granted within the same millisecond (`waitedMs: 0`).
+  Timers (the affinity deadline) use the shell's injected `sleep`.
 
 #### LF10.T7 Docs `[ ] todo`
 - Files: `docs/task-router.md` (the local queue, `affinitySec`, its relation to `slots`/`queueMaxSec`).

@@ -1,10 +1,14 @@
 // Local-first plan LF10.T3 (spec LOC-6 a; design §5.7; plan S44, D69): the local queue, pure. One session holds the local
 // stream; others wait in FIFO order; the holder keeps the stream while it requests again within `affinitySec` of its last
-// request's end; a kill (or error) of the holder hands over at once. A fake clock drives it.
+// request's end; a kill (or error) of the holder hands over at once. A fake clock drives it. LF10.T5, T6 (LOC-6 b, c, XR-3): the
+// shell's holds (`core/local/holds.ts`) for the main and for the hooked children and qwen reviews.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EMPTY_LQUEUE, type LQueue, type LQueueEvent, lqueueStep } from "../core/local/lqueue.ts";
 import { seeded } from "./rand.ts";
+import type { PolicyResult } from "../core/api.ts";
+import { parseSettings } from "../core/settings.ts";
+import { accepted, card, harness } from "./harness.ts";
 
 const AFF = 10_000;
 /** Runs events at times; returns every grant and the final queue. */
@@ -143,4 +147,99 @@ test("LOC-6 property over random interleavings: never two holders, FIFO, the aff
       if (wasRequesting && e.type === "acquire") assert.deepEqual([s.granted, q.holder?.sid], [[{ sid: e.sid, waitedMs: 0 }], e.sid], `re-acquire in flight\n${ctx()}`);
     }
   }
+});
+
+// LF10.T6 (LOC-6 c, XR-3; plan S51, D69, D114): local children and the router's qwen reviews in the queue, through the API 3
+// `beforeRequest` a local placement gets. A request waits while another session holds the stream; its `usage` (the same
+// `requestId`) ends it and starts the holder's affinity (the harness' sleep runs the affinity at once, on its clock); a kill,
+// pause or error of the holder hands over at once; a waiter whose signal aborts leaves the queue (`aborted`), or ends with the
+// actor's hook timeout (`timeout`) and proceeds. Each wait: one `lqueue` line.
+type Placed = Extract<PolicyResult, { model: string }>;
+const QWEN = "llama/qwen3.8";
+const SONNET = "anthropic/claude-sonnet-5";
+function session(raw: Record<string, unknown> = {}) {
+  const h = harness({ apiExt: true, policyApi: 3, extra: { settings: parseSettings({ experiments: { cloudOnlyShare: 0 }, profile: "local-first",
+    localFirst: { experimental: true }, models: { "qwen-local": { slots: 4 } }, ...raw }, "0.4.0").settings, argv: ["--model"] } as never });
+  const c = { hasUI: true, ui: { notify: () => {}, setStatus: () => {} }, sessionManager: { getSessionId: () => "s-x", getBranch: () => [] } };
+  h.f.fire("session_start", { reason: "startup" }, c);
+  const scout = async (name: string) => accepted(await h.a.spawn({ name, task: card({ kind: "scout" }) } as never)) as Placed;
+  const ticket = async (name: string) => {
+    const id = h.router.tickets.issue({ role: "merge", reviewId: "rv", member: "qwen-local", model: QWEN, effort: "high", cwd: "/work", childTools: [] });
+    return accepted(await h.a.spawn({ name, task: { ticket: id } } as never)) as Placed;
+  };
+  const lq = () => h.lines().filter((l) => l.event === "lqueue").map(({ v: _v, ts: _t, event: _e, arms: _a, ...l }) => l);
+  return { h, c, scout, ticket, lq };
+}
+const tick = () => new Promise((r) => setImmediate(r));
+const line = (taskId: string, waiter: string, holder: string, waitedMs: number, outcome: string) =>
+  ({ taskId, waiter, holder, waitedMs, outcome, sessionId: "s-x" });
+
+test("LOC-6 c two local children are serialised; the usage of the same requestId ends a request; a cloud model passes", async () => {
+  const s = session();
+  const p1 = await s.scout("c1"), p2 = await s.scout("c2");
+  assert.deepEqual([p1.model, p2.model], [QWEN, QWEN]);
+  assert.deepEqual(await s.h.a.request("c1", p1, { n: 1 }), { name: "c1", requestId: "r1", outcome: "sent", payload: { n: 1 } }, "a free stream");
+  const r2 = s.h.a.request("c2", p2, { n: 2 });
+  await tick();
+  assert.deepEqual(s.h.a.held(), ["r2"], "c2 waits while c1 holds");
+  // D114's limit (review rv-lf7 I1): the hook decides per request from `info.model`: a hooked child retuned to the cloud passes at once
+  assert.deepEqual(await s.h.a.request("c1", p1, { n: 3 }, { model: SONNET }), { name: "c1", requestId: "r3", outcome: "sent", payload: { n: 3 } });
+  s.h.a.usage("c1", "r3");
+  s.h.a.usage("c1", "r9");
+  await tick();
+  assert.deepEqual(s.h.a.held(), ["r2"], "another requestId's usage ends nothing");
+  s.h.clock.t += 2000;
+  s.h.a.usage("c1", "r1");
+  assert.deepEqual(await r2, { name: "c2", requestId: "r2", outcome: "sent", payload: { n: 2 } });
+  assert.deepEqual(s.lq(), [line("c2", "child", "child", 12_000, "granted")], "the wait: 2 s, then c1's affinity (10 s)");
+  // the queue off: no wait
+  const off = session({ localFirst: { experimental: true, localQueue: { enabled: false } } });
+  const q1 = await off.scout("c1"), q2 = await off.scout("c2");
+  await off.h.a.request("c1", q1, {});
+  assert.equal((await off.h.a.request("c2", q2, {})).outcome, "sent");
+  assert.deepEqual(off.lq(), []);
+});
+
+test("XR-3 a qwen review waits behind a child; an aborted waiter leaves; the holder's kill or pause hands over at once", async () => {
+  const s = session();
+  const p1 = await s.scout("c1"), p2 = await s.scout("c2"), pr = await s.ticket("rv-merge");
+  assert.equal(pr.model, QWEN);
+  await s.h.a.request("c1", p1, {});
+  const w2 = s.h.a.request("c2", p2, {}), wr = s.h.a.request("rv-merge", pr, {});
+  await tick();
+  assert.deepEqual(s.h.a.held(), ["r2", "r3"]);
+  s.h.clock.t += 1500;
+  s.h.a.abort("r2"); // S51: Esc, kill, pause, shutdown of c2
+  assert.equal((await w2).outcome, "aborted");
+  s.h.clock.t += 500;
+  s.h.a.emit({ type: "kill", name: "c1", ts: 0 });
+  await tick();
+  assert.deepEqual(s.h.a.held(), [], "the next waiter is granted at once");
+  assert.deepEqual(await wr, { name: "rv-merge", requestId: "r3", outcome: "sent", payload: {} }, "granted at once, no affinity");
+  assert.deepEqual(s.lq(), [line("c2", "child", "child", 1500, "aborted"), line("rv-merge", "review", "child", 2000, "granted")]);
+  // a paused holder hands over at once too
+  const w4 = s.h.a.request("c2", p2, {});
+  await tick();
+  assert.deepEqual(s.h.a.held(), ["r4"], "c2 waits behind the review");
+  s.h.a.emit({ type: "pause", names: ["rv-merge"], ts: 0 });
+  assert.equal((await w4).outcome, "sent");
+  assert.deepEqual(s.lq().at(-1), line("c2", "child", "review", 0, "granted"));
+});
+
+test("XR-3 a hold past hookTimeoutMs ends with timeout and the request proceeds", async () => {
+  const s = session();
+  const p1 = await s.scout("c1"), p2 = await s.scout("c2");
+  await s.h.a.request("c1", p1, {});
+  s.h.a.control.hookTimeoutMs = 30;
+  const w2 = s.h.a.request("c2", p2, { n: 2 });
+  await tick();
+  s.h.clock.t += 600_000;
+  assert.deepEqual(await w2, { name: "c2", requestId: "r2", outcome: "timeout", payload: { n: 2 } });
+  assert.deepEqual(s.lq(), [line("c2", "child", "child", 600_000, "timeout")]);
+  // it left the queue: c1's end frees the stream, and c2's next request is granted at once
+  s.h.a.control.hookTimeoutMs = undefined;
+  s.h.a.usage("c1", "r1");
+  await tick();
+  assert.equal((await s.h.a.request("c2", p2, {})).outcome, "sent");
+  assert.equal(s.lq().length, 1);
 });

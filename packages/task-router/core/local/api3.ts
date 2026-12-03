@@ -27,9 +27,9 @@ export function requireApi3(profile: SessionProfile, s: RouterSettings, level: A
 }
 
 type Hooks = Pick<Extract<PolicyResult, { model: string }>, "beforeRequest" | "hookTimeoutMs">;
-/** API 3: the request hooks of a local-first spawn. `beforeRequest` passes the payload through until the local queue (LF10) and
- *  the payload rewrite (LF12) hold and rewrite it; the actor's timeout is `localQueue.hookTimeoutSec`. */
-export const requestHooks = (s: RouterSettings): Hooks => ({
-  beforeRequest: async (payload) => payload,
+/** API 3: the request hooks of a local-first spawn. `beforeRequest`: the local queue's (LF10.T6, `holds.ts`), else the payload
+ *  passed through; the payload rewrite (LF12) composes with it; the actor's timeout is `localQueue.hookTimeoutSec`. */
+export const requestHooks = (s: RouterSettings, beforeRequest: NonNullable<Hooks["beforeRequest"]> = async (payload) => payload): Hooks => ({
+  beforeRequest,
   hookTimeoutMs: s.localFirst.localQueue.hookTimeoutSec * 1000,
 });
