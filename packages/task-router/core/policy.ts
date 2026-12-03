@@ -28,6 +28,7 @@ import type { Guard, SyncGuard } from "./toolguard.ts";
 import { resolveCwd, verifyT0 } from "./verify.ts";
 import type { FsPort } from "./verify.ts";
 import type { Counterfactual, Forced } from "./outcome.ts";
+import { triggerOf } from "./e0.ts";
 import type { Card, Importance, Plan, Result, RouterSettings, Start, ThinkingLevel } from "./types.ts";
 
 /** What the router remembers about a child it spawned (keyed by child name = task id). */
@@ -118,15 +119,15 @@ async function ticketRoom(d: PolicyDeps, member: string, name: string): Promise<
 
 /** R3A.T3 (owner; review H1): the spawn line's counterfactual of the member the as-used plan picked. `localUp` is the member's `up` as the
  *  selection reads it (`memberState`: its cached health probe, no `health` URL = up, ∧ ¬blocked ∧ ¬capped), only for a `route: "local"`
- *  member. `triggered` = ¬chosen ∧ it is local ∧ up ∧ `cloudPlanOk`: `chosen` = a force or an explicit model (the caller or the owner
+ *  member. `triggered` = `triggerOf` (E0 v2 MEAS-5): ¬chosen ∧ it is local ∧ up ∧ `cloudPlanOk`: `chosen` = a force or an explicit model (the caller or the owner
  *  picked the member, so no arm can claim the spawn), `cloudPlanOk` = the same plan on the table without the local members succeeds
  *  (else a cloud-only session refuses the spawn). So the trigger is true only for a spawn both arms place by the router's own choice:
  *  the same function in both E0 arms; the probe is the selection's own (cached per URL). */
-async function counterfactual(d: PolicyDeps, x: { planned: string; chosen: boolean; cloudPlanOk: boolean }): Promise<Counterfactual> {
+async function counterfactual(d: PolicyDeps, x: { planned: string; forced: boolean; explicit: boolean; cloudPlanOk: boolean }): Promise<Counterfactual> {
   const { planned } = x, m = named(d.settings.models, planned);
   if (m?.route !== "local") return { planned, triggered: false };
   const up = memberState(d, m, new Map(), d.now(), m.health ? await d.probe(m.health) : undefined).up;
-  return { planned, localUp: up, triggered: !x.chosen && up && x.cloudPlanOk };
+  return { planned, localUp: up, triggered: triggerOf({ forced: x.forced, explicit: x.explicit, plannedLocal: true, localUp: up, cloudPlanOk: x.cloudPlanOk }) };
 }
 
 /** The selection of one leg (spec §4.5): probe the candidates with a `health` URL, pick (`pickMember`), else poll every
@@ -239,7 +240,7 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     // The probe is started here and awaited after the child's entry is written (and a `next:N` force consumed): no await between reading
     // a force and using it (R3A review L1); the spawn line is written later, on the actor's spawn event.
     const cfP: Promise<Counterfactual> = asUsed.ok
-      ? counterfactual(base, { planned: plannedPlace ?? asUsed.value.start.member, chosen: f !== undefined || args.model !== undefined, cloudPlanOk })
+      ? counterfactual(base, { planned: plannedPlace ?? asUsed.value.start.member, forced: f !== undefined, explicit: args.model !== undefined, cloudPlanOk })
       : Promise.resolve({ triggered: false });
     void cfP.catch(() => undefined); // a spawn refused before the await below leaves the probe unobserved
     const withCf = async () => {
