@@ -14,6 +14,8 @@ import { createQuotaRule } from "./quota-rule.ts";
 export { budgetLine } from "./brief.ts";
 /** S39's reviewer strength, re-exported for the same reason: an approval is reused only for a choice no stronger (review lf56 m6). */
 export { strength } from "./reviewer.ts";
+/** S42's counting (the breaker's input), re-exported for the same reason: the child's trips (LF8.T7) count its events here. */
+export { count, countAll, EMPTY_COUNTS, type BreakerCounts, type BreakerEvent } from "./breakers.ts";
 
 const notYet = (part: keyof Strategy) => (): never => { throw new Error(`task-router: strategy part ${part}: not yet`); };
 

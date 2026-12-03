@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { breaker, type BreakerEvent, count, countAll, EMPTY_COUNTS } from "../core/strategy/breakers.ts";
 import type { BreakerLimits, Counters } from "../core/strategy/types.ts";
-import { localFirst } from "../core/strategy/local-first.ts";
+import { localFirst, count as lfCount, countAll as lfCountAll, EMPTY_COUNTS as LF_EMPTY, type BreakerEvent as LfEvent, type BreakerCounts as LfCounts } from "../core/strategy/local-first.ts";
 import { defaults } from "../core/settings.ts";
 import { seeded } from "./rand.ts";
 
@@ -94,4 +94,12 @@ test("CON-5 property: diff-apply = the most failures of one path since its last 
 test("CON-5 the composition's breaker (localFirst, D92)", () => {
   const s = localFirst(defaults());
   for (const c of [ZERO, { ...ZERO, verify: 2 }, { ...ZERO, sameTest: 3, uncached: 70000 }]) assert.equal(s.breaker(c, L), breaker(c, L));
+});
+
+test("CON-5 the counting is re-exported by the composition: LF8.T7's mechanism reaches it there (NR-6)", () => {
+  assert.equal(lfCount, count);
+  assert.equal(lfCountAll, countAll);
+  assert.equal(LF_EMPTY, EMPTY_COUNTS);
+  const e: LfEvent = failApply(), c: LfCounts = lfCount(LF_EMPTY, e);
+  assert.equal(c.counters.diffApply, 1);
 });
