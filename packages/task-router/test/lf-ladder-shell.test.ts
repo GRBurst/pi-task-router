@@ -294,3 +294,13 @@ test("M4: stop kills the hand-off agent", async () => {
   assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f4" })).step, "stop");
   assert.ok(s.h.a.killed.includes(ho), JSON.stringify(s.h.a.killed));
 });
+
+// Review rv-lf8 m1: the ladder's taken steps and a retry's effort are tree ops: after a resume no step is taken twice.
+test("driver: after a resume the taken steps and the retry's effort persist", async () => {
+  const x = driver();
+  assert.equal((await x.d.enter({ node: "auth.form", reason: "check", failure: "red" })).step, "retry-xhigh");
+  x.tree.restore(x.entries.map((e) => ({ type: "custom", customType: e.type, data: e.data }))); // the resume: the replay only
+  const n = x.tree.tree().nodes["auth.form"]!;
+  assert.deepEqual([n.ladder, n.effort], [["retry-xhigh"], "xhigh"]);
+  assert.equal((await x.d.enter({ node: "auth.form", reason: "check", failure: "red again" })).step, "split");
+});

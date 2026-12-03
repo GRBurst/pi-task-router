@@ -168,3 +168,19 @@ test("CON-1 overseer: each attempt's member and model are told as it starts", as
   const m = r.h.router.settings.models;
   assert.deepEqual(tried, [{ member: "opus", model: m.opus!.model }, { member: "sonnet", model: m.sonnet!.model }]);
 });
+
+// Review rv-lf8 m1: `node.reviewed` is the contact op's (a tree entry): after a resume the re-review still reads only the diff
+// since the reviewed commit.
+test("CON-1: after a resume the re-review reads the diff since the reviewed commit", async () => {
+  const x = await leaf();
+  const c1 = x.put({ "src/a.ts": 20 });
+  x.verdicts.push(REVISE, REVISE);
+  assert.equal((await x.mergeIt()).status, "revise");
+  x.tree.restore(x.entries.map((e) => ({ type: "custom", customType: e.type, data: e.data }))); // the resume: the replay only
+  assert.equal(x.tree.tree().nodes.feat!.reviewed, c1);
+  const c2 = x.put({ "src/b.ts": 5 });
+  await x.mergeIt();
+  const in2 = String(x.reviews[1]!.input);
+  assert.ok(in2.includes(`Diff ${c1}..${c2}`) && !in2.includes("src/a.ts"), in2.slice(0, 600));
+  assert.equal(x.reviews[1]!.line?.rereview, true);
+});

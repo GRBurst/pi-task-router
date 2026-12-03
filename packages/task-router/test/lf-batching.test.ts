@@ -181,3 +181,19 @@ test("CON-9: a batch review that asks for changes refuses the parent's merge up;
   assert.deepEqual(x.contactLines.map((l) => [l.node, l.round, l.outcome]), [["app", 1, "revise"], ["app", 2, "approve"], ["app", 2, "approve"]]);
   void a;
 });
+
+// Review rv-lf8 m1: the batches are tree ops (`batch`, `batch-review`): a resume replays them, and the parent's merge up still
+// reviews the batch once.
+test("CON-9: after a resume the open batch is still reviewed once at the parent's merge up", async () => {
+  const x = await family({ E4: "on" });
+  const base = x.tip();
+  await x.leaf("a", { "src/a.ts": 20 });
+  const b = await x.leaf("b", { "src/b.ts": 10 });
+  const live = structuredClone(x.tree.tree().nodes.app!.batches);
+  x.tree.restore(x.entries.map((e) => ({ type: "custom", customType: e.type, data: e.data }))); // the resume: the replay only
+  assert.deepEqual(x.tree.tree().nodes.app!.batches, live);
+  x.verdicts.push(APPROVE, APPROVE);
+  assert.equal((await x.mergeApp()).status, "merged");
+  assert.deepEqual(x.reviews.map((w) => w.line?.batch), [["app.a", "app.b"], undefined]);
+  assert.deepEqual(x.tree.tree().nodes.app!.batches, [{ leaves: ["app.a", "app.b"], lines: 30, base, head: b.commit, closed: true, reviewed: true }]);
+});
