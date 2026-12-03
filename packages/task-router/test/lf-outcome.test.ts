@@ -76,7 +76,8 @@ const REQUIRED: Record<string, readonly string[]> = {
 };
 const lacking = (have: readonly (string | number)[], want: readonly string[]): string[] => want.filter((v) => !have.includes(v));
 
-/** The `session` lines the router itself writes, across the profiles and arms a session can start in. */
+/** The `session` lines the router itself writes, across the profiles and arms a session can start in; E0 v1 sessions (pinned to 0.4.0,
+ *  LF20.T5a: `localMembers` is a v1 session's field, D98). */
 function written(): Record<string, any>[] {
   const ctx = { sessionManager: { getSessionId: () => "s-main" }, model: { provider: "anthropic", id: "claude-opus-5-5" } };
   const runs: [Record<string, unknown>, boolean][] = [
@@ -84,7 +85,7 @@ function written(): Record<string, any>[] {
     [{ experiments: { cloudOnlyShare: 1 }, routing: false }, false],
   ];
   return runs.flatMap(([settings, apiExt]) => {
-    const h = harness({ settings: settings as never, apiExt });
+    const h = harness({ routerVersion: "0.4.0", settings: settings as never, apiExt });
     h.f.fire("session_start", { reason: "startup" }, ctx);
     return h.lines().filter((l) => l.event === "session");
   });

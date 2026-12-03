@@ -14,6 +14,8 @@ const fixture = (): Record<string, unknown>[] =>
 const EVENTS = ["check", "corrective", "escalate", "force", "gatebypass", "hint", "merge", "plan", "reroute", "review", "spawn", "spotcheck", "verdict"];
 /** The experiments package's arm id in v1 (the router read it from `__piExperimentsApi_v1.armFor`). */
 const ARM = "+-+--";
+/** LF20.T5a (E0 v2, D99, D108): the session line here is an E0 v1 session's (its snapshot predates 0.5.0), pinned to 0.4.0. */
+const V1 = "0.4.0";
 /** A fixture line as the router writes it now: no experiments read (NR-3), so no `arm`; a routed spawn line also names the as-used
  *  plan's member (R3A.T3): the fixture's q1 is planned on the local member and it is up, q2 on a cloud member. */
 const CF: Record<string, Record<string, unknown>> = { q1: { planned: "qwen-local", localUp: true, triggered: true }, q2: { planned: "sonnet", triggered: false } };
@@ -27,7 +29,8 @@ export async function v1Session(share?: number): Promise<Record<string, unknown>
   const g = globalThis as { __piExperimentsApi_v1?: unknown };
   g.__piExperimentsApi_v1 = { version: 1, flag: (_n: string, d: string) => d, armFor: (s: string) => (s === "s-main" ? { id: ARM } : undefined) };
   try {
-    const h = harness({ settings: { spotCheck: { enabled: true, share: 1 }, ...(share === undefined ? {} : { experiments: { cloudOnlyShare: share } }) } as never, extra: { rng: () => 0 } });
+    // LF20.T5a: an E0 v1 session (a snapshot before 0.5.0), pinned so the case holds after the release that sets the package to 0.5.0
+    const h = harness({ routerVersion: V1, settings: { spotCheck: { enabled: true, share: 1 }, ...(share === undefined ? {} : { experiments: { cloudOnlyShare: share } }) } as never, extra: { rng: () => 0 } });
     h.f.fire("session_start", {}, share === undefined ? {} : { sessionManager: { getSessionId: () => "s-main" }, model: { provider: "anthropic", id: "claude-opus-5-5" } });
     accepted(await h.a.spawn({ name: "q1", task: card() }));
     h.a.emit({ type: "spawn", name: "q1", by: "main", parent: "main", childSessionId: "s-q1", ts: 1 });
@@ -69,10 +72,9 @@ test("NR-2 cloud-first lines", async () => {
 test("NR-2 the session line is the only new line, at the real default share", async () => {
   const share = defaults().experiments.cloudOnlyShare;
   assert.equal(share, 0.1);
-  const version: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
   // draw("task-router", "E0", "s-main") ≈ 0.09 < 0.9: the session is drawn as-used, so every spawn is placed as before
   const session = { v: 2, ts: "2026-10-02T12:00:00.000Z", event: "session", taskId: "s-main", profile: "cloud-first",
-    mainModel: "anthropic/claude-opus-5-5", startSet: false, localMembers: "on", cloudOnlyShare: share, routerVersion: version, arms: ["E0=as-used"] }; // E0's arm (LF2.T7), its share (R3A.T1)
+    mainModel: "anthropic/claude-opus-5-5", startSet: false, localMembers: "on", cloudOnlyShare: share, routerVersion: V1, arms: ["E0=as-used"] }; // E0's arm (LF2.T7), its share (R3A.T1)
   assert.deepEqual(await v1Session(share), [session, ...fixture().map((l) => ({ ...now(l), v: 2 }))]);
 });
 

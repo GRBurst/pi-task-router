@@ -7,17 +7,20 @@ import { card, harness } from "./harness.ts";
 
 const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 const E0_ALL = { experiments: { cloudOnlyShare: 1 } };
+/** LF20.T5a (E0 v2, D99, D108): the cloud-first sessions here state E0 v1 (a snapshot taken before 0.5.0): pinned, so they hold after
+ *  the release that sets the package to 0.5.0; their lines carry the pinned version. */
+const V1 = "0.4.0";
 const CTX = { sessionManager: { getSessionId: () => "s-main" }, model: { provider: "anthropic", id: "claude-opus-5-5" } };
 
 const sessions = (settings: Record<string, unknown>, apiExt = false) => {
-  const h = harness({ settings: settings as never, apiExt });
+  const h = harness({ routerVersion: V1, settings: settings as never, apiExt });
   h.f.fire("session_start", { reason: "startup" }, CTX);
   return h.lines().filter((l) => l.event === "session");
 };
 
 test("MEAS-1", () => {
   const want = (profile: string) => [{ v: 2, ts: "2026-10-02T12:00:00.000Z", event: "session", taskId: "s-main", profile,
-    mainModel: "anthropic/claude-opus-5-5", startSet: false, localMembers: "on", routerVersion: VERSION }];
+    mainModel: "anthropic/claude-opus-5-5", startSet: false, localMembers: "on", routerVersion: V1 }];
   assert.match(VERSION, /^\d+\.\d+\.\d+/);
   // legacy local mode: always, whatever the share
   assert.deepEqual(sessions({ mode: "local" }, true), want("local-mode"));
@@ -34,9 +37,9 @@ test("MEAS-3", () => {
     assert.equal(line!.cloudOnlyShare, share, `share ${share}`);
   }
   // a resume under another share: the snapshot's share, the one the draw used, not the settings'
-  const first = harness({ settings: { experiments: { cloudOnlyShare: 0.5 } } as never });
+  const first = harness({ routerVersion: V1, settings: { experiments: { cloudOnlyShare: 0.5 } } as never });
   first.f.fire("session_start", { reason: "startup" }, CTX);
-  const again = harness({ settings: { experiments: { cloudOnlyShare: 0.2 } } as never });
+  const again = harness({ routerVersion: V1, settings: { experiments: { cloudOnlyShare: 0.2 } } as never });
   again.f.entries.push(...first.f.entries);
   again.f.fire("session_start", { reason: "resume" }, { ...CTX, sessionManager: { getSessionId: () => "s-main",
     getBranch: () => again.f.entries.map((e) => ({ type: "custom", customType: e.type, data: e.data })) } });
@@ -55,7 +58,7 @@ test("MEAS-3", () => {
 const ctxOf = (id: string) => ({ sessionManager: { getSessionId: () => id }, model: { provider: "anthropic", id: "claude-opus-5-5" } });
 
 test("MEAS-1 child: a child session that loads the router writes no line and draws nothing", async () => {
-  const h = harness({ settings: E0_ALL as never });
+  const h = harness({ routerVersion: V1, settings: E0_ALL as never });
   h.a.agents.push({ name: "c1", parent: "main", sessionId: "s-c1", model: "m", thinkingLevel: undefined, state: "running" });
   h.f.fire("session_start", { reason: "startup" }, ctxOf("s-c1"));
   assert.deepEqual(h.lines(), []);
@@ -67,7 +70,7 @@ test("MEAS-1 child: a child session that loads the router writes no line and dra
 });
 
 test("MEAS-1 no session id: no line and no draw (an empty id would give every such session one arm)", async () => {
-  const h = harness({ settings: E0_ALL as never });
+  const h = harness({ routerVersion: V1, settings: E0_ALL as never });
   h.f.fire("session_start", { reason: "startup" }, {});
   assert.deepEqual(h.lines(), []);
   assert.equal(((await h.a.spawn({ name: "c1", task: card() })) as any).model, "llama/qwen3.8");
@@ -80,7 +83,7 @@ test("MEAS-1 no actor API: routing is off, so no draw and no localMembers", () =
 });
 
 test("MEAS-1 resume: every session_start of a session writes a line; the draw is a function of the id, so the lines agree and the first one stands (outcome log, Session)", () => {
-  const h = harness({ settings: { experiments: { cloudOnlyShare: 0.5 } } as never }); // a share that splits sessions: a redraw would show
+  const h = harness({ routerVersion: V1, settings: { experiments: { cloudOnlyShare: 0.5 } } as never }); // a share that splits sessions: a redraw would show
   const reasons = ["startup", "reload", "resume", "resume", "reload", "resume", "resume", "reload", "resume", "resume"];
   for (const reason of reasons) h.f.fire("session_start", { reason }, ctxOf("s-main"));
   const lines = h.lines().filter((l) => l.event === "session");

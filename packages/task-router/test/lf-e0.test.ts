@@ -10,6 +10,10 @@ import type { Card, T2 } from "../core/types.ts";
 import { assign } from "../core/strategy/arms.ts";
 import { draw, pick } from "../core/strategy/draw.ts";
 
+/** LF20.T5a (E0 v2, D99, D108): these cases state E0 v1, the per-session design of a session whose snapshot predates 0.5.0; pinned so
+ *  they hold after the release that sets the package to 0.5.0 (an unpinned new session is then E0 v2, test/lf-e0v2.test.ts). */
+const V1 = "0.4.0";
+
 const LOCAL = Object.values(defaults().models).filter((m) => m.route === "local").map((m) => m.model);
 const KINDS = ["scout", "mechanical", "implement", "debug-design", "review", "plan"];
 const T2S: T2[] = ["security", "concurrency", "repo-wide"];
@@ -31,7 +35,7 @@ const cards = (n: number): Card[] => {
 
 /** One session (`share`, its id) placing `cs` in turn: the model each spawn runs on ("REJECT" for a refusal), and the session lines. */
 async function session(share: number, id: string, cs: Card[]) {
-  const h = harness({ settings: { experiments: { cloudOnlyShare: share } } as never });
+  const h = harness({ routerVersion: V1, settings: { experiments: { cloudOnlyShare: share } } as never });
   h.f.fire("session_start", { reason: "startup" }, ctx(id));
   provideSkills(h, SKILLS);
   const models: string[] = [];
@@ -64,7 +68,7 @@ const QWEN = "llama/qwen3.8";
 const E0_OFF = "cloud-only session (E0): local members are off";
 type H = ReturnType<typeof harness>;
 const e0 = (settings: Record<string, unknown>, id = "s-main") => {
-  const h = harness({ settings: { experiments: { cloudOnlyShare: 1 }, ...settings } as never });
+  const h = harness({ routerVersion: V1, settings: { experiments: { cloudOnlyShare: 1 }, ...settings } as never });
   const c = {
     hasUI: true, modelRegistry: { find: (p: string, m: string) => (`${p}/${m}` === QWEN ? { provider: p, id: m } : undefined), getAvailable: () => [] },
     ui: { notify: () => undefined, setStatus: () => undefined }, model: { provider: "anthropic", id: "claude-opus-5-5" },
@@ -151,7 +155,7 @@ test("E0 via registry", () => {
     }
   }
   const start = (id: string, settings: Record<string, unknown>, entries: { type: string; data: unknown }[] = []) => {
-    const h = harness({ settings: settings as never });
+    const h = harness({ routerVersion: V1, settings: settings as never });
     h.f.entries.push(...entries);
     h.f.fire("session_start", { reason: entries.length ? "resume" : "startup" },
       { ...ctx(id), sessionManager: { getSessionId: () => id, getBranch: () => h.f.entries.map((e) => ({ type: "custom", customType: e.type, data: e.data })) } });
@@ -169,7 +173,7 @@ test("E0 via registry", () => {
   // D93: outside E0's eligibility the session line has neither localMembers nor an E0 arm
   assert.deepEqual(start("s-off", { ...share(1), routing: false }).session, [[undefined, undefined]]);
   // a session without an id, and a child, draw nothing: no snapshot either
-  const none = harness({ settings: share(1) as never });
+  const none = harness({ routerVersion: V1, settings: share(1) as never });
   none.f.fire("session_start", { reason: "startup" }, {});
   none.a.agents.push({ name: "c1", parent: "main", sessionId: "s-c1", model: "m", thinkingLevel: undefined, state: "running" });
   none.f.fire("session_start", { reason: "startup" }, ctx("s-c1"));
@@ -263,7 +267,7 @@ test("MEAS-4 an explicit model and a force: planned is what the plan picked, a f
 test("MEAS-4 the randomized leg: the as-used plan's draw decides `planned` in both arms", async () => {
   for (const [u, want] of [[0, "sonnet"], [0.99, "qwen-local"]] as const) {
     for (const share of [0, 1]) {
-      const h = harness({ settings: { experiments: { cloudOnlyShare: share }, randomize: { enabled: true, share: 0.5 } } as never, extra: { rng: () => u } });
+      const h = harness({ routerVersion: V1, settings: { experiments: { cloudOnlyShare: share }, randomize: { enabled: true, share: 0.5 } } as never, extra: { rng: () => u } });
       h.f.fire("session_start", { reason: "startup" }, ctx("s-main"));
       assert.equal((await placed(h, "r1")).line?.planned, want, `draw ${u}, share ${share}`);
     }
@@ -280,7 +284,7 @@ test("MEAS-4 logging changes no routing: a cloud-only session routes, draws and 
   });
   const run = async (settings: Record<string, unknown>) => {
     const next = seeded(4242), draws: number[] = [];
-    const h = harness({ settings: { randomize: { enabled: true, share: 0.5 }, ...settings } as never,
+    const h = harness({ routerVersion: V1, settings: { randomize: { enabled: true, share: 0.5 }, ...settings } as never,
       extra: { rng: () => { const u = next(1_000_000) / 1_000_000; draws.push(u); return u; } } });
     h.f.fire("session_start", { reason: "startup" }, ctx("s-main"));
     provideSkills(h, SKILLS);
