@@ -13,7 +13,9 @@ export const ROOT = { slug: "auth", goal: "add a login", check: "true", estimate
 export const PLAN = { summary: "one package", children: [
   { slug: "form", goal: "build the login form", files: ["src/form/**"], estimate: { lines: 60, kind: "code" }, check: "npm test -- form" }] };
 
-export async function rig(raw: Record<string, unknown> = {}, o: { servingFetch?: unknown; registry?: unknown } = {}) {
+/** `second`: the split has a sibling package `auth.list`, started too. */
+const LIST = { slug: "list", goal: "build the login list", files: ["src/list/**"], estimate: { lines: 60, kind: "code" }, check: "npm test -- list" };
+export async function rig(raw: Record<string, unknown> = {}, o: { servingFetch?: unknown; registry?: unknown; second?: boolean } = {}) {
   const r = tempRepo();
   const git = createGit(gitRunner("git", r.env));
   const full = { experiments: { cloudOnlyShare: 0 }, profile: "local-first", localFirst: { experimental: true }, ...raw };
@@ -25,7 +27,9 @@ export async function rig(raw: Record<string, unknown> = {}, o: { servingFetch?:
     sessionManager: { getSessionId: () => "s-main", getBranch: () => [] } };
   h.f.fire("session_start", { reason: "startup" }, ctx);
   const call = async (tool: string, params: Record<string, unknown>) => (await h.f.callTool(tool, params, ctx)) as { isError?: boolean; content: { text: string }[] };
-  for (const [t, p] of [["start_branch", ROOT], ["split", PLAN], ["start_branch", { parent: "auth", child: "form" }]] as const) {
+  const plan = o.second ? { ...PLAN, children: [...PLAN.children, LIST] } : PLAN;
+  for (const [t, p] of [["start_branch", ROOT], ["split", plan], ["start_branch", { parent: "auth", child: "form" }],
+    ...(o.second ? [["start_branch", { parent: "auth", child: "list" }] as const] : [])] as const) {
     const x = await call(t, p as never);
     assert.equal(x.isError, undefined, x.content[0]!.text);
   }

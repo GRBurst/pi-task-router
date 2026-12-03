@@ -389,7 +389,8 @@ placement sets the child's level itself).
   turns (armed again below it). The main's `context-soft` hint comes at the
   main value (not at `hints.contextSoftTokens`, which the legacy local mode
   keeps) and names no fold. The main's `context-fold` hint comes at a package
-  boundary (a node merged) while its context is above the main value, and at
+  boundary (a node merged, and no other package's child working) while its
+  context is above the main value, and at
   the fold point wherever it is: a fold rewrites the local prefix, which costs
   minutes of prefill, so the router names only those points. The router folds
   nothing itself and depends on no folding extension. When a local request of

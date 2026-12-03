@@ -169,6 +169,29 @@ test("LOC-5 fold: above the soft value inside a package → no fold hint; at a p
   assert.deepEqual(s.hints().filter((h) => h[0] === "context-fold").length, 1);
 });
 
+test("LOC-5 fold: a merge while a sibling package's child is working is no boundary; with the sibling idle it is (rv-lf12 M1)", async () => {
+  const run = async (state: "running" | "idle") => {
+    const s = await rig({}, { second: true });
+    for (const [name, files, node] of [["p1", ["src/form/a.ts"], "auth.form"], ["p2", ["src/list/a.ts"], "auth.list"]] as const) {
+      const r = await s.h.a.api.spawn!({ name, systemPrompt: "sys", message: "go", task: card({ kind: "implement", files: [...files], package: node } as never) } as never);
+      assert.equal(r.ok, true, JSON.stringify(r));
+    }
+    s.h.a.agents.find((a) => a.name === "p1")!.state = "running";
+    s.h.a.agents.find((a) => a.name === "p2")!.state = state;
+    s.usage.tokens = 100 * K;
+    assert.deepEqual(s.pair(), [soft(1, MAIN_SOFT96)]);
+    merged(s); // auth.form merges; its child p1 is still listed as running
+    return s;
+  };
+  const busy = await run("running");
+  assert.deepEqual(busy.pair("bash", { command: "true" }), [], "the sibling's child works: folding now would hold its local queue behind a re-prefill");
+  assert.deepEqual(busy.hints(), [["context-soft", "hint", 1]]);
+  merged(busy, "auth.list"); // the last package merges: nothing is working any more
+  assert.deepEqual(busy.pair("read", { path: "z.ts" }), [fold(1, FOLD_BOUNDARY)], "the next merge with nothing working is a boundary");
+  const calm = await run("idle");
+  assert.deepEqual(calm.pair("bash", { command: "true" }), [fold(1, FOLD_BOUNDARY)], "a sibling that is not running does not hold the boundary");
+});
+
 test("LOC-5 fold: a boundary with a small context hints nothing, and is not remembered", async () => {
   const s = await rig();
   s.usage.tokens = 50 * K;

@@ -460,14 +460,20 @@ export function installLocal(pi: Pi, d: LocalDeps) {
   const lfSoft = (ds: Delivery[]): Delivery[] =>
     lfMain() ? ds.map((x) => (x.trip === "context-soft" && x.stage === "hint" ? { ...x, text: mainSoftText(context().mainSoft) } : x)) : ds;
   /** LOC-5 c (LF12.T7): the main's fold hint, a delivery of its own (no engine: one per stretch, no steer stage). A package boundary =
-   *  a node merged since the last reading (the tree's merged count grew); the first reading sets the baseline. */
+   *  a node merged since the last reading (the tree's merged count grew) while no other package is being worked on (rv-lf12 M1: a fold
+   *  re-prefills the local prefix and the child's request would queue behind it); the first reading sets the baseline. */
   let foldState = EMPTY_FOLD, foldN = 0, mergedSeen = 0;
   const mergedCount = (): number => (d.nodes ? Object.values(d.nodes.tree.tree().nodes).filter((n) => n.state === "merged").length : 0);
   resetFold = () => { foldState = EMPTY_FOLD; mergedSeen = mergedCount(); };
+  /** A package child is working: listed `running`, its placement's `meta.node` an `active` node. */
+  const packageWorking = (): boolean => (d.api()?.list() ?? []).some((a) => {
+    const node = (a.policyMeta as { node?: unknown } | undefined)?.node;
+    return a.state === "running" && typeof node === "string" && !!tree && nodeOf(tree.tree(), node)?.state === "active";
+  });
   const fold = (ctx: any): Delivery[] => {
     if (!lfMain()) return [];
     const m = mergedCount();
-    if (m > mergedSeen) foldState = { ...foldState, boundary: true };
+    if (m > mergedSeen && !packageWorking()) foldState = { ...foldState, boundary: true };
     mergedSeen = m;
     const c = context(), r = contextFold(foldState, ctx?.getContextUsage?.()?.tokens, c);
     foldState = r.state;
