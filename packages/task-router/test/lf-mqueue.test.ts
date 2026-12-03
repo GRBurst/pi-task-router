@@ -105,3 +105,97 @@ test("MQ-1 property over random interleavings across 3 targets: ≤ 1 holder, FI
     }
   }
 });
+
+// LF11.T2 (spec MQ-4, §2.2; D118): every queue change is one `task-router/mqueue` entry `{v: 1, target, child, op, at}`. A restore
+// (session_start) replays them: a lock whose holder wrote no `release` is released (its `release` entry written, so a second restore
+// finds it free) and reported; the waiters come back in order as dormant reservations, never granted and never blocking; a node that
+// asks again takes its restored place, ahead of later live waiters; a reservation of a node no longer live leaves (a `leave` entry).
+test("MQ-4 restored: a stale holder released, the waiters dormant in order", async () => {
+  const { MQUEUE_TYPE } = await import("../core/local/mqueue.ts");
+  assert.equal(MQUEUE_TYPE, "task-router/mqueue");
+  const entries: Array<{ type: string; customType: string; data: unknown }> = [];
+  const append = (customType: string, data: unknown) => { entries.push({ type: "custom", customType, data }); };
+  let t = 1000;
+  const q = createMergeQueue({ append, now: () => t });
+  held(await q.acquire("lm/root", "root.a"));
+  t = 1100; void q.acquire("lm/root", "root.b");
+  t = 1200; void q.acquire("lm/root", "root.c");
+  const gone = new AbortController();
+  t = 1250; void q.acquire("lm/root", "root.x", gone.signal);
+  gone.abort();
+  t = 1300; const m = held(await q.acquire("main", "root.z"));
+  t = 1400; const pw = q.acquire("main", "root");
+  t = 1500; m();
+  held(await pw); // `root` waited 1400 → 1500, then the shutdown: no release
+  await settle();
+  const ops = entries.map((e) => { const d = e.data as Record<string, unknown>; return `${d.op} ${d.target} ${d.child} ${d.at}`; });
+  assert.deepEqual(ops, ["acquire lm/root root.a 1000", "enqueue lm/root root.b 1100", "enqueue lm/root root.c 1200", "enqueue lm/root root.x 1250",
+    "leave lm/root root.x 1250", "acquire main root.z 1300", "enqueue main root 1400", "release main root.z 1500", "acquire main root 1500"]);
+  assert.ok(entries.every((e) => e.customType === MQUEUE_TYPE && (e.data as { v?: unknown }).v === 1));
+
+  // the resume: other entries and malformed ones are ignored
+  const r = createMergeQueue({ append, now: () => 9000 });
+  const branch = [{ type: "message" }, ...entries, { type: "custom", customType: MQUEUE_TYPE, data: { v: 2, target: "t", child: "y", op: "acquire", at: 1 } },
+    { type: "custom", customType: MQUEUE_TYPE, data: { v: 1, target: "t", child: "y", op: "steal", at: 1 } }];
+  assert.deepEqual(r.restore(branch), [{ target: "lm/root", node: "root.a", waitMs: 0 }, { target: "main", node: "root", waitMs: 100 }]);
+  assert.deepEqual(r.snapshot(), { "lm/root": { waiters: [], dormant: ["root.b", "root.c"] } });
+  assert.deepEqual(entries.slice(-2).map((e) => e.data), [{ v: 1, target: "lm/root", child: "root.a", op: "release", at: 9000 },
+    { v: 1, target: "main", child: "root", op: "release", at: 9000 }]);
+  // released once: a second restore finds the locks free and the same reservations
+  assert.deepEqual(createMergeQueue().restore(entries), []);
+
+  // dormant reservations never block: d holds at once; c asks again while d holds and takes its place ahead of e, a later live waiter
+  const d = held(await r.acquire("lm/root", "root.d"));
+  const order: string[] = [];
+  const pe = r.acquire("lm/root", "root.e").then((x) => { order.push("e"); return x; });
+  const pc = r.acquire("lm/root", "root.c").then((x) => { order.push("c"); return x; });
+  await settle();
+  assert.deepEqual(r.snapshot()["lm/root"], { holder: "root.d", waiters: ["root.c", "root.e"], dormant: ["root.b"] });
+  d();
+  const c = held(await pc);
+  assert.deepEqual(order, ["c"]);
+  c();
+  held(await pe)();
+  // never granted: b is still a reservation, the lock is free
+  assert.deepEqual(r.snapshot(), { "lm/root": { waiters: [], dormant: ["root.b"] } });
+  // b asks again on a free lock: it holds at once, its reservation spent
+  held(await r.acquire("lm/root", "root.b"))();
+  assert.deepEqual(r.snapshot(), {});
+
+  // a node no longer live (merged, abandoned, gone from the tree) leaves its reservation at the restore: one `leave` entry
+  const at = entries.length, s = createMergeQueue({ append, now: () => 9500 });
+  assert.deepEqual(s.restore(entries.slice(0, 9), (n) => n !== "root.b"), [{ target: "lm/root", node: "root.a", waitMs: 0 }, { target: "main", node: "root", waitMs: 100 }]);
+  assert.deepEqual(s.snapshot(), { "lm/root": { waiters: [], dormant: ["root.c"] } });
+  assert.deepEqual(entries.slice(at).map((e) => (e.data as { op: string; child: string }).op + " " + (e.data as { child: string }).child),
+    ["release root.a", "release root", "leave root.b"]);
+});
+
+// MQ-4 in the shell: the queue is restored at session_start from the branch; a lock held at shutdown is released then, with one
+// `mqueue` line `outcome: "aborted"` (the node's branch from the tree, the main session's id).
+test("MQ-4 shell: a lock held at shutdown → released at session_start, one mqueue line aborted", async () => {
+  const { harness } = await import("./harness.ts");
+  const { MQUEUE_TYPE } = await import("../core/local/mqueue.ts");
+  const LF = { profile: "local-first", localFirst: { experimental: true } } as never;
+  const ctx = (branch: unknown[]) => ({ sessionManager: { getSessionId: () => "s-mq", getBranch: () => branch } });
+  const node = (id: string, parent?: string) => ({ id, ...(parent !== undefined && { parent }), depth: parent === undefined ? 0 : 1,
+    kind: parent === undefined ? "plan" : "leaf", branch: `lm/${id}`, worktree: `/r/.worktrees/${id}`, base: "0".repeat(40), profile: "local-first",
+    estimate: { lines: 0, kind: "code" }, state: "active", started: [], merged: [], contacts: {}, ladder: [], effort: "high" });
+  const live = harness({ settings: LF });
+  live.f.fire("session_start", { reason: "startup" }, ctx([]));
+  for (const n of [node("root"), node("root.a", "root"), node("root.b", "root")]) assert.equal(live.router.tree.apply({ op: "add", node: n as never }), undefined);
+  const mq = (live.router as unknown as { mqueue: ReturnType<typeof createMergeQueue> }).mqueue;
+  held(await mq.acquire("lm/root", "root.a"));
+  void mq.acquire("lm/root", "root.b");
+  await settle();
+  const branch = live.f.entries.map((e) => ({ type: "custom", customType: e.type, data: e.data }));
+  assert.equal(branch.filter((e) => e.customType === MQUEUE_TYPE).length, 2);
+  assert.deepEqual(live.lines().filter((l) => l.event === "mqueue"), []);
+
+  const resumed = harness({ settings: LF });
+  resumed.f.fire("session_start", { reason: "resume" }, ctx(branch));
+  const lines = resumed.lines().filter((l) => l.event === "mqueue");
+  assert.deepEqual(lines.map((l) => [l.taskId, l.target, l.branch, l.waitMs, l.outcome, l.sessionId]), [["root.a", "lm/root", "lm/root.a", 0, "aborted", "s-mq"]]);
+  const rmq = (resumed.router as unknown as { mqueue: ReturnType<typeof createMergeQueue> }).mqueue;
+  assert.deepEqual(rmq.snapshot(), { "lm/root": { waiters: [], dormant: ["root.b"] } });
+  assert.deepEqual((resumed.f.entries.at(-1)?.data as { op?: string }).op, "release");
+});

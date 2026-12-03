@@ -30,6 +30,7 @@ import { cardSection, coordinatorSection, localSection } from "./prompt.ts";
 import { activeSet, componentOn, isLocal, opusLeft, statusText } from "./local/mode.ts";
 import { installLocal } from "./local/install.ts";
 import { createTreeStore } from "./local/treestore.ts";
+import { createMergeQueue } from "./local/mqueue.ts";
 import { createContacts } from "./local/contacts.ts";
 import { createContactGate } from "./local/contacts.ts";
 import { policyClass } from "./local/splittool.ts";
@@ -152,6 +153,8 @@ export function install(pi: PiLike, deps: Deps) {
   const childArms = (node: string): Record<string, string> => armsToMap(arms.armsFor("child", `${sessionId ?? ""}:${node}`));
 
   const nowMs = () => now().getTime();
+  // MQ-4 (LF11.T2): the merge queue, restored at every session_start from its `task-router/mqueue` entries (D118).
+  const mqueue = createMergeQueue({ append: (type, data) => pi.appendEntry?.(type, data), now: nowMs });
   const api = deps.api ?? (() => (globalThis as { __subagentsApi_v1?: SubagentsApiV1 }).__subagentsApi_v1);
   // A routed child's tripwires (design §3.1.3): the policy composes their guard in local mode with hints on.
   const childTrips = createChildTrips({ settings, api, log });
@@ -398,6 +401,11 @@ export function install(pi: PiLike, deps: Deps) {
     // PRO-3 (spec §2.2): the last profile entry, else the settings; the first local-first start records the settings' choice.
     if (!profile.restore(branch, (t) => ctx?.ui?.notify?.(t, "warning"), api3(ctx)) && sid && profile.current() === "local-first") profile.set("local-first", "settings");
     tree.restore(branch);
+    // MQ-4 (D118): a lock held at shutdown is released, one `mqueue` line `aborted` each; the waiters of nodes still live stay dormant
+    const open = (id: string): boolean => { const n = tree.tree().nodes[id]; return n !== undefined && n.state !== "merged" && n.state !== "abandoned"; };
+    for (const x of mqueue.restore(branch, open)) {
+      log.mqueue({ node: x.node, target: x.target, branch: tree.tree().nodes[x.node]?.branch ?? "", waitMs: x.waitMs, outcome: "aborted", sessionId });
+    }
     ensureLocalTools();
     force.start(ctx, problems); // plan D8: its problem joins the one notification below
     lm.start(ctx); // the Opus budget (D30) before the status line shows it
@@ -578,5 +586,5 @@ export function install(pi: PiLike, deps: Deps) {
   });
 
   // `routing`: the policy's children and attempt state, test-only (E0 v2, MEAS-7, MEAS-13): nothing outside the tests reads it
-  return { log, settings, arms, profile, tree, tickets, routing: { children: pd.children, attempts: pd.attempts, shadow: pd.shadow! }, overseer: lm.overseer, budget: lm.budget, branches: lm.branches, approvals: lm.approvals, fixer: lm.fixer, ready: lm.ready, settled: lm.settled, contacts, ladder: lm.ladder, quota };
+  return { log, settings, arms, profile, tree, tickets, routing: { children: pd.children, attempts: pd.attempts, shadow: pd.shadow! }, overseer: lm.overseer, budget: lm.budget, branches: lm.branches, approvals: lm.approvals, fixer: lm.fixer, ready: lm.ready, settled: lm.settled, contacts, ladder: lm.ladder, quota, mqueue };
 }
