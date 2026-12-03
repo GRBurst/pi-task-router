@@ -56,7 +56,7 @@ export type NodeDeps = { tree: TreeStore; localFirst(): boolean; caps(): Caps; s
   reviewArms(unit: string): Arms;
   /** MQ-1 (LF11.T5): the merge queue a local-first node's `request_merge` holds its target's lock in (the shell's, restored at
    *  session_start). Required, like `reviewArms`: a composition that forgot it would merge siblings without the lock. */
-  mqueue: Pick<MergeQueue, "acquire">;
+  mqueue: Pick<MergeQueue, "acquire" | "snapshot">;
   log: { node(i: Omit<NodeLogInput, "now">): void; split(i: Omit<SplitLogInput, "now">): void; ladder(i: Omit<LadderInput, "now">): void;
     mqueue(i: Omit<MQueueInput, "now">): void } & ContactLog };
 const fail = (e: string): Result<never> => ({ ok: false, errors: [e] });

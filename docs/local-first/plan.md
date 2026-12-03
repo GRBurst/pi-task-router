@@ -1893,6 +1893,10 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   focal diff, the ladder's hand-off class, the fit check, the size hints) read the node's own work only; D120 keeps the first
   base in `rebases[0].base`. The branch record's `base` is not the node's and stays. Test `lf-mqueue-git` "MQ-2: a rebase moves
   the node's base to the target's tip" (also after a replay).
+- M7: the merge that completes a split says so: "a fit check of <node> runs in the background (advisory, TREE-9): a miss
+  arrives as a message". A miss while the node holds or waits for its target's lock (`FitPorts.merging`, install: the merge
+  queue's snapshot; `NodeDeps.mqueue` picks `snapshot` too) is its contact only, like one on a node no longer open: no op `fit`,
+  no message. Test `lf-fit` "TREE-9: a miss while the node merges up → its contact only".
 
 ### LF12 — Thinking budget per request; context values (design §5.7; gaps 19, 20)
 

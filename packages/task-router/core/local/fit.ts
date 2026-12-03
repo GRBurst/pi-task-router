@@ -94,6 +94,8 @@ export type FitPorts = {
   cwd(): string; now(): number; tell(content: string): void;
   /** Paths the fix package never lists (the router's split files, D85). */
   skip?(path: string): boolean;
+  /** rv-lf11 M7: the node's own merge up holds or waits for its target's lock (a miss then is its contact only). */
+  merging?(node: string): boolean;
 };
 /** The diff lines asked of git before the character cut. */
 const DIFF_LINES = 4000;
@@ -118,9 +120,9 @@ export async function fitCheckRun(p: FitPorts, id: string): Promise<ContactOutco
       ...(out.ok ? { member: out.member, model: out.model, reviewId: out.reviewId } : tried!), outcome });
   }
   if (!out.ok || out.value.verdict === "fit") return outcome;
-  // D126: a miss on a node no longer open (it merged up meanwhile) is its contact only
+  // D126: a miss on a node no longer open (it merged up meanwhile) or merging up now (rv-lf11 M7) is its contact only
   const now = nodeOf(p.tree.tree(), n.id);
-  if (!now || !isOpen(now) || now.fitFix !== undefined) return outcome;
+  if (!now || !isOpen(now) || now.fitFix !== undefined || p.merging?.(n.id)) return outcome;
   const files = st.map((f) => f.path).filter((f) => !p.skip?.(f));
   const fix = fixChild(now, out.value.reasons, files.length > 0 ? files : now.split!.children.flatMap((c) => c.files), p.strategy.tierBudget(tier, "standard"),
     unit.check ?? now.split!.children[0]!.check);

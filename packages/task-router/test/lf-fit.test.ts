@@ -87,6 +87,25 @@ test("TREE-9", async () => {
   assert.equal(x.told().length, 1);
 });
 
+
+// rv-lf11 M7: the last child's merge says a fit check is pending; a miss that arrives while the node's own merge up holds (or waits
+// for) its target's lock is its contact only: no fix package is added to a node about to merge, no message steers the main to it
+test("TREE-9: a miss while the node merges up → its contact only", async () => {
+  const x = await fitRig([MISS]);
+  assert.equal((await x.call("request_merge", { branch: x.form.details.branch })).details.status, "merged");
+  const mq = (x.h.router as unknown as { mqueue: { acquire(t: string, n: string): Promise<{ ok: true; release(): void }> } }).mqueue;
+  const held = await mq.acquire("main", "auth"); // the root's merge up holds main's lock
+  const m = await x.call("request_merge", { branch: x.docs.details.branch });
+  assert.equal(m.details.status, "merged", m.content[0]!.text);
+  assert.ok(m.content[0]!.text.includes("a fit check of auth runs in the background"), m.content[0]!.text);
+  await x.until(() => x.contacts().length === 1, "the fit contact");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(x.contacts().map((l) => [l.node, l.outcome]), [["auth", "revise"]]);
+  assert.deepEqual(x.node("auth").split!.children.map((c) => c.slug), ["form", "docs"], "no fix package");
+  assert.equal(x.node("auth").fitFix, undefined);
+  assert.equal(x.told().length, 0, "no message");
+  held.release();
+});
 test("TREE-9: fit → nothing", async () => {
   const x = await fitRig([FIT]);
   assert.equal((await x.call("request_merge", { branch: x.form.details.branch })).details.status, "merged");

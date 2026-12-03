@@ -192,6 +192,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     classify: (files: Stat) => policyClass(d.settings, nodes.strategy, files), cwd: () => base ?? process.cwd(),
     unit: (n: Node) => contractOf(nodes.tree.tree(), n) ?? branches.all().find((r) => r.branch === n.branch) ?? {},
     skip: (path: string) => isSplitFile(d.settings.plans.dir, path),
+    merging: (id: string) => Object.values(nodes.mqueue.snapshot()).some((l) => l.holder === id || l.waiters.includes(id)),
     tell: (content: string) => pi.sendMessage?.({ customType: FIT_MESSAGE_TYPE, content, display: true }, { deliverAs: "steer", triggerTurn: true }) });
   /** Merge approvals (design §3.4.3), rebuilt from the session at `start`. */
   const approvals = createApprovals((type, data) => pi.appendEntry?.(type, data));

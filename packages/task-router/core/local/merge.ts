@@ -337,7 +337,11 @@ export async function requestMerge(p: MergePorts, input: Input, cwd: string): Pr
   // CON-8 (LF8.T16): the spot unit of a merge, offered once its merge line is written
   if (r.status === "merged" && seen.spot) try { p.spot?.(seen.spot); } catch { /* an instrument: never the merge's failure */ }
   // TREE-9 (LF11.T9): after the merge line, never in the merge's way
-  if (r.status === "merged" && seen.fit !== undefined) try { p.fit?.(seen.fit); } catch { /* advisory: never the merge's failure */ }
+  if (r.status === "merged" && seen.fit !== undefined && p.fit) {
+    try { p.fit(seen.fit); } catch { return r; /* advisory: never the merge's failure */ }
+    // rv-lf11 M7: the main learns a fit check is pending before it asks for the node's merge up
+    return { ...r, detail: `${r.detail}; a fit check of ${seen.fit} runs in the background (advisory, TREE-9): a miss arrives as a message` };
+  }
   return r;
 }
 /** A queued request (MQ-1 b): its node, the target branch's name (the lock), how long it waited; `ok: false`: it left the queue
