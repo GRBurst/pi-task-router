@@ -1751,13 +1751,28 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   approval); a refused commit restores the files and is the merge's `git` error. The gate calls it for a local-first
   node whose target is the main branch, after T4's rebase and before the plan, size, scope and check steps.
 
-#### LF11.T6 Conflict or red → a bounded local fix (MQ-3) `[ ] todo`
+#### LF11.T6 Conflict or red → a bounded local fix (MQ-3) `[x] done`
 - Files: `core/local/mqfix.ts` (new), `core/local/merge.ts`; test `lf-mqueue` "MQ-3".
 - RED: a conflicting rebase → `rebase --abort`, lock released (the next waiter proceeds), one fresh local child spawned with the fix card (`cwd` = the node's worktree), no cloud ticket; the fix's failure → the ladder's first step.
+- As built: `mqFix(pkg)` in `core/local/mqfix.ts` is the gate's `mqfix` port (`install.ts` passes it with the package ports):
+  the ladder's `respawn` with the step name `mqfix` (the node's package children killed, a fresh package child that the
+  spawn policy places in the node's worktree at the local member, the package's card; its message: the package, the
+  failure and `mqfixAsk`). The gate notes the conflict (after `rebase --abort`) or the red check (when the `verify` breaker
+  did not trip) and acts after the lock's release, in `requestMerge`: the node's first one records the new tree op
+  `mqfix` (`node.mqfix`, so a resume keeps it; as LF8.T18's `batch` ops, an op beside spec §2.2's list) and spawns the
+  fix; a later one, or a fix that cannot start, enters the ladder (`reason` `conflict` or `check`). The refusal's detail
+  names the fix child or the ladder's step. Without the port (rigs) the refusal stays as before. Tests: `lf-mqueue`
+  "MQ-3" (the shell: a conflict, the fix child's placement, no review, the ladder at the second conflict) and "MQ-3 red"
+  (the merge rig: the waiter merges after the red holder's release; the second red enters the ladder).
 
-#### LF11.T7 Abort leaves the queue (MQ-5 b) `[ ] todo`
+#### LF11.T7 Abort leaves the queue (MQ-5 b) `[x] done`
 - Files: `core/local/merge.ts`; test `lf-mqueue-shell` (new).
 - RED: an aborted `request_merge` (signal) while waiting → `mqueue` line `outcome: "left"`, the queue without it; each merge → one line with `waitMs`, `rereview`.
+- As built: a waiter whose signal aborts gets `status: error (aborted-queue)` with T3's text naming the target, writes
+  its `merge` line (`reason: aborted-queue`) and one `mqueue` line `left` (its `waitMs` until the abort); the queue
+  writes its `leave` entry. The test (the shell, `fake-pi`'s `callTool` takes the call's signal) holds the first
+  sibling in its checks through the shell's `run` seam and checks the four lines: a revise, the left waiter, the
+  holder's merge and the re-reviewed (rebased) merge.
 
 #### LF11.T8 Checks per level (TREE-8) `[ ] todo`
 - Files: `core/local/levelchecks.ts` (new), `core/local/merge.ts`; test `lf-integration` (new).

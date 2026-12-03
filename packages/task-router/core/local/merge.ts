@@ -302,7 +302,9 @@ export async function requestMerge(p: MergePorts, input: Input, cwd: string): Pr
   // MQ-1 b (LF11.T5; S45): a local-first node holds its target's lock from before the rebase until its lines are written
   let q: Queued | undefined;
   try { q = await enqueue(p, input, cwd); } catch { q = undefined; } // no lock: the pipeline reports what it cannot resolve
-  const r = q?.ok === false ? done("error", "aborted", reasonText("aborted", {})) : await attempt(p, input, cwd, seen);
+  // MQ-5 b (LF11.T7): a request aborted while it waits leaves the queue: `aborted-queue`, its `mqueue` line `left`
+  if (q?.ok === false) Object.assign(seen, { branch: q.branch, node: q.node });
+  const r = q?.ok === false ? done("error", "aborted-queue", reasonText("aborted-queue", { main: q.target })) : await attempt(p, input, cwd, seen);
   try {
     const named = seen.branch ?? (typeof input.branch === "string" ? input.branch : "");
     p.log?.({ branch: branchName(named) ? named : "", outcome: r.status === "error" ? "failed" : r.status,
@@ -310,19 +312,21 @@ export async function requestMerge(p: MergePorts, input: Input, cwd: string): Pr
       base: seen.base, target: seen.target, repo: seen.repo, repoId: seen.repoId,
       class: seen.class, classBy: seen.classBy, tier: seen.tier, actualTier: seen.actualTier, node: seen.node });
   } catch { /* the line is best effort */ }
-  if (q?.ok) {
+  if (q) {
     try {
-      p.nodes!.log.mqueue({ node: q.node, target: q.target, branch: q.branch, waitMs: q.waitMs, outcome: mqueueOutcome(r, seen), ...(seen.rereview && { rereview: true }) });
+      p.nodes!.log.mqueue({ node: q.node, target: q.target, branch: q.branch, waitMs: q.waitMs, outcome: q.ok ? mqueueOutcome(r, seen) : "left",
+        ...(seen.rereview && { rereview: true }) });
     } catch { /* best effort */ }
-    q.release(); // the next waiter holds the lock before this returns
+    if (q.ok) q.release(); // the next waiter holds the lock before this returns
   }
   if (seen.fix && p.mqfix) try { return await fixOrLadder(p, r, seen.fix, p.mqfix); } catch { /* the refusal stands */ }
   // CON-8 (LF8.T16): the spot unit of a merge, offered once its merge line is written
   if (r.status === "merged" && seen.spot) try { p.spot?.(seen.spot); } catch { /* an instrument: never the merge's failure */ }
   return r;
 }
-/** A queued request (MQ-1 b): its node, the target branch's name (the lock), how long it waited; `ok: false`: it left the queue. */
-type Queued = { ok: true; node: string; branch: string; target: string; waitMs: number; release(): void } | { ok: false };
+/** A queued request (MQ-1 b): its node, the target branch's name (the lock), how long it waited; `ok: false`: it left the queue
+ *  (its signal aborted while it waited, MQ-5 b). */
+type Queued = { node: string; branch: string; target: string; waitMs: number } & ({ ok: true; release(): void } | { ok: false });
 /** The lock of a local-first node's request (S45): the branch resolved as step 1 does (given, else the active one), its node, the
  *  target's name (the parent node's branch, else the first main branch that exists); acquired before the pipeline reads any tip,
  *  so a waiter reads its target after the holder's merge. undefined: no lock (no queue, no local-first node, no target). */
@@ -341,7 +345,8 @@ async function enqueue(p: MergePorts, input: Input, cwd: string): Promise<Queued
   if (target === undefined) return undefined;
   const clock = p.now ?? Date.now, t0 = clock();
   const got = await queue.acquire(target, node.id, p.signal);
-  return got.ok ? { ok: true, node: node.id, branch, target, waitMs: Math.max(0, clock() - t0), release: got.release } : { ok: false };
+  const at = { node: node.id, branch, target, waitMs: Math.max(0, clock() - t0) };
+  return got.ok ? { ...at, ok: true, release: got.release } : { ...at, ok: false };
 }
 /** MQ-3 (LF11.T6): after a conflict or a red check, with the lock released: the node's one bounded fix by a fresh local child
  *  (recorded by the tree op `mqfix` before it spawns), else (the fix used, or it could not start) the ladder; the refusal's detail

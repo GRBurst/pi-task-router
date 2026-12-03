@@ -40,10 +40,11 @@ export function fakePi() {
     /** Calls every handler; returns their results in order. */
     fire(name: string, e: unknown, ctx: unknown) { return (handlers.get(name) ?? []).map((h) => h(e, ctx)); },
     emit(name: string, d: unknown) { for (const h of bus.get(name) ?? []) h(d); },
-    callTool(name: string, params: unknown, ctx: unknown = {}) {
+    /** `signal`: the call's AbortSignal (pi passes one per tool call; MQ-5 aborts a waiting request_merge). */
+    callTool(name: string, params: unknown, ctx: unknown = {}, signal?: AbortSignal) {
       const t = tools.get(name);
       if (!t) throw new Error(`no tool ${name}`);
-      return t.execute("call-1", params, undefined, undefined, ctx);
+      return t.execute("call-1", params, signal, undefined, ctx);
     },
   };
 }
