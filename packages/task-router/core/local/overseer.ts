@@ -298,20 +298,22 @@ export function createOverseer(d: OverseerDeps) {
     /** The merge fixer (design §3.4.4, D45–D47): a ticket on `fixerMember` at `fixerEffort` (or the active force), cwd the worktree,
      *  every tool with `toolGuard`, the card as its brief; not quiet, so its report and its death reach main. A child the router's
      *  policy did not route is killed (review F1). No Opus budget (D47); like every ticket spawn it counts toward
-     *  `fixerMember`'s dailyCap and slots, and the policy refuses it on a capped or full member (L4 note, decided in L6). */
-    async fixer(x: { worktree: string; reviewId: string; brief: string; message: string; toolGuard?: Guard }):
+     *  `fixerMember`'s dailyCap and slots, and the policy refuses it on a capped or full member (L4 note, decided in L6).
+     *  CON-4 (LF8.T11): the ladder's hand-off is this ticket on `member` (one tier up; its effort as a chosen reviewer's), with its
+     *  own `name` and `prompt`. */
+    async fixer(x: { worktree: string; reviewId: string; brief: string; message: string; toolGuard?: Guard; member?: string; name?: string; prompt?: string }):
       Promise<{ ok: true; name: string } | { ok: false; reason: string }> {
       const a = d.api();
       if (!a || !hasSpawnApi(a) || !ready()) return { ok: false, reason: "the actor's spawn API is not available" };
-      const g = d.settings.mergeGate, routed = d.settings.models[g.fixerMember]?.model;
-      if (!routed) return { ok: false, reason: `mergeGate.fixerMember ${g.fixerMember} is no member` };
-      const f = d.force?.active();
-      const model = f?.model ?? routed, effort = f?.thinkingLevel ?? g.fixerEffort, name = `fixer-${d.hex(3)}`;
-      const ticket = d.tickets.issue({ role: "fixer", reviewId: x.reviewId, member: g.fixerMember, model, effort, cwd: x.worktree, childTools: [],
+      const g = d.settings.mergeGate, member = x.member ?? g.fixerMember, routed = d.settings.models[member]?.model;
+      if (!routed) return { ok: false, reason: `${x.member === undefined ? "mergeGate.fixerMember " : ""}${member} is no member` };
+      const f = d.force?.active(), own = member === g.fixerMember ? g.fixerEffort : memberEffort(d.settings, member);
+      const model = f?.model ?? routed, effort = f?.thinkingLevel ?? own, name = x.name ?? `fixer-${d.hex(3)}`;
+      const ticket = d.tickets.issue({ role: "fixer", reviewId: x.reviewId, member, model, effort, cwd: x.worktree, childTools: [],
         ...(x.toolGuard && { toolGuard: x.toolGuard }), briefAppend: x.brief,
-        ...(f && { forced: { source: f.source, routedModel: routed, routedEffort: g.fixerEffort } }) });
+        ...(f && { forced: { source: f.source, routedModel: routed, routedEffort: own } }) });
       try {
-        const sp = await a.spawn({ name, systemPrompt: FIXER_PROMPT, message: x.message, task: { ticket } }, { by: "main", quiet: false })
+        const sp = await a.spawn({ name, systemPrompt: x.prompt ?? FIXER_PROMPT, message: x.message, task: { ticket } }, { by: "main", quiet: false })
           .catch((err: Error) => ({ ok: false as const, reason: err.message }));
         if (!sp.ok) { d.tickets.forget(name); return { ok: false, reason: sp.reason }; }
         if (d.tickets.owner(name) === undefined) {

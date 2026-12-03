@@ -144,3 +144,47 @@ test("driver: review LF4 m9: a submit_split across a reload reaches the live ins
   assert.ok(s2.ops().some((o) => o.op === "split" && o.node === "auth.form"), "the op is the live session's entry");
   assert.ok(s2.h.f.sent.some((m) => (m.msg as { customType?: string }).customType === "task-router/split"), "the live instance tells the main");
 });
+
+/** pkgRig whose corrective tickets are answered with a valid correction (LF8.T10). */
+async function climbRig() {
+  const s = await pkgRig();
+  let answered = 0;
+  s.h.hooks.onSleep = () => {
+    const ovs = s.h.a.apiSpawns.filter((x) => x.args.name.startsWith("ovs-corrective-"));
+    if (ovs.length <= answered) return;
+    const sp = ovs[answered++]!, submit = (sp.policy as { childTools?: { execute(v: unknown): unknown }[] } | undefined)?.childTools?.[0];
+    void submit?.execute({ rootCause: "the fixture is missing", card: { ...ONE.children[0]!, goal: "build the login form with a fixture" } });
+  };
+  return { ...s, contacts: () => s.h.lines().filter((l) => l.event === "contact") };
+}
+
+test("handoff", async () => {
+  const s = await climbRig();
+  assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f1" })).step, "split");
+  assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f2" })).step, "corrective");
+  const corrected = s.h.a.apiSpawns.at(-1)!.args.name;
+  assert.match(corrected, /^form-corrective-/);
+  // the corrective's child failed too: one open-ended agent one tier up (qwen-local → sonnet), today's fixer ticket
+  const r = await s.h.router.ladder!.enter({ node: "auth.form", reason: "breaker", trip: "same-test", failure: "f3: `npm test` failed 3 times in a row" });
+  assert.equal(r.step, "handoff", r.detail);
+  const sp = s.h.a.apiSpawns.at(-1)!, policy = sp.policy as { model?: string; cwd?: string; childTools?: unknown[]; toolGuard?: unknown };
+  assert.match(sp.args.name, /^form-handoff-/);
+  assert.equal(sp.result.ok, true, JSON.stringify(sp.result));
+  const wt = s.h.router.tree.tree().nodes["auth.form"]!.worktree;
+  assert.equal(policy.model, s.h.router.settings.models.sonnet!.model);
+  assert.equal(policy.cwd, wt);
+  assert.equal(typeof policy.toolGuard, "function");
+  assert.ok(String(sp.args.systemPrompt).includes("report to main"), sp.args.systemPrompt);
+  assert.ok(sp.args.message.startsWith("Package auth.form: build the login form\n"), sp.args.message);
+  assert.ok(sp.args.message.includes(wt) && sp.args.message.includes("f3: `npm test` failed 3 times"), sp.args.message);
+  assert.ok(s.h.a.killed.includes(corrected), JSON.stringify(s.h.a.killed));
+  const ho = s.contacts().filter((l) => l.kind === "handoff");
+  assert.deepEqual(ho.map((l) => [l.node, l.shape, l.member, l.model, l.class, l.round, l.outcome]),
+    [["auth.form", "open", "sonnet", s.h.router.settings.models.sonnet!.model, "standard", 1, "done"]]);
+  assert.equal(s.h.router.tree.tree().nodes["auth.form"]!.contacts.handoff, 1);
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "ladder").map((l) => [l.step, l.reason, l.outcome]),
+    [["split", "check", "started"], ["corrective", "check", "started"], ["handoff", "breaker", "started"]]);
+  // the hand-off failed too: stop
+  assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f4" })).step, "stop");
+  assert.equal(s.contacts().filter((l) => l.kind === "handoff").length, 1);
+});

@@ -1381,9 +1381,11 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - As built: the payload's bounds are characters (4096, 8192): the failures keep their newest end (oldest first, joined by `---`), the diff its start (`git.diff` of the worktree against the node's base, 400 lines asked). The failures are those of the node's ladder entries this process saw (the driver keeps the last 8 per node and passes them to every action; not persisted).
 - As built (decision): `submit_correction`'s card is one package of the node's own: its slug, files inside the contract (TREE-14's scope check), the contract's check (the gate runs that one; changing it is the parent's amendment), S37's per-package rules; one resubmit.
 
-#### LF8.T11 Hand-off step `[ ] todo`
+#### LF8.T11 Hand-off step `[x] done`
 - Files: `core/local/ladderdrive.ts`; test `lf-ladder-shell` "handoff".
 - RED: after the corrective failed → one open-ended agent one tier up (today's `fixerCard` with the next member), `contact.shape = "open"`; a second failure → `stop`.
+- As built: `handoffStep` is the ladder's `handoff` action: it kills the node's package children and spawns today's fixer ticket (`overseer.fixer`, which gains `member`, `name`, `prompt`) in the node's worktree on `handoffMember(settings)`, the first member at the next level of the write scale above the start member (`qwen-local` → `sonnet` by default; without a start member `mergeGate.fixerMember`), at that member's effort as a chosen reviewer's (`fixerEffort` for the fixer member). Its prompt `HANDOFF_PROMPT`, its brief the package contract (`packageBrief`, no split rule; there are no review findings for `fixerCard`), its message `ladderMessage` with the worktree; its guard the worktree's git guard and the package's remote rule (R26).
+- As built (decision): the open contact (`kind: handoff`, `shape: open`, class by the settings' policy over the worktree's changes) is written when the agent is handed the package: `done`, or `error` for a refused spawn (the step did not run, the ladder climbs to `stop`); the agent's own cost is in its spawn and usage lines. A main-spawned `t2` package card (TREE-6's open-ended contact) is not counted here.
 
 #### LF8.T12 Stop and report (CON-7) `[ ] todo`
 - Files: `core/local/ladderdrive.ts`; test `lf-ladder-shell` "CON-7".

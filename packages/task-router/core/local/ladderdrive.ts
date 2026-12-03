@@ -5,10 +5,15 @@
 // final: a closed node or one stopped takes no further step. The entries of one node run one at a time.
 import type { SubagentsApiV1 } from "../api.ts";
 import type { LadderInput } from "../outcome.ts";
-import type { Arms, LadderStep, Strategy } from "../strategy/types.ts";
-import type { LadderEntry } from "./merge.ts";
+import type { Arms, LadderStep, RiskClass, Strategy, Tier } from "../strategy/types.ts";
+import type { FixerPort, LadderEntry } from "./merge.ts";
 import type { TreeStore } from "./treestore.ts";
-import type { Card } from "../types.ts";
+import type { Card, RouterSettings } from "../types.ts";
+import type { Guard } from "../toolguard.ts";
+import { firstMeeting, lvl, next } from "../members.ts";
+import type { Contacts } from "./contacts.ts";
+import type { Git, Stat } from "./git.ts";
+import { packageBrief } from "./package.ts";
 import { contractOf, isOpen, nodeOf, slugOf, type Caps, type Node, type SplitChild } from "./tree.ts";
 
 /** What a step's action did: `ok` false = it could not run (`detail` says why). */
@@ -83,15 +88,19 @@ const cardOf = (n: Node, c: SplitChild | undefined, kids: { card: Card }[], revi
   };
   return revised ? { ...base, files: [...revised.files], check: revised.check, acceptance: [revised.goal], package: n.id } : base;
 };
+/** Kills the node's package children the actor lists (best effort: the next one works in the same worktree); their names. */
+async function killKids(p: PackagePorts, a: SubagentsApiV1, n: Node): Promise<string[]> {
+  const listed = new Set(a.list().map((x) => x.name)), old = p.children(n.id).map((k) => k.name).filter((x) => listed.has(x));
+  if (old.length > 0) { try { await a.kill?.(old); } catch { /* best effort */ } }
+  return old;
+}
 /** Kills the node's package children and spawns a fresh one on its package (the policy places it: its worktree, brief and
  *  effort), with `ask` in its message; not ok when the API cannot spawn or the spawn is refused. `revised`: the corrective's card
  *  (CON-6), the child's package instead of the contract's. */
 export async function respawn(p: PackagePorts, n: Node, e: LadderEntry, step: LadderStep, ask: string, revised?: SplitChild): Promise<StepResult> {
   const a = p.api();
   if (!a?.spawn) return { ok: false, detail: "the actor's spawn API is not available" };
-  const kids = p.children(n.id), contract = contractOf(p.tree.tree(), n), c = revised ?? contract, listed = new Set(a.list().map((x) => x.name));
-  const old = kids.map((k) => k.name).filter((x) => listed.has(x));
-  if (old.length > 0) { try { await a.kill?.(old); } catch { /* best effort: the fresh child works in the same worktree */ } }
+  const kids = p.children(n.id), contract = contractOf(p.tree.tree(), n), c = revised ?? contract, old = await killKids(p, a, n);
   const name = `${slugOf(n)}-${step}-${p.hex(2)}`;
   const r = await a.spawn({ name, systemPrompt: LADDER_CHILD_PROMPT, message: ladderMessage(n, c, e, ask), task: cardOf(n, contract, kids, revised) }, { by: "main" });
   return r.ok ? { ok: true, detail: `${name} works on ${n.id} (${step})${old.length ? `; ${old.join(", ")} killed` : ""}` } : { ok: false, detail: r.reason };
@@ -108,3 +117,42 @@ export const retryStep = (p: PackagePorts): NonNullable<LadderActions["retry-xhi
 export const correctedChild = (p: PackagePorts) => (n: Node, e: LadderEntry, c: { rootCause: string; card: SplitChild }): Promise<StepResult> =>
   respawn(p, n, e, "corrective", `A corrective review revised the package; the root cause of the failures: ${c.rootCause}\n`
     + "Do the revised package from the worktree as it is: keep what is right, and end when its check passes.", c.card);
+
+// ── the hand-off (LF8.T11; D78: today's fixer ticket one tier up) ──
+
+/** The hand-off agent's system prompt (open-ended: every tool in the package's worktree, under its guards). */
+export const HANDOFF_PROMPT = "You take over one package of a local-first task tree that a local model could not finish: its children failed, "
+  + "and a split and a corrective card did not help. Work only in the worktree you are given and inside the package's contract, make its "
+  + "check pass, commit there, then report to main with send_message. Do not merge or push; main requests the merge. "
+  + "No one answers questions and no go-ahead comes: start at once.";
+/** The member one tier up from the package children's (the start member; the router's escalation: the first member at the next
+ *  level of the write scale); without a start member today's fixer member. */
+export function handoffMember(s: RouterSettings): string {
+  const from = s.localFirst.startMember, M = s.models;
+  if (from === undefined || !M[from]) return s.mergeGate.fixerMember;
+  return firstMeeting(M, "write", next(M, "write", lvl(M[from], "write")))?.name ?? s.mergeGate.fixerMember;
+}
+/** What the hand-off needs besides the package ports: the fixer ticket, the contacts, the class of a file set and the session's
+ *  tier, the worktree's changed files, the clock and the worktree's guard (the git guard and the package's remote rule). */
+export type HandoffPorts = {
+  pkg: PackagePorts; fixer: (x: Parameters<FixerPort>[0] & { member: string; name: string; prompt: string; toolGuard?: Guard }) => ReturnType<FixerPort>;
+  contacts: Pick<Contacts, "record">; settings: RouterSettings; classify(files: Stat): RiskClass; tier(): Tier;
+  git: Pick<Git, "diffStat">; now(): number; guard?(worktree: string): Guard | undefined;
+};
+/** CON-4's hand-off: the node's children are killed and one open-ended agent one tier up takes the package over in its worktree;
+ *  one counted contact (`shape: open`), written when it is handed off (`done`; a refused spawn `error`, and the step did not run). */
+export const handoffStep = (p: HandoffPorts): NonNullable<LadderActions["handoff"]> => async (n, e) => {
+  const a = p.pkg.api();
+  if (!a?.spawn) return { ok: false, detail: "the actor's spawn API is not available" };
+  const c = contractOf(p.pkg.tree.tree(), n), stat = await p.git.diffStat(n.worktree, n.base);
+  const files = stat.length > 0 ? stat : (c?.files ?? []).map((path) => ({ path, added: 0, deleted: 0 }));
+  const k = p.classify(files), cls = k === "inert" ? "standard" : k;
+  const old = await killKids(p.pkg, a, n), member = handoffMember(p.settings), name = `${slugOf(n)}-handoff-${p.pkg.hex(2)}`, t0 = p.now();
+  const ask = `Take it over in its worktree ${n.worktree} (use absolute paths under it): make its check pass within the contract, commit `
+    + "there, then report to main with send_message. Do not merge or push.";
+  const r = await p.fixer({ worktree: n.worktree, reviewId: name, member, name, prompt: HANDOFF_PROMPT,
+    brief: c ? packageBrief(n, c) : "", message: ladderMessage(n, c, e, ask), ...(p.guard?.(n.worktree) && { toolGuard: p.guard(n.worktree) }) });
+  p.contacts.record({ node: n.id, kind: "handoff", shape: "open", member, model: p.settings.models[member]?.model ?? "", class: cls,
+    tier: p.tier(), round: 1, durationMs: Math.max(0, p.now() - t0), outcome: r.ok ? "done" : "error" });
+  return r.ok ? { ok: true, detail: `${r.name} (${member}) takes over ${n.id}${old.length ? `; ${old.join(", ")} killed` : ""}` } : { ok: false, detail: r.reason };
+};

@@ -29,6 +29,7 @@ import type { Delivery } from "./hints.ts";
 import { activeSet, componentOn, isLocal } from "./mode.ts";
 import type { Active, LocalComponent } from "./mode.ts";
 import { gitGuard } from "./childguards.ts";
+import { packageGuard } from "./package.ts";
 import { composeGuards, type Guard, type SyncGuard } from "../toolguard.ts";
 import { createPlanStore, type PlanStore } from "./plans.ts";
 import { planGuard, touches, whitelistGuard } from "./planguard.ts";
@@ -42,7 +43,7 @@ import { runCheck } from "../gate.ts";
 import type { Runner } from "../gate.ts";
 import { tmpdir } from "node:os";
 import type { FixerPort, LadderEntry } from "./merge.ts";
-import { correctedChild, createLadderDrive, retryStep, splitStep } from "./ladderdrive.ts";
+import { correctedChild, createLadderDrive, handoffStep, retryStep, splitStep } from "./ladderdrive.ts";
 import { correctiveStep } from "./corrective.ts";
 import { createContacts } from "./contacts.ts";
 import { createBreakers } from "./childtrips.ts";
@@ -135,12 +136,17 @@ export function installLocal(pi: Pi, d: LocalDeps) {
   const pkg = d.nodes && { api: d.api, children: (node: string) => d.packageChildren?.(node) ?? [], caps: d.nodes.caps, hex: d.hex, tree: d.nodes.tree };
   const nodes = d.nodes;
   // CON-6 (LF8.T10): the corrective contact, then a fresh child with its revised card
-  const corrective = nodes && pkg && correctiveStep({ overseer, contacts: createContacts(nodes.tree, nodes.log), tree: nodes.tree, settings: d.settings, git,
+  const contacts = nodes && createContacts(nodes.tree, nodes.log);
+  const corrective = nodes && pkg && contacts && correctiveStep({ overseer, contacts, tree: nodes.tree, settings: d.settings, git,
     classify: (files) => policyClass(d.settings, nodes.strategy, files), tier: () => nodes.strategy.sessionTier(nodes.arms()),
     budget: () => { const tier = nodes.strategy.sessionTier(nodes.arms()); return { lines: nodes.strategy.tierBudget(tier, "standard"), tier }; },
     cwd: () => base ?? process.cwd(), now: d.now, spawn: correctedChild(pkg) });
+  // CON-4 (LF8.T11): the hand-off, today's fixer ticket one tier up, under the worktree's git guard and the package's remote rule
+  const handoff = nodes && pkg && contacts && handoffStep({ pkg, fixer: (x) => overseer.fixer(x), contacts, settings: d.settings, git, now: d.now,
+    classify: (files) => policyClass(d.settings, nodes.strategy, files), tier: () => nodes.strategy.sessionTier(nodes.arms()),
+    guard: (wt): Guard | undefined => composeGuards(packageGuard, handle.childGuard(wt)) });
   const ladder = nodes && pkg && createLadderDrive({ tree: nodes.tree, strategy: nodes.strategy, arms: nodes.arms, log: nodes.log,
-    quotaWait: () => false, actions: { "retry-xhigh": retryStep(pkg), split: splitStep(pkg), ...(corrective && { corrective }) } });
+    quotaWait: () => false, actions: { "retry-xhigh": retryStep(pkg), split: splitStep(pkg), ...(corrective && { corrective }), ...(handoff && { handoff }) } });
   // CON-5 (LF8.T7): the package children's breakers (API 3 events, the gate's red runs) enter the ladder
   const breakers = ladder && d.nodes && createBreakers({ strategy: d.nodes.strategy, level: () => api3Of(d.api()).level,
     limits: () => ({ ...d.settings.localFirst.breakers, uncached: d.settings.localFirst.context.uncachedBreakerTokens }),
