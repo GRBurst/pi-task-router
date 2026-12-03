@@ -105,9 +105,9 @@ export function createHolds(d: HoldsDeps) {
 type OnPi = { on(name: string, h: (e: any, ctx: any) => unknown): void };
 /** LF10.T5 (LOC-6 b, X45): the main's requests. pi awaits `before_provider_request`, so the main on a local model waits there;
  *  `boundMs` (`mainHoldSec`) bounds the wait, signal or not, and `ctx.signal` (Esc) ends it sooner (D115: G17 never saw Esc abort
- *  it, and an unbounded main could hang); the payload is never changed. Its
- *  assistant `message_end` ends its request (`agent_end` too, a missed end's backstop; an end of a main that holds nothing is
- *  ignored). Returns `attach`: it registers the handlers once (a cloud-first session has none until it turns local-first, PRO-7). */
+ *  it, and an unbounded main could hang); the payload is never changed. Its assistant `message_end` ends its request, an aborted
+ *  one (Esc) without affinity (`agent_end` too, a missed end's backstop; an end of a main that holds nothing is ignored). Returns
+ *  `attach`: it registers the handlers once (a cloud-first session has none until it turns local-first, PRO-7). */
 export function mainHold(pi: OnPi, h: Holds, o: { on(ctx: any): boolean; queued(model: string): boolean; boundMs(): number }): () => void {
   let attached = false;
   return () => {
@@ -120,7 +120,10 @@ export function mainHold(pi: OnPi, h: Holds, o: { on(ctx: any): boolean; queued(
       await h.hold("main", signal, o.boundMs());
       return undefined;
     });
-    pi.on("message_end", (e) => { if (e?.message?.role === "assistant") h.end("main"); });
+    // rv-lf10 m2 (LOC-6): an aborted request (Esc) releases without affinity
+    pi.on("message_end", (e) => {
+      if (e?.message?.role === "assistant") { if (e.message.stopReason === "aborted") h.drop("main"); else h.end("main"); }
+    });
     pi.on("agent_end", () => { h.end("main"); });
   };
 }

@@ -383,3 +383,21 @@ test("rv-lf10 M1 the affinity's sleep is capped at node's largest timer", async 
   h.end("a");
   assert.deepEqual(sleeps, [MAX_TIMER_MS]);
 });
+
+// rv-lf10 m2 (LOC-6: "a holder releases without affinity"): Esc on a main that holds the stream ends its request with an aborted
+// assistant message; the stream goes to the next waiter at once, not after the affinity.
+test("LOC-6 b an aborted assistant message of the holding main releases at once (rv-lf10 m2)", async () => {
+  const s = manual();
+  const p1 = await s.scout("c1");
+  const m = mainRequest(s, mainCtx(QWEN, new AbortController().signal));
+  await tick();
+  assert.ok(m.done, "a free stream: the main holds");
+  const w = s.h.a.request("c1", p1, {});
+  await s.advance(400);
+  assert.deepEqual(s.h.a.held(), ["r1"]);
+  s.h.f.fire("message_end", { message: { role: "assistant", stopReason: "aborted" } }, mainCtx(QWEN));
+  await tick();
+  assert.deepEqual(s.h.a.held(), [], "granted at once, no affinity");
+  assert.equal((await w).outcome, "sent");
+  assert.deepEqual(s.lq(), [line("c1", "child", "main", 400, "granted")]);
+});
