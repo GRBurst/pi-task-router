@@ -10,8 +10,10 @@ export const BATCH_CAP = 150;
 /** A leaf merged into its parent: its class, its diff's actual size tier and changed lines, the parent's tip before (`base`) and
  *  after (`head`, the leaf's commit: the merge is a fast-forward) its merge. */
 export interface BatchLeaf { id: string; cls: RiskClass; actual: Exclude<Tier, "inert"> | "over"; lines: number; base: string; head: string }
-/** A batch: its leaves in merge order, their lines, the parent's range `base..head` they span; `closed` once no leaf can join. */
-export interface Batch { leaves: string[]; lines: number; base: string; head: string; closed: boolean }
+/** A batch: its leaves in merge order, their lines, the parent's range `base..head` they span; `closed` once no leaf can join;
+ *  `reviewed` once its review approved (or could not block: advisory, an inert batch), `revised` once a binding one asked for
+ *  changes (its next review reads `base..` the parent's tip, the fix with it). LF8.T18 (the tree op `batch-review`). */
+export interface Batch { leaves: string[]; lines: number; base: string; head: string; closed: boolean; reviewed?: true; revised?: true }
 
 /** CON-9: an inert leaf, or a small one of any class but elevated. */
 export const batchable = (l: BatchLeaf): boolean => l.cls !== "elevated" && (l.cls === "inert" || l.actual === "small");

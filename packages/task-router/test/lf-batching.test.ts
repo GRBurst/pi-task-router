@@ -3,6 +3,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BATCH_CAP, batchable, select, type Batch, type BatchLeaf } from "../core/local/batch.ts";
+import type { Arms } from "../core/strategy/types.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { nodeRig } from "./node-rig.ts";
+import { APPROVE, REVISE } from "./merge-rig.ts";
+
+const text = (n: number, tag: string): string => Array.from({ length: n }, (_, k) => `export const ${tag}${k} = ${k};\n`).join("");
 
 const leaf = (id: string, cls: BatchLeaf["cls"], actual: BatchLeaf["actual"], lines: number, base: string, head: string): BatchLeaf =>
   ({ id, cls, actual, lines, base, head });
@@ -76,4 +83,101 @@ test("select: property: no batch above the cap, no elevated or standard-size lea
     leaves.forEach((l, i) => assert.equal(r.batched[i], batchable(l) && l.lines <= BATCH_CAP));
     assert.equal(r.batches.flatMap((b) => b.leaves).length, r.batched.filter(Boolean).length);
   }
+});
+
+// ── LF8.T18: the batch merges and its review (CON-9 b) ──
+/** A root `app` (a plan node) over the node rig, the session's arms `arms`; `leaf(slug, files)` starts a child of `app` at the
+ *  parent's tip, commits `files` (path → lines) and asks for its merge. */
+async function family(arms: Arms, settings: Record<string, unknown> = {}) {
+  const x = nodeRig(settings);
+  x.nodes.arms = () => arms;
+  const app = await x.node({ slug: "app", estimate: { kind: "plan", lines: 0 } });
+  const tip = (): string => x.r.git(["rev-parse", "HEAD"], app.worktree);
+  const leaf = async (slug: string, files: Record<string, number>) => {
+    const n = await x.node({ parent: "app", slug, estimate: { kind: "code", lines: 20 } });
+    for (const [p, k] of Object.entries(files)) {
+      mkdirSync(dirname(join(n.worktree, p)), { recursive: true });
+      writeFileSync(join(n.worktree, p), text(k, p.replace(/\W/g, "")));
+    }
+    x.r.git(["add", "-A"], n.worktree); x.r.git(["commit", "-q", "-m", slug], n.worktree);
+    return { n, commit: x.r.git(["rev-parse", "HEAD"], n.worktree), r: await x.merge({ branch: n.branch }) };
+  };
+  return { ...x, app, tip, leaf, mergeApp: () => x.merge({ branch: app.branch }) };
+}
+
+test("CON-9", async () => {
+  const x = await family({ E4: "on" });
+  const base = x.tip();
+  const a = await x.leaf("a", { "src/a.ts": 20 }), b = await x.leaf("b", { "src/b.ts": 10 });
+  // two small leaves merge into the parent with their checks only: no review, the merge line without a review id
+  assert.deepEqual([a.r.status, b.r.status, x.reviews.length], ["merged", "merged", 0], `${a.r.detail} | ${b.r.detail}`);
+  assert.ok(b.r.detail.includes("batched (CON-9)"), b.r.detail);
+  assert.deepEqual(x.lines.map((l) => [l.node, l.outcome, l.reviewId]), [["app.a", "merged", undefined], ["app.b", "merged", undefined]]);
+  assert.ok(x.runs.some((r) => r.cwd === b.n.worktree), "the leaf's checks ran");
+  assert.deepEqual(x.tree.tree().nodes.app!.batches, [{ leaves: ["app.a", "app.b"], lines: 30, base, head: b.commit, closed: false }]);
+  assert.equal(x.contactLines.length, 0);
+  // the parent's merge up: one review of the batch's accumulated diff, `review.batch` = its leaves, then the parent's own review
+  // (it asks for changes once: the parent's second request does not review the batch again)
+  x.verdicts.push(APPROVE, REVISE);
+  assert.equal((await x.mergeApp()).status, "revise");
+  const r = await x.mergeApp();
+  assert.equal(r.status, "merged", r.detail);
+  const batched = x.reviews.filter((v) => v.line?.batch !== undefined);
+  assert.equal(batched.length, 1);
+  const v = batched[0]!, input = String(v.input);
+  assert.deepEqual([v.role, v.line!.batch, v.commit, v.branch, v.line!.class, v.line!.actualTier], ["merge", ["app.a", "app.b"], b.commit, x.app.branch, "standard", "small"]);
+  assert.ok(input.includes(`Diff ${base}..${b.commit}`) && input.includes("+++ b/src/a.ts") && input.includes("+++ b/src/b.ts"), input.slice(0, 800));
+  assert.equal(x.reviews.indexOf(v), 0, "before the parent's own review");
+  assert.deepEqual(x.tree.tree().nodes.app!.batches, [{ leaves: ["app.a", "app.b"], lines: 30, base, head: b.commit, closed: true, reviewed: true }]);
+  // the batch review is a contact of the parent; it does not move the parent's reviewed commit (its own review does)
+  assert.deepEqual(x.contactLines.map((l) => [l.node, l.kind, l.reviewId, l.outcome]),
+    [["app", "review", "rv-1", "approve"], ["app", "review", "rv-2", "revise"], ["app", "review", "rv-3", "approve"]]);
+  assert.equal(x.tree.tree().nodes.app!.reviewed, r.commit);
+  assert.deepEqual(x.reviews.map((w) => w.line?.batch), [["app.a", "app.b"], undefined, undefined]);
+});
+
+test("CON-9: E4 off: per-leaf reviews, no batch", async () => {
+  const x = await family({});
+  const a = await x.leaf("a", { "src/a.ts": 20 }), b = await x.leaf("b", { "src/b.ts": 10 });
+  assert.deepEqual([a.r.status, b.r.status, x.reviews.length], ["merged", "merged", 2]);
+  assert.deepEqual(x.reviews.map((v) => v.branch), [a.n.branch, b.n.branch]);
+  assert.equal(x.tree.tree().nodes.app!.batches, undefined);
+  assert.equal((await x.mergeApp()).status, "merged");
+  assert.ok(x.reviews.every((v) => v.line?.batch === undefined));
+  assert.equal(x.reviews.length, 3);
+});
+
+test("CON-9: an elevated leaf is reviewed on its own and closes the batch; a standard-size leaf too", async () => {
+  const x = await family({ E4: "on" }, { mergeGate: { extraChecks: ["true"] } });
+  const a = await x.leaf("a", { "src/a.ts": 10 });
+  const e = await x.leaf("e", { "src/auth/e.ts": 5 }); // elevated (riskGlobs **/auth/**)
+  const c = await x.leaf("c", { "src/c.ts": 10 });
+  const s = await x.leaf("s", { "src/s.ts": 120 }); // standard size: reviewed on its own
+  assert.deepEqual([a, e, c, s].map((l) => l.r.status), ["merged", "merged", "merged", "merged"]);
+  assert.deepEqual(x.reviews.map((v) => [v.branch, v.line?.class]), [[e.n.branch, "elevated"], [s.n.branch, "standard"]]);
+  assert.deepEqual(x.tree.tree().nodes.app!.batches!.map((b) => [b.leaves, b.closed]), [[["app.a"], true], [["app.c"], true]]);
+  assert.equal((await x.mergeApp()).status, "merged");
+  assert.deepEqual(x.reviews.filter((v) => v.line?.batch).map((v) => v.line!.batch), [["app.a"], ["app.c"]]);
+});
+
+test("CON-9: a batch review that asks for changes refuses the parent's merge up; the fix is reviewed with the batch", async () => {
+  const x = await family({ E4: "on" });
+  const base = x.tip();
+  const a = await x.leaf("a", { "src/a.ts": 20 });
+  x.verdicts.push(REVISE);
+  const r1 = await x.mergeApp();
+  assert.equal(r1.status, "revise", r1.detail);
+  assert.ok(r1.detail.includes("the batch review of app.a"), r1.detail);
+  assert.equal(x.reviews.length, 1, "the parent's own review waits for the batch's");
+  assert.deepEqual(x.tree.tree().nodes.app!.batches!.map((b) => [b.revised, b.reviewed]), [[true, undefined]]);
+  // the parent fixes on its branch; the re-review reads the batch's base up to the parent's tip
+  x.r.commit("src/a.ts", "export const fixed = 1;\n", "fix", x.app.worktree);
+  const fix = x.tip();
+  const r2 = await x.mergeApp();
+  assert.equal(r2.status, "merged", r2.detail);
+  const v = x.reviews[1]!;
+  assert.deepEqual([v.line!.batch, v.commit], [["app.a"], fix]);
+  assert.ok(String(v.input).includes(`Diff ${base}..${fix}`));
+  assert.deepEqual(x.contactLines.map((l) => [l.node, l.round, l.outcome]), [["app", 1, "revise"], ["app", 2, "approve"], ["app", 2, "approve"]]);
+  void a;
 });

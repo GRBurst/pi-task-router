@@ -3,6 +3,7 @@
 // entries replay to the live tree (S36). Pure: no I/O.
 import type { NodeLogInput } from "../outcome.ts";
 import type { ContactKind, LadderStep, NodeKind, RoutingProfile } from "../strategy/types.ts";
+import { select, type Batch, type BatchLeaf } from "./batch.ts";
 
 /** A package's size estimate (spec §2.3). */
 export type Estimate = { lines: number; kind: "code" | "plan" | "inert" };
@@ -15,16 +16,19 @@ export type NodeState = "active" | "split" | "merged" | "blocked" | "abandoned";
  *  worktrees of different nodes never collide); `profile`: the routing profile it was started in (PRO-6); `started`/`merged`:
  *  the slugs of its split's children that started and merged; `contacts`: counts per contact kind (absent = 0); `reviewed`: the
  *  last commit a review contact judged (CON-1: a re-review reads the diff since it); `pendingPlanReview`: its split awaits the plan
- *  review's verdict (CON-12, TREE-5: no child starts meanwhile), set by the split op, cleared by the plan-review contact. */
+ *  review's verdict (CON-12, TREE-5: no child starts meanwhile), set by the split op, cleared by the plan-review contact;
+ *  `batches`: its leaves' batches (CON-9, E4 on), each reviewed once before it merges up. */
 export interface Node {
   id: string; parent?: string; depth: number; kind: NodeKind; branch: string; worktree: string; base: string; profile: RoutingProfile;
   estimate: Estimate; state: NodeState; split?: SplitPlan; started: string[]; merged: string[];
   contacts: Partial<Record<ContactKind, number>>; ladder: LadderStep[]; effort: "xhigh" | "medium"; reviewed?: string; pendingPlanReview?: true;
+  batches?: Batch[];
 }
 export type TreeOp =
   | { op: "add"; node: Node } | { op: "state"; node: string; state: NodeState }
   | { op: "split"; node: string; plan: SplitPlan; review?: true; amend?: true } | { op: "contact"; node: string; kind: ContactKind; commit?: string }
-  | { op: "ladder"; node: string; step: LadderStep } | { op: "fit"; node: string; child: SplitChild };
+  | { op: "ladder"; node: string; step: LadderStep } | { op: "fit"; node: string; child: SplitChild }
+  | { op: "batch"; node: string; leaf: BatchLeaf; cap: number } | { op: "batch-review"; node: string; head: string; outcome: "approve" | "revise" };
 export type Tree = { readonly nodes: Readonly<Record<string, Node>> };
 export const EMPTY_TREE: Tree = { nodes: {} };
 
@@ -77,6 +81,17 @@ export function step(t: Tree, o: TreeOp): { tree: Tree; problem?: string } {
     case "fit": {
       if (!n.split) return keep(`tree: node ${n.id} has no split to add ${o.child.slug} to`);
       return { tree: put(t, { ...n, split: { ...n.split, children: [...n.split.children, structuredClone(o.child)] } }) };
+    }
+    // CON-9 (LF8.T18): a leaf merged into `node` (E4 on), batched or closing the open batch (`select`, the cap the op carries)
+    case "batch": {
+      if (t.nodes[o.leaf.id]?.parent !== n.id) return keep(`tree: ${o.leaf.id} is no child of ${n.id}: no batch`);
+      return { tree: put(t, { ...n, batches: select(n.batches ?? [], o.leaf, o.cap).batches }) };
+    }
+    case "batch-review": {
+      const i = (n.batches ?? []).findIndex((b) => b.head === o.head && !b.reviewed);
+      if (i < 0) return keep(`tree: node ${n.id} has no batch to review at ${o.head}`);
+      const b = n.batches![i]!, next: Batch = o.outcome === "approve" ? { ...b, closed: true, reviewed: true } : { ...b, closed: true, revised: true };
+      return { tree: put(t, { ...n, batches: n.batches!.map((x, k) => (k === i ? next : x)) }) };
     }
     default: { const _: never = o; return keep(`tree: unknown op ${JSON.stringify(_)}`); }
   }

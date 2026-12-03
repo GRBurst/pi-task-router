@@ -30,6 +30,7 @@ import { createContacts, type ContactRecord } from "./contacts.ts";
 import { linesOf, withoutSplits } from "./size.ts";
 import { cutBytes, fileHunks, overCapInput } from "./overcap.ts";
 import { spotInput, type SpotUnit } from "./spot.ts";
+import { BATCH_CAP, select, type Batch, type BatchLeaf } from "./batch.ts";
 
 export const REASONS = ["main-branch", "dirty", "behind", "fixer-running", "abandoned", "blocked", "size", "scope",
   "check", "main-dirty", "plan-changed", "no-worktree", "review-unavailable", "aborted", "git"] as const;
@@ -518,6 +519,7 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   // ── local-first (LF6.T8): the class, after the checks (CLS-3); the reviewer by the class and the diff's actual tier (REV-1) ──
   let choice: ReviewerChoice | undefined, line: ReviewFields | undefined, drawn: Arms = {};
   let counted: Pick<ContactRecord, "class" | "tier"> | undefined; // a local-first review's contact (CON-2): the class and drawn tier
+  let batchLeaf: BatchLeaf | undefined, batched = false; // CON-9: this leaf in its parent's batches (E4 on)
   if (lf) {
     const lfs = p.nodes!.strategy, arms = p.nodes!.arms(), c = await classOf(p, repo, main.sha, st, g.extraChecks.length > 0);
     const actualTier = lfs.tierOfLines(z.lines), tier = lfs.sessionTier(arms);
@@ -536,6 +538,18 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     const why = red === "passed" ? `the check passes at ${target.name} too (the red run: it may be vacuous) and no mergeGate.extraChecks entry ran`
       : `no red run failed at ${target.name} and no mergeGate.extraChecks entry ran`;
     if (choice.orthogonal && !orthogonal) return done("refused", "check", `an elevated change (${c.why.join(", ")}) needs an orthogonal check: ${why}`, commit);
+    // CON-9 (LF8.T18): E4 on, a leaf merging into its parent node is a batch candidate; batched, it merges with its checks only
+    // (no review here: its batch's review runs before the parent merges up)
+    if (arms.E4 === "on" && !self!.split && self!.parent !== undefined && target.parent?.id === self!.parent) {
+      batchLeaf = { id: self!.id, cls: c.cls, actual: actualTier, lines: z.lines, base: target.sha, head: commit };
+      batched = select(target.parent.batches ?? [], batchLeaf, BATCH_CAP).batched;
+    }
+    // CON-9: a parent's batches not reviewed yet, one review each, before its own review and its merge up
+    for (const b of (self!.batches ?? []).filter((x) => !x.reviewed)) {
+      if (p.signal?.aborted) return aborted(commit);
+      const r = await reviewBatch(p, { repo, mainSha: main.sha, self: self!, batch: b, commit, worktree: wt.dir, rec, checks, extra: g.extraChecks.length > 0 });
+      if (r) return r;
+    }
   }
   // ── 7 approval reuse: (repo, branch, commit, tree) ──
   const tree = await git.tree(repo, commit);
@@ -545,7 +559,7 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   let reviewId = p.approvals.find(key, choice && strength(choice.reviewer, choice.binding));
   // REV-10 (LF6.T11): an inert change (every file inert, a configured extra check passed) merges without a review
   let shadowed: { reviewId: string; input: string; paths: string[] } | undefined; // CON-8 (iii): the review this call ran
-  if (reviewId === undefined && choice?.reviewer !== "none") {
+  if (!batched && reviewId === undefined && choice?.reviewer !== "none") {
     // ── 8 review: the merge overseer in the main checkout, the worktree by its absolute path (LD14) ──
     // review lf56 m7: local-first budgets the diff from its own numstat (every file, the split files too), so it is never cut
     // below `over`; the legacy gate from mergeGate.maxDiffLines/maxDiffFiles (what its size gate lets through)
@@ -647,6 +661,10 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   Object.assign(seen, { base: target.sha, target: target.name, repo, repoId: await repoIdOf(git, repo) }); // LOG-1: what a revert needs
   let detail = `merged ${branch} into ${target.name} at ${commit.slice(0, 7)}${adv.push}`;
   const pushed = adv.pushed;
+  // CON-9: the leaf joins its parent's batch, or closes the open one; batched, the parent reviews it before it merges up
+  if (batchLeaf && p.nodes!.tree.apply({ op: "batch", node: target.parent!.id, leaf: batchLeaf, cap: BATCH_CAP }) === undefined && batched) {
+    detail += `; its review is batched (CON-9): one review of the batch runs before ${target.name} merges up`;
+  }
   // TREE-11: the node is merged (its parent counts it), one op and one `node` line
   const node = p.nodes && nodeOfBranch(p.nodes.tree.tree(), branch);
   if (p.nodes && node && p.nodes.tree.apply({ op: "state", node: node.id, state: "merged" }) === undefined) {
@@ -678,6 +696,63 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     }
   }
   return { status: "merged", detail, commit, reviewId, ...(pushed !== undefined && { pushed }) };
+}
+
+/** CON-9 (LF8.T18): one review of a batch of `self`'s leaves, before `self` merges up: the parent's range `base..head` (after a
+ *  revise `base..` the parent's tip, the fix with it), classed and sized as a leaf's diff (the reviewer by REV-1, the review's
+ *  arms without E17: REV-5), `review.batch` = its leaves; a counted contact of the parent that leaves its reviewed commit alone.
+ *  Approved, advisory or without a reviewer (an inert batch): the batch is reviewed (undefined); a binding revise refuses the merge
+ *  up as the parent's own review would (its rounds, then the ladder); a failed binding review is the merge's error. */
+async function reviewBatch(p: MergePorts, x: { repo: string; mainSha: string; self: Node; batch: Batch; commit: string; worktree: string;
+  rec: BranchRecord | undefined; checks: CheckRun[]; extra: boolean }): Promise<MergeResult | undefined> {
+  const { repo, self: n, batch: b } = x, s = p.settings, nodes = p.nodes!, lfs = nodes.strategy, to = b.revised ? x.commit : b.head;
+  const mark = (outcome: "approve" | "revise"): void => { nodes.tree.apply({ op: "batch-review", node: n.id, head: b.head, outcome }); };
+  const st = await p.git.numstat(repo, b.base, to);
+  if (st === undefined) return gitError(`cannot diff ${b.base}...${to}`, x.commit);
+  const c = await classOf(p, repo, x.mainSha, st, x.extra), lines = linesOf(withoutSplits(st, s.plans.dir));
+  const actual = lfs.tierOfLines(lines), tier = lfs.sessionTier(nodes.arms());
+  const drawn: Arms = Object.fromEntries(Object.entries(nodes.reviewArms(`${n.id}:batch:${b.base}..${to}`)).filter(([k]) => k !== "E17"));
+  const choice = lfs.reviewer({ cls: c.cls, actual, inertLike: c.inertLike, review: drawn });
+  if (choice.reviewer === "none") { mark("approve"); return undefined; }
+  const line: ReviewFields = { class: c.cls, classBy: c.why, tier, actualTier: actual, reviewer: choice.reviewer, binding: choice.binding, batch: [...b.leaves] };
+  const globs = riskGlobsOf(s), risk = (f: string): boolean => globs.some((g) => globMatch(g, f));
+  const budget = diffBudget({ maxDiffLines: linesOf(st), maxDiffFiles: st.length });
+  let overCap = actual === "over", diff = overCap ? "" : await p.git.diff(repo, b.base, to, budget);
+  if (cutDiff(diff)) overCap = true;
+  if (overCap) diff = await p.git.diff(repo, b.base, to, Number.MAX_SAFE_INTEGER);
+  if (diff === "" && st.length > 0) return gitError(`cannot read the diff ${b.base}..${to}`, x.commit);
+  const what = `the batch review of ${b.leaves.join(", ")} (CON-9)`;
+  const facts = { goal: x.rec?.goal, summary: `${what}: leaves merged into ${n.branch} with their checks only, reviewed together`, checks: x.checks,
+    red: "skipped" as const, risky: st.map((f) => f.path).filter(risk), stat: st, base: b.base, commit: to, diff };
+  const text = overCap ? overCapReview(facts, s.localFirst.overCapBytes, risk) : reviewInput({ ...facts, maxLines: budget });
+  const clock = p.now ?? Date.now, t0 = clock(), round = (x.rec?.rejections ?? 0) + 1;
+  let tried: { member: string; model: string } | undefined;
+  const out = await p.overseer.run({ role: "merge", input: text, onAttempt: (a) => { tried = a; }, cwd: p.branches.facts.mainCheckout.get(repo) ?? repo,
+    worktree: x.worktree, submit: verdictSubmit(new Set(st.map((f) => f.path))), commit: to, branch: n.branch, signal: p.signal, ...(overCap && { overCap }),
+    ...(Object.keys(drawn).length > 0 && { arms: armsToLines(drawn) }), retryTransient: true, choice, line });
+  if (out.ok || tried !== undefined) {
+    createContacts(nodes.tree, nodes.log).record({ node: n.id, kind: "review", shape: "bounded", class: c.cls, tier, round, durationMs: Math.max(0, clock() - t0),
+      ...(out.ok ? { member: out.member, model: out.model, reviewId: out.reviewId, outcome: approve(out.value.findings) ? "approve" : "revise" }
+        : { ...tried!, outcome: out.outcome === "timeout" || out.outcome === "invalid" ? out.outcome : "error" }) });
+  }
+  if (!out.ok && (out.outcome === "aborted" || choice.binding)) {
+    const r: MergeReason = out.outcome === "aborted" ? "aborted" : "review-unavailable";
+    return done("error", r, `${reasonText(r, {})}: ${what}${out.why ? `: ${out.why}` : ""}`, x.commit);
+  }
+  if (out.ok && !approve(out.value.findings) && choice.binding) {
+    mark("revise");
+    const findings = out.value.findings.map(findingLine), answer = { commit: x.commit, reviewId: out.reviewId, findings };
+    const rec = p.branches.get(repo, n.branch), rejections = (rec?.rejections ?? 0) + 1;
+    if (rec) p.branches.update({ ...rec, rejections });
+    const rounds = lfs.points({ depth: n.depth, kind: n.kind, children: n.split?.children.length ?? 0, cls: c.cls, lines }, nodes.arms()).rounds;
+    if (p.ladder && rejections >= rounds) {
+      const l = await p.ladder({ node: n.id, reason: "check", failure: findings.join("\n"), reviewId: out.reviewId, commit: x.commit });
+      return { status: "revise", detail: `${REVISE_TEXT} (${what}); the review rounds are used up (${rounds}): ${l.detail}`, ...answer };
+    }
+    return { status: "revise", detail: `${REVISE_TEXT} (${what})`, ...answer };
+  }
+  mark("approve");
+  return undefined;
 }
 
 // ── the request_merge tool (design §3.4.1; plan D48, D49) ──

@@ -288,7 +288,7 @@ factors with `enabled` by settings.
 | `lf-corrective` | the payload carries the full transcript | CON-6 (payload shape) | [x] |
 | `lf-ladder-shell` | steer spawned with E11 ≠ steer | CON-10 | [x] |
 | `lf-spotcheck` | the spot verdict gates the merge | CON-8 | [x] |
-| `lf-batching` | an elevated leaf batched | CON-9 | [ ] |
+| `lf-batching` | an elevated leaf batched | CON-9 | [x] |
 | `lf-quota` / `-shell` | the notice repeats per session | Q-2 | [ ] |
 | `lf-facts` | the member copy wins over the registry | LOC-1 | [x] |
 | `lf-serving` | a global `fetch` used | NR-5 | [x] |
@@ -1454,9 +1454,10 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - RED: consecutive small/inert merged leaves of one parent accumulate until the E5 cap; an elevated leaf is never batched and closes the batch.
 - As built: `select(batches, leaf, cap)` is pure; a leaf is batchable when inert or of actual tier small (never elevated), and joins the open batch only when consecutive (its `base`, the parent tip before its fast-forward merge, is the batch `head`) and within the cap; anything else (an elevated or larger leaf, one above the cap, the parent moved in between) closes the open batch. `BATCH_CAP` 150 is the default the cap parameter takes until LF16.T1 reads E5. An inert leaf counts its lines toward the cap.
 
-#### LF8.T18 Batch merges and review (CON-9 b) `[ ] todo`
+#### LF8.T18 Batch merges and review (CON-9 b) `[x] done`
 - Files: `core/local/batch.ts`, `core/local/merge.ts`; test `lf-batching` "CON-9".
 - RED: E4 on: two small leaves merge into the parent with checks only (`review` absent, `merge` line `batch` pending); the parent's merge up triggers one review of the accumulated diff, `review.batch = [ids]`; E4 off → per-leaf reviews.
+- As built: the parent keeps its batches in the tree (`node.batches`; op `batch` per local-first leaf merged into a parent node while E4 is on, batched or closing the open batch; op `batch-review` marks a batch `reviewed` or `revised`), so a resume keeps them. A batched leaf skips step 8 and its merge detail says so; its `merge` line is today's without a `reviewId` (no `batch` field on `merge`: spec §2.4 has none; `review.batch` names the leaves, `merge.node` joins them). At the parent's merge request, after its checks and class, each batch not reviewed gets one review of the parent's range `base..head` (after a binding revise `base..` the parent's tip, the fix with it): classed and sized as a leaf's diff, the review's arms without E17 (REV-5), role `merge`, `review.batch` = its leaves, a counted `review` contact of the parent without the reviewed commit; a binding revise refuses the merge up (`revise`, the parent's rejections + 1, its rounds then the ladder), an advisory or reviewer-less (inert) batch is done. No spot sample of a batch review. Until LF11.T8b–c the parent's own review still reads its whole diff after the batch reviews (CON-9's "not again" applies to the integration contact).
 
 #### LF8.T19 Docs `[ ] todo`
 - Files: `docs/task-router.md` (contacts, the ladder, breakers, spot-checks, batching), `docs/outcome-log.md`.
