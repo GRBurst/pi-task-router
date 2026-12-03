@@ -7,6 +7,8 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { nodeRig } from "./node-rig.ts";
 import { startNode } from "../core/local/branchtool.ts";
+import { commitSplit } from "../core/local/split.ts";
+import { APPROVAL_TYPE } from "../core/local/merge.ts";
 import { createMergeQueue, MQUEUE_TYPE } from "../core/local/mqueue.ts";
 
 test("MQ-2", async () => {
@@ -114,4 +116,47 @@ test("MQ-1 ff", async () => {
   assert.equal(x.mqueueLines[0]!.waitMs, 0);
   assert.equal(x.mqueueLines[1]!.waitMs, 250);
   assert.deepEqual(queue.snapshot(), {});
+});
+
+test("split files", async () => {
+  // D85, Q26 (LF11.T5a): the router's split files never reach the main branch: after the rebase, one commit on the root's branch
+  // removes `<plans.dir>/split/**`; the review and the approval are of that commit; a node→parent merge keeps them
+  const x = nodeRig();
+  const dir = x.settings.plans.dir, root = await x.node({ slug: "auth", estimate: { kind: "plan", lines: 0 } });
+  x.r.commit("docs/auth.md", "one\n", "plan", root.worktree);
+  const plan = { summary: "one", children: [{ slug: "form", goal: "do form", files: ["form.ts"], estimate: { lines: 2, kind: "code" as const }, check: "true" }] };
+  assert.equal(x.tree.apply({ op: "split", node: "auth", plan }), undefined);
+  assert.equal((await commitSplit(x.git, root.worktree, dir, "auth", plan)).ok, true);
+  const s = await startNode({ git: x.git, store: x.store, settings: x.settings }, x.nodes, { parent: "auth", child: "form" }, x.r.dir);
+  if (!s.ok) throw new Error(s.errors.join("; "));
+  x.r.commit("form.ts", "a\nb\n", "form", s.value.worktree);
+  x.r.commit(`${dir}/split/auth.form.json`, "{}\n", "a child's split file", s.value.worktree);
+  const kid = await x.merge({ branch: s.value.branch });
+  assert.equal(kid.status, "merged", kid.detail);
+  // a node→parent merge keeps its split files
+  const files = (rev: string) => x.r.git(["ls-tree", "-r", "--name-only", rev]).split("\n");
+  assert.deepEqual(files(root.branch).filter((f) => f.startsWith(`${dir}/split/`)), [`${dir}/split/auth.form.json`, `${dir}/split/auth.json`]);
+  // main moves (the root is rebased first); the main checkout turns dirty while the root's review runs: approved, not merged
+  x.r.commit("main.txt", "moved\n", "main moves");
+  const before = x.reviews.length;
+  x.hooks.review = () => { x.hooks.review = undefined; writeFileSync(join(x.r.dir, "main.txt"), "dirty\n"); };
+  const first = await x.merge({ branch: root.branch });
+  assert.deepEqual([first.status, first.reason], ["refused", "main-dirty"], first.detail);
+  assert.equal(x.reviews.length, before + 1);
+  const reviewed = x.reviews.at(-1)!;
+  const tip = x.r.git(["rev-parse", root.branch]);
+  assert.equal(reviewed.commit, tip, "the review reads the commit after the removal");
+  assert.equal(x.r.git(["log", "-1", "--format=%s", tip]), `task-router: the split plans leave ${root.branch} (D85)`);
+  assert.deepEqual(files(tip).filter((f) => f.startsWith(`${dir}/split/`)), []);
+  assert.equal(x.r.git(["diff", "--name-only", `${tip}~1`, tip]), `${dir}/split/auth.form.json\n${dir}/split/auth.json`);
+  assert.ok(!String(reviewed.input).includes("/split/"), String(reviewed.input));
+  const approval = x.entries.filter((e) => e.type === APPROVAL_TYPE).at(-1)!.data;
+  assert.deepEqual([approval.commit, approval.tree], [tip, x.r.git(["rev-parse", `${tip}^{tree}`])]);
+  // the next request: no split file left, no new commit, the approval reused; the main branch's tree has no split path
+  x.r.git(["checkout", "-q", "--", "main.txt"]);
+  const second = await x.merge({ branch: root.branch });
+  assert.equal(second.status, "merged", second.detail);
+  assert.equal(second.commit, tip);
+  assert.equal(x.reviews.length, before + 1, "no re-review after the approval");
+  assert.deepEqual(files("main").filter((f) => f.includes("split/")), []);
 });

@@ -25,7 +25,7 @@ import { type Milestone, parsePlan, planBudget, type PlanRecord, type Skeleton, 
 import { mergedUnits, type PlanStore } from "./plans.ts";
 import type { NodeDeps, RouterTool } from "./branchtool.ts";
 import { contractOf, nodeLine, nodeOf, nodeOfBranch, openChildren, parentOf, refFormatOk, type Node, type Tree } from "./tree.ts";
-import { isSplitFile } from "./split.ts";
+import { dropSplitFiles, isSplitFile } from "./split.ts";
 import { createContacts, type ContactRecord } from "./contacts.ts";
 import { linesOf, withoutSplits } from "./size.ts";
 import { cutBytes, fileHunks, overCapInput } from "./overcap.ts";
@@ -504,6 +504,13 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     if (now === undefined) return gitError(`cannot read HEAD of ${wt.dir}`);
     commit = now;
     rebased = true;
+  }
+  // D85, Q26 (LF11.T5a): a local-first root merging into a main branch sheds the router's split files first, in one commit on its
+  // branch; the checks, the review and the approval are of that commit (a retry finds none left: the same commit)
+  if (lf && !target.parent) {
+    const dropped = await dropSplitFiles(git, wt.dir, s.plans.dir, branch);
+    if (dropped && !dropped.ok) return gitError(dropped.errors.join("; "), commit);
+    if (dropped) commit = dropped.value;
   }
   // ── plan-bound (L7): the plan at the commit has the approved skeleton ──
   let bound: Bound | undefined;

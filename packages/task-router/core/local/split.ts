@@ -1,6 +1,6 @@
 // Split plans (local-first spec §2.3, TREE-4; plan S37, D66): the router validates a node's split (one reason per violation,
 // in S37's order) and renders it as canonical JSON, the file `<plans.dir>/split/<node>.json` it commits on the node's branch.
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { globMatch } from "../glob.ts";
 import type { Result } from "../types.ts";
@@ -123,4 +123,20 @@ export async function commitSplit(git: Pick<Git, "commitPath"> & Partial<Pick<Gi
   if (r.ok) return { ok: true, value: { commit: r.out, file } };
   try { if (old === undefined) rmSync(abs, { force: true }); else writeFileSync(abs, old); } catch { /* best effort */ }
   return { ok: false, errors: [`split commit refused: ${r.err}`] };
+}
+
+/** D85, Q26 (LF11.T5a): the split plans never reach a main branch: in the root's worktree (clean), one commit removes
+ *  `<plans.dir>/split/**` (`commitPath`; hooks run). `out` = the new commit; undefined: there is no split file. A failure (a hook's
+ *  refusal) gives its output and restores the files as they were. */
+export async function dropSplitFiles(git: Pick<Git, "commitPath">, worktree: string, plansDir: string, branch: string): Promise<Result<string> | undefined> {
+  const rel = `${plansDir.replace(/\/+$/, "")}/split`, abs = join(worktree, rel);
+  let kept: Array<[string, Buffer]>;
+  try { kept = readdirSync(abs, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => [join(e.parentPath, e.name), readFileSync(join(e.parentPath, e.name))]); }
+  catch { return undefined; }
+  if (kept.length === 0) return undefined;
+  try { rmSync(abs, { recursive: true, force: true }); } catch (e) { return { ok: false, errors: [`split files: ${(e as Error).message}`] }; }
+  const r = await git.commitPath(worktree, rel, `task-router: the split plans leave ${branch} (D85)`);
+  if (r.ok) return { ok: true, value: r.out };
+  try { for (const [f, b] of kept) { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, b); } } catch { /* best effort */ }
+  return { ok: false, errors: [`the split files' removal was refused: ${r.err}`] };
 }
