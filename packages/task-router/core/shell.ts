@@ -32,6 +32,7 @@ import { installLocal } from "./local/install.ts";
 import { createTreeStore } from "./local/treestore.ts";
 import { createChildTrips } from "./local/childtrips.ts";
 import { createTickets, hasSpawnApi, NO_SPAWN_API } from "./local/overseer.ts";
+import { api3Of, requestHooks, requireApi3 } from "./local/api3.ts";
 import type { LocalDeps } from "./local/install.ts";
 import type { Trip } from "./local/tripwires.ts";
 import { enabled } from "./members.ts";
@@ -41,7 +42,7 @@ import { budgetLine, localFirst } from "./strategy/local-first.ts";
 import { spotCheckDue, spotCheckText } from "./spotcheck.ts";
 import type { Child, PolicyDeps } from "./policy.ts";
 import { createRoutingProfile, profileCommand, startModel, userChoseModel } from "./profile.ts";
-import type { SkillPort, StartModel } from "./profile.ts";
+import type { SessionProfile, SkillPort, StartModel } from "./profile.ts";
 import type { ThinkingLevel } from "./types.ts";
 import type { FsPort } from "./verify.ts";
 import { outcomeFile, profileEvent, serializeEvent, sessionEvent } from "./outcome.ts";
@@ -175,10 +176,12 @@ export function install(pi: PiLike, deps: Deps) {
   // L8: the names this instance's policy accepted (and, after a reload, the agents listed then); a listed agent outside them was
   // restored by the actor (installLocal, `placed`).
   const placed = new Set<string>(), routed = createPolicy(pd);
+  // XR-2 (spec §2.6): at API 3 a local-first session's spawns get the request hooks; below it (the degraded preview) none.
   const policy: SpawnPolicy = async (args, caller) => {
     const r = await routed(args, caller);
-    if (!("reject" in r)) placed.add(args.name);
-    return r;
+    if ("reject" in r) return r;
+    placed.add(args.name);
+    return profile.current() === "local-first" && api3Of(api()).level === 3 ? { ...r, ...requestHooks(settings) } : r;
   };
   const failover = createFailover({ ...pd, log });
   const guards = createGuards(pd);
@@ -296,6 +299,14 @@ export function install(pi: PiLike, deps: Deps) {
       return true;
     });
   };
+  // XR-2 (D88): local-first below API 3 is refused at each start or switch; the degraded preview's notice comes once per process.
+  let previewTold = false;
+  const api3 = (ctx: any) => (p: SessionProfile): SessionProfile => {
+    const x = requireApi3(p, settings, api3Of(api()).level);
+    if (x.notice !== undefined && (x.profile !== p || !previewTold)) ctx?.ui?.notify?.(x.notice, "warning");
+    if (x.notice !== undefined && x.profile === p) previewTold = true;
+    return x.profile;
+  };
   let pending: Promise<unknown> | undefined;
   const begin = (e: any, ctx: any): void => {
     track(ctx);
@@ -304,7 +315,7 @@ export function install(pi: PiLike, deps: Deps) {
     try { branch = ctx?.sessionManager?.getBranch?.() ?? []; } catch { branch = []; }
     if (!Array.isArray(branch)) branch = [];
     // PRO-3 (spec §2.2): the last profile entry, else the settings; the first local-first start records the settings' choice.
-    if (!profile.restore(branch, (t) => ctx?.ui?.notify?.(t, "warning")) && sid && profile.current() === "local-first") profile.set("local-first", "settings");
+    if (!profile.restore(branch, (t) => ctx?.ui?.notify?.(t, "warning"), api3(ctx)) && sid && profile.current() === "local-first") profile.set("local-first", "settings");
     tree.restore(branch);
     ensureLocalTools();
     force.start(ctx, problems); // plan D8: its problem joins the one notification below
@@ -367,8 +378,12 @@ export function install(pi: PiLike, deps: Deps) {
   if (isLocal(settings)) pi.on("model_select", (e, ctx) => { showStatus(ctx, e?.model); });
   // `/profile` (PRO-2, S34): one entry (the store), one `profile` line, the status line.
   pi.registerCommand?.("profile", { description: "Show or switch the routing profile: /profile [cloud-first | local-first]",
-    handler: profileCommand(profile, { gate: () => localFirstGate(settings), switched: (from, to, ctx) => {
+    handler: profileCommand(profile, { gate: () => {
+      const x = requireApi3("local-first", settings, api3Of(api()).level);
+      return localFirstGate(settings) ?? (x.profile === "local-first" ? undefined : x.notice);
+    }, switched: (from, to, ctx) => {
       track(ctx);
+      if (to === "local-first") api3(ctx)(to);
       append({ ...profileEvent({ now: now(), sessionId: sessionId ?? "", from, to, by: "command" }), ...(armed() ? { arms: sessionArms() } : {}) });
       ensureLocalTools();
       ui = ctx?.ui ?? ui;

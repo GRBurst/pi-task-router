@@ -1,0 +1,139 @@
+// Local-first plan LF7.T2 (spec §2.6, XR-2, D88): the actor's spawn policy API level, local-first below API 3 (refused, or the
+// degraded preview under `localFirst.experimental`), the request hooks a local-first spawn gets at API 3, and the fake actor's
+// API 3 (request ids, a held hook's abort, timeout and error per §2.6).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { ApiEvent, PolicyResult, RequestInfo } from "../core/api.ts";
+import { api3Of, requireApi3 } from "../core/local/api3.ts";
+import { parseSettings } from "../core/settings.ts";
+import { fakeApi } from "./fake-api.ts";
+import { accepted, card, harness } from "./harness.ts";
+
+type Placed = Extract<PolicyResult, { model: string }>;
+const QWEN = "llama/qwen3.8";
+const XP = { profile: "local-first", localFirst: { experimental: true } } as const;
+const REFUSED = (level: number) => `task-router: profile local-first needs the actor's spawn policy API 3 (found API ${level}); the session `
+  + "stays cloud-first (localFirst.experimental allows a degraded preview)";
+const PREVIEW = (level: number) => `task-router: local-first on the actor's spawn policy API ${level} is a degraded preview: no child `
+  + "gating, budgets, breakers from results or contextFiles";
+
+test("XR-2 api3Of", () => {
+  assert.deepEqual(api3Of(undefined), { level: 1 });
+  assert.deepEqual(api3Of(fakeApi().api), { level: 1 }, "no spawn/kill, no policyApi: API 1");
+  assert.deepEqual(api3Of(fakeApi({ ext: true }).api), { level: 2 }, "spawn/kill, no policyApi: API 2");
+  assert.deepEqual(api3Of(fakeApi({ ext: true, policyApi: 2 }).api), { level: 2 });
+  assert.deepEqual(api3Of(fakeApi({ ext: true, policyApi: 3 }).api), { level: 3 });
+  assert.deepEqual(api3Of(fakeApi({ ext: true, policyApi: 4 }).api), { level: 3 }, "a later API keeps API 3");
+  assert.deepEqual(api3Of({ ...fakeApi({ ext: true }).api, policyApi: "3" } as never), { level: 2 }, "a malformed policyApi counts as absent");
+});
+
+test("XR-2 requireApi3", () => {
+  const s = (experimental: boolean) => parseSettings({ localFirst: { experimental } }).settings;
+  for (const level of [1, 2] as const) {
+    assert.deepEqual(requireApi3("local-first", s(false), level), { profile: "cloud-first", notice: REFUSED(level) });
+    assert.deepEqual(requireApi3("local-first", s(true), level), { profile: "local-first", notice: PREVIEW(level) });
+  }
+  assert.deepEqual(requireApi3("local-first", s(false), 3), { profile: "local-first" });
+  for (const p of ["cloud-first", "local-mode"] as const) assert.deepEqual(requireApi3(p, s(false), 1), { profile: p });
+});
+
+/** A main session with a UI on an actor at `policyApi` (undefined: API 2; 1: no spawn API), `raw` settings parsed for `version`. */
+function session(raw: Record<string, unknown>, policyApi?: number, version = "0.4.0") {
+  // `--model`: the user chose the main model, so a local-first start sets none (PRO-4) and tells nothing about it
+  const h = harness({ apiExt: policyApi !== 1, policyApi: policyApi === 1 ? undefined : policyApi,
+    extra: { settings: parseSettings({ experiments: { cloudOnlyShare: 0 }, ...raw }, version).settings, argv: ["--model"] } as never });
+  const notes: [string, string][] = [];
+  const c = { hasUI: true, ui: { notify: (t: string, l: string) => void notes.push([t, l]), setStatus: () => {} },
+    sessionManager: { getSessionId: () => "s-x", getBranch: () => h.f.entries.map((e) => ({ type: "custom", customType: e.type, data: e.data })) } };
+  h.f.fire("session_start", { reason: "startup" }, c);
+  const profile = (to: string) => h.f.commands.get("profile")!.handler(to, c);
+  const scout = async (name: string) => accepted(await h.a.spawn({ name, task: card({ kind: "scout" }) } as never)) as Placed;
+  return { h, notes, profile, scout };
+}
+
+test("XR-2", async () => {
+  // below API 3 without the flag (from 0.5.0, when PRO-9's gate is gone): refused, one notice, the session stays cloud-first, no entry
+  const r = session({ profile: "local-first" }, undefined, "0.5.0");
+  assert.deepEqual([r.notes, r.h.router.profile.current()], [[[REFUSED(2), "warning"]], "cloud-first"]);
+  assert.deepEqual(r.h.f.entries.filter((e) => e.type === "task-router/profile"), []);
+  assert.deepEqual(r.h.lines().filter((l) => l.event === "session").map((l) => l.profile), [], "a cloud-first session at share 0 writes no session line");
+  // the degraded preview: one notice, local-first, spawns placed, no request hooks
+  const d = session(XP);
+  assert.deepEqual([d.notes, d.h.router.profile.current()], [[[PREVIEW(2), "warning"]], "local-first"]);
+  const p = await d.scout("k1");
+  assert.equal(p.model, QWEN);
+  assert.deepEqual([p.beforeRequest, p.hookTimeoutMs, p.afterResponse], [undefined, undefined, undefined]);
+  // one notice per session: a switch back and forth tells nothing new
+  d.profile("cloud-first");
+  d.profile("local-first");
+  assert.deepEqual(d.notes.filter(([t]) => t === PREVIEW(2)).length, 1);
+  // a cloud-first start switched to local-first below API 3: the switch gets the preview's notice once
+  const c = session({ localFirst: { experimental: true } }, 1);
+  assert.deepEqual(c.notes, []);
+  c.profile("local-first");
+  assert.deepEqual([c.notes, c.h.router.profile.current()], [[[PREVIEW(1), "warning"]], "local-first"]);
+  // cloud-first below API 3: no notice
+  assert.deepEqual(session({}).notes, []);
+});
+
+test("XR-2 API 3: a local-first spawn gets the request hooks with hookTimeoutMs", async () => {
+  const s = session(XP, 3);
+  assert.deepEqual([s.notes, s.h.router.profile.current()], [[], "local-first"]);
+  const p = await s.scout("k1");
+  assert.equal(p.model, QWEN);
+  assert.equal(typeof p.beforeRequest, "function");
+  assert.equal(p.hookTimeoutMs, 600_000, "localQueue.hookTimeoutSec 600 → 600 000 ms");
+  // the hook passes the payload through (its content comes with the queue and the payload rewrite)
+  const sent = await s.h.a.request("k1", p, { messages: ["hi"] });
+  assert.deepEqual(sent, { name: "k1", requestId: "r1", outcome: "sent", payload: { messages: ["hi"] } });
+  // the timeout follows the settings
+  const t = session({ ...XP, localFirst: { ...XP.localFirst, localQueue: { hookTimeoutSec: 5 } } }, 3);
+  assert.equal((await t.scout("k1")).hookTimeoutMs, 5000);
+  // cloud-first at API 3: no hooks
+  const cf = session({}, 3);
+  const c = await cf.scout("k1");
+  assert.deepEqual([c.beforeRequest, c.hookTimeoutMs], [undefined, undefined]);
+});
+
+test("XR-2 fake API 3: held calls end per §2.6", async () => {
+  const f = fakeApi({ ext: true, policyApi: 3 });
+  const events: ApiEvent[] = [];
+  f.api.subscribe((e) => events.push(e));
+  const infos: Omit<RequestInfo, "signal">[] = [], responses: unknown[] = [];
+  const held: PolicyResult = {
+    model: "m/x", thinkingLevel: "high",
+    beforeRequest: (payload, info) => { infos.push({ name: info.name, model: info.model, requestId: info.requestId }); return new Promise(() => {}); },
+    afterResponse: (r) => void responses.push(r),
+  };
+  // an abort (Esc, kill, pause): the held call's promise settles at once, the payload unchanged, not sent; one `hook` event
+  const a = f.request("c", held, { p: 1 });
+  assert.deepEqual(f.held(), ["r1"]);
+  f.abort("r1");
+  assert.deepEqual(await a, { name: "c", requestId: "r1", outcome: "aborted", payload: { p: 1 } });
+  assert.deepEqual(f.held(), []);
+  // the timeout knob: the request proceeds with the payload unchanged; afterResponse carries its requestId
+  f.control.hookTimeoutMs = 5;
+  assert.deepEqual(await f.request("c", held, { p: 2 }, { status: 429, headers: { h: "1" } }), { name: "c", requestId: "r2", outcome: "timeout", payload: { p: 2 } });
+  f.control.hookTimeoutMs = undefined;
+  // a throwing hook: proceeds unchanged; a resolved one: its payload is sent (undefined keeps the payload)
+  const throws: PolicyResult = { model: "m/x", thinkingLevel: "high", beforeRequest: () => { throw new Error("boom"); } };
+  assert.deepEqual(await f.request("c", throws, { p: 3 }), { name: "c", requestId: "r3", outcome: "error", payload: { p: 3 } });
+  const rewrites: PolicyResult = { model: "m/x", thinkingLevel: "high", beforeRequest: async (x) => ({ ...(x as object), q: 1 }) };
+  assert.deepEqual(await f.request("c", rewrites, { p: 4 }), { name: "c", requestId: "r4", outcome: "sent", payload: { p: 4, q: 1 } });
+  const keeps: PolicyResult = { model: "m/x", thinkingLevel: "high", beforeRequest: async () => undefined };
+  assert.deepEqual(await f.request("c", keeps, { p: 5 }), { name: "c", requestId: "r5", outcome: "sent", payload: { p: 5 } });
+  // no hook: nothing held, sent as given
+  assert.deepEqual(await f.request("c", { model: "m/x", thinkingLevel: "high" }, { p: 6 }), { name: "c", requestId: "r6", outcome: "sent", payload: { p: 6 } });
+  assert.deepEqual(infos, [{ name: "c", model: "m/x", requestId: "r1" }, { name: "c", model: "m/x", requestId: "r2" }]);
+  assert.deepEqual(responses, [{ name: "c", requestId: "r2", status: 429, headers: { h: "1" } }]);
+  // the API-3 events: hook outcomes, and the usage and tool_result emitters
+  f.usage("c", "r2", { input: 10, output: 2 });
+  f.toolResult("c", "r2", { toolName: "bash", command: "ls" });
+  assert.deepEqual(events.map((e) => (e.type === "hook" ? { ...e, waitedMs: typeof e.waitedMs } : e)), [
+    { type: "hook", name: "c", requestId: "r1", outcome: "aborted", waitedMs: "number" },
+    { type: "hook", name: "c", requestId: "r2", outcome: "timeout", waitedMs: "number" },
+    { type: "hook", name: "c", requestId: "r3", outcome: "error", waitedMs: "number" },
+    { type: "usage", name: "c", requestId: "r2", input: 10, cacheRead: 0, cacheWrite: 0, output: 2 },
+    { type: "tool_result", name: "c", requestId: "r2", toolName: "bash", isError: false, command: "ls" },
+  ]);
+});

@@ -52,18 +52,19 @@ const isEntry = (e: unknown): e is { data: ProfileEntry } => {
 /** S34: `restore` takes the branch's last `task-router/profile` entry (a malformed one counts as absent), none → the settings;
  *  `set` switches and appends the entry. The legacy local mode has no switch (D59): `restore` ignores its entries there. PRO-9 holds
  *  for a stored entry too: a local-first one the gate refuses (no `localFirst.experimental` before 0.5.0) counts as absent and
- *  `say` gets the gate's text. */
+ *  `say` gets the gate's text. `api3` (XR-2, LF7.T2) decides last: it may turn the restored profile into another, written nowhere. */
 export function createRoutingProfile(settings: RouterSettings, append: (type: string, data: unknown) => void, now = () => new Date()) {
   let cur: SessionProfile = fromSettings(settings);
   return {
     current: (): SessionProfile => cur,
     /** true iff an entry decided. */
-    restore(branch: readonly unknown[], say?: (text: string) => void): boolean {
+    restore(branch: readonly unknown[], say?: (text: string) => void, api3?: (p: SessionProfile) => SessionProfile): boolean {
       const base = fromSettings(settings), found = base === "local-mode" ? undefined : branch.filter(isEntry).at(-1);
       const refused = found?.data.profile === "local-first" ? localFirstGate(settings) : undefined;
       if (refused !== undefined) say?.(refused);
       const last = refused === undefined ? found : undefined;
       cur = last?.data.profile ?? base;
+      if (api3) cur = api3(cur);
       return last !== undefined;
     },
     set(p: RoutingProfile, by: ProfileBy): void {

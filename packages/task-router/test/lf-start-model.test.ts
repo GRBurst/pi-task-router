@@ -16,9 +16,10 @@ const NEW: Entry[] = [{ type: "model_change", provider: "anthropic", modelId: "c
 const RESUMED: Entry[] = [...NEW, { type: "message", message: { role: "user" } },
   { type: "message", message: { role: "assistant", provider: "anthropic", model: "claude-sonnet" } }];
 
-/** One process of session `id`: `raw` settings, pi's command line `argv`, a registry that knows `known`. */
+/** One process of session `id`: `raw` settings, pi's command line `argv`, a registry that knows `known`. The actor is at API 3
+ *  (LF7.T2): below it the degraded preview's notice (XR-2) would join the start model's notices. */
 function proc(raw: Record<string, unknown>, o: { argv?: string[]; known?: boolean; id?: string } = {}) {
-  const h = harness({ extra: { settings: parseSettings({ experiments: { cloudOnlyShare: 0 }, ...raw }, "0.4.0").settings,
+  const h = harness({ apiExt: true, policyApi: 3, extra: { settings: parseSettings({ experiments: { cloudOnlyShare: 0 }, ...raw }, "0.4.0").settings,
     argv: o.argv ?? ["node", "pi"] } as never });
   const set: unknown[] = [], notes: string[] = [];
   (h.f.pi as Record<string, unknown>).setModel = async (m: unknown) => { set.push(m); return true; };

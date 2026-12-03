@@ -30,12 +30,13 @@ export const T0_ALL = { bounded: true, specified: true, verifiable: true, lowRis
 export const card = (o: Partial<Card> = {}): Card => ({ kind: "implement", files: ["src/a.ts"], check: "npm test", acceptance: ["tests pass"], t0: T0_ALL, t2: [], ...o });
 
 export type Health = { health: number; slots: number };
-/** `routerVersion` (E0 v2, D108): the shell's router version (the snapshot's and the session line's); default the package's. */
+/** `routerVersion` (E0 v2, D108): the shell's router version (the snapshot's and the session line's); default the package's.
+ *  `policyApi` (LF7.T2): the actor's `policyApi` (3: the request hooks, pi-setup spec §2.6); default none (API 1 or 2). */
 export function harness(o: { settings?: Partial<RouterSettings>; base?: "defaults" | "today"; health?: Health; extra?: Partial<Deps>; agentDir?: string; apiExt?: boolean;
-  routerVersion?: string } = {}) {
+  routerVersion?: string; policyApi?: number } = {}) {
   const agentDir = o.agentDir ?? mkdtempSync(join(tmpdir(), "task-router-h-"));
   const f = fakePi();
-  const a = fakeApi({ ext: o.apiExt });
+  const a = fakeApi({ ext: o.apiExt, ...(o.policyApi !== undefined && { policyApi: o.policyApi }) });
   const clock = { t: Date.UTC(2026, 9, 2, 12, 0, 0) };
   const health: Health = o.health ?? { health: 200, slots: 200 };
   const urls: string[] = [];
