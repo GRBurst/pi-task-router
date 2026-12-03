@@ -274,10 +274,11 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
       ownKey(shadow, dry.attempts);
       cfIn = dry.plan.ok ? counterfactual(base, { planned: dry.plan.value.start.member, forced: false, explicit: false, cloudPlanOk: sp.ok })
         : Promise.resolve({ triggered: false });
-      record("cloud-only");
-      if (!sp.ok) { refuse(await cfIn, "cloud-only", "no-plan"); return reject(offErrors(sp.errors, E0B_OFF)); }
+      // the card's skills before the level applies, as on paths C and A (review M1): a skills refusal is in neither arm, so no line
       blocks = skilled();
       if (!blocks.ok) return reject(blocks.errors);
+      record("cloud-only");
+      if (!sp.ok) { refuse(await cfIn, "cloud-only", "no-plan"); return reject(offErrors(sp.errors, E0B_OFF)); }
       d = cloud; s = cloud.settings; e0Arm = "cloud-only";
     } else if (drawn?.level === "cloud-only") {
       // Path C: the only spawn that awaits the probe before its selection (D111). The as-used plan draws from the router's rng (recorded);

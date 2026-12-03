@@ -398,6 +398,12 @@ test("MEAS-12 a sticky re-spawn at a level only a local member reaches is refuse
   const z2 = await place(z, "r2", card({ attemptOf: "r1", importance: "critical" }));
   const inv = (l: Record<string, unknown> | undefined) => [l?.planned, l?.localUp, l?.triggered];
   assert.deepEqual(inv(refuses(b)[0]), inv(z2.line), "the counterfactual of the refused spawn equals its s = 0 line's");
+  // review M1: a card's skills are checked before the level applies, as on the other paths: an unknown skill is refused for itself,
+  // arm-invariantly, and writes no refuse line, also when the sticky cloud plan would fail too
+  b.h.clock.t += 61_000;
+  const r3 = await place(b, "r3", card({ attemptOf: "r1", importance: "critical", skills: ["no-such-skill"] }));
+  assert.ok("reject" in r3.r && /unknown skill "no-such-skill"/.test(String(r3.r.reject)), JSON.stringify(r3.r));
+  assert.deepEqual(refuses(b).map((l) => l.taskId), ["r2"], "no refuse line for a skills refusal");
 });
 
 test("MEAS-12 a forced or explicit-model re-spawn of a sticky chain takes the chosen path (no arm); the chain stays sticky after it", async () => {
