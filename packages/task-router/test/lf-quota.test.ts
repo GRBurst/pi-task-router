@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import { parseQuota } from "../core/quota.ts";
 import { createQuotaRule } from "../core/strategy/quota-rule.ts";
 import type { ContactAsk, ContactKind, QuotaView, QuotaWindow, RiskClass } from "../core/strategy/types.ts";
+import { localFirst } from "../core/strategy/local-first.ts";
+import { defaults } from "../core/settings.ts";
 import { seeded } from "./rand.ts";
 
 /** A rejecting 429 as pi's `after_provider_response` hands it over (lowercase keys; quota-wait design §3 F2): resets in Unix
@@ -141,4 +143,14 @@ test("Q-4 the limits are the composition's (localFirst.quotaFallback)", () => {
   assert.equal(strict(view({ inFlight: 1 }), ask("review")), "queue");
   assert.equal(strict(view({ q5h: 0.6 }), ask("handoff")), "deny");
   assert.equal(rule(view({ q5h: 0.6 }), ask("handoff")), "go");
+});
+
+test("Q-4 the composition's quota reads localFirst.quotaFallback (localFirst, D92)", () => {
+  const s = defaults();
+  assert.deepEqual(s.localFirst.quotaFallback, { maxCloud: 2, q5hOpenEnded: 0.8 });
+  assert.equal(localFirst(s).quota(view({ q5h: 0.6 }), ask("handoff")), "go");
+  assert.equal(localFirst(s).quota(view({ q5h: 1 }), ask("review", "elevated")), "wait");
+  s.localFirst.quotaFallback = { maxCloud: 1, q5hOpenEnded: 0.5 };
+  assert.equal(localFirst(s).quota(view({ inFlight: 1 }), ask("review")), "queue");
+  assert.equal(localFirst(s).quota(view({ q5h: 0.6 }), ask("handoff")), "deny");
 });

@@ -8,6 +8,7 @@ import { reviewer } from "./reviewer.ts";
 import { points } from "./points.ts";
 import { ladder } from "./ladder.ts";
 import { breaker } from "./breakers.ts";
+import { createQuotaRule } from "./quota-rule.ts";
 
 /** SIZE-9: the budgets line (`brief.ts`), re-exported here: the mechanism reaches strategy files only through this one (NR-6). */
 export { budgetLine } from "./brief.ts";
@@ -28,7 +29,7 @@ export const localFirst = (settings: RouterSettings): Strategy => {
     points,
     ladder,
     breaker,
-    quota: notYet("quota"),
+    quota: createQuotaRule(settings.localFirst.quotaFallback),
     child: notYet("child"),
     context: notYet("context"),
   };
