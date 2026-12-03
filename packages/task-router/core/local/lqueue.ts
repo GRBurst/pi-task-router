@@ -50,7 +50,8 @@ export function lqueueStep(q0: LQueue, e: LQueueEvent, now: number, affinityMs: 
       if (affinityMs <= 0) return { queue: handOver(q, now, granted), granted };
       return { queue: { ...q, holder: { ...holder, lastEnd: now } }, granted, timer: now + affinityMs };
     }
-    case "timer": return { queue: q, granted };
+    // rv-lf10 M1: a timer before the deadline (node's timers may wake early) arms it again; a passed one handed over above
+    case "timer": return holder?.lastEnd !== undefined ? { queue: q, granted, timer: holder.lastEnd + affinityMs } : { queue: q, granted };
     case "kill": {
       return { queue: holder?.sid === e.sid ? handOver(q, now, granted) : q, granted };
     }

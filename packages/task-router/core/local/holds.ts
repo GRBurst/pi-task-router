@@ -8,6 +8,7 @@
 import type { ApiEvent, RequestInfo } from "../api.ts";
 import type { LQueueInput, LQueueOutcome, LQueueRole } from "../outcome.ts";
 import { EMPTY_LQUEUE, type LQueue, type LQueueEvent, lqueueStep } from "./lqueue.ts";
+import { MAX_TIMER_MS } from "./settings.ts";
 
 export interface HoldsDeps {
   now(): number;
@@ -44,7 +45,8 @@ export function createHolds(d: HoldsDeps) {
       if (ws?.length) { line(g.sid, prev, g.waitedMs, "granted"); for (const w of ws) w.done("held"); }
       prev = g.sid;
     }
-    if (s.timer !== undefined) void d.sleep(Math.max(0, s.timer - d.now())).then(() => step({ type: "timer" }));
+    // capped at node's largest timer (a longer one fires after 1 ms); an early or capped wake re-arms (`lqueueStep`, rv-lf10 M1)
+    if (s.timer !== undefined) void d.sleep(Math.min(MAX_TIMER_MS, Math.max(0, s.timer - d.now()))).then(() => step({ type: "timer" }));
   };
   /** One wait leaves (its signal, its bound); the session leaves the queue with its last wait. */
   const leave = (sid: string, w: Wait, r: "aborted" | "timeout"): void => {

@@ -9,6 +9,8 @@ import { seeded } from "./rand.ts";
 import type { PolicyResult } from "../core/api.ts";
 import { parseSettings } from "../core/settings.ts";
 import { accepted, card, harness } from "./harness.ts";
+import { createHolds } from "../core/local/holds.ts";
+import { MAX_TIMER_MS } from "../core/local/settings.ts";
 
 const AFF = 10_000;
 /** Runs events at times; returns every grant and the final queue. */
@@ -247,17 +249,18 @@ test("XR-3 a hold past hookTimeoutMs ends with timeout and the request proceeds"
 // LF10.T5 (LOC-6 b, X45; plan S51): the main on a local model waits in pi's `before_provider_request` (pi awaits it) while another
 // session holds the stream; its assistant `message_end` ends its request. `ctx.signal` aborted (Esc) → it leaves, `aborted`;
 // `mainHoldSec` bounds its wait, with a signal or without (D115), then `timeout` and the request proceeds. A cloud main never waits. Here
-// the timers are manual: the shell's sleep resolves when the test moves the clock past its time.
-function manual() {
+// the timers are manual: the shell's sleep resolves when the test moves the clock past its time (`early` ms before it: node's timers
+// run on a monotonic clock and may wake before `Date.now()` reaches their time, rv-lf10 M1).
+function manual(early = 0, raw: Record<string, unknown> = {}) {
   const due: { at: number; r: () => void }[] = [];
   let s!: ReturnType<typeof session>;
-  const sleep = (ms: number) => new Promise<void>((r) => void due.push({ at: s.h.clock.t + ms, r }));
+  const sleep = (ms: number) => new Promise<void>((r) => void due.push({ at: s.h.clock.t + ms - early, r }));
   const advance = async (ms: number) => {
     s.h.clock.t += ms;
     for (const d of due.filter((x) => x.at <= s.h.clock.t)) { due.splice(due.indexOf(d), 1); d.r(); }
     await tick();
   };
-  s = session({}, { sleep });
+  s = session(raw, { sleep });
   return { ...s, advance };
 }
 const mainCtx = (model: string, signal?: AbortSignal) => {
@@ -349,4 +352,34 @@ test("LOC-6 b mainHoldSec bounds the main's wait with a signal too (D115)", asyn
   sig.abort();
   await tick();
   assert.equal(s.lq().length, 1, "a later abort writes nothing");
+});
+
+// rv-lf10 M1: node's timers may wake ≤ 1 ms before `Date.now()` reaches their time. A timer before the holder's deadline re-arms it
+// (else the stream moves only at the next queue event, and an idle holder's waiters stall until their 600 s bound).
+test("LOC-6 an early timer re-arms the holder's deadline (rv-lf10 M1)", () => {
+  const r = run([[0, acq("a")], [1, acq("b")], [2, end("a")], [1 + AFF, TIMER], [2 + AFF, TIMER]]);
+  assert.deepEqual(r.timers, [2 + AFF, 2 + AFF], "the early timer re-arms the same deadline");
+  assert.deepEqual(r.grants, [[0, "a", 0], [2 + AFF, "b", 1 + AFF]]);
+});
+
+test("LOC-6 b a sleep that wakes 1 ms early still hands the stream over (rv-lf10 M1)", async () => {
+  const s = manual(1);
+  const p1 = await s.scout("c1");
+  await s.h.a.request("c1", p1, {});
+  const m = mainRequest(s, mainCtx(QWEN, new AbortController().signal));
+  s.h.a.usage("c1", "r1");
+  await s.advance(9_999);
+  assert.equal(m.done, false, "the affinity's timer woke 1 ms early");
+  await s.advance(1);
+  assert.ok(m.done, "re-armed: granted at the deadline");
+  assert.deepEqual(s.lq(), [line("main", "main", "child", 10_000, "granted")]);
+});
+
+test("rv-lf10 M1 the affinity's sleep is capped at node's largest timer", async () => {
+  const sleeps: number[] = [];
+  const h = createHolds({ now: () => 0, sleep: (ms) => { sleeps.push(ms); return new Promise(() => {}); }, affinityMs: () => 2 ** 32,
+    queued: () => true, roleOf: () => "child", log: () => {} });
+  assert.equal(await h.hold("a"), "held");
+  h.end("a");
+  assert.deepEqual(sleeps, [MAX_TIMER_MS]);
 });
