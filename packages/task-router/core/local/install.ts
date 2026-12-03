@@ -43,6 +43,8 @@ import type { Runner } from "../gate.ts";
 import { tmpdir } from "node:os";
 import type { FixerPort, LadderEntry } from "./merge.ts";
 import { createLadderDrive, splitStep } from "./ladderdrive.ts";
+import { createBreakers } from "./childtrips.ts";
+import { api3Of } from "./api3.ts";
 import { STEER_RECORDS, STEER_TYPE, cmdOf, createSteer } from "./steer.ts";
 import type { Budget, Tickets } from "./overseer.ts";
 import { callKey, callTrips, changed, checkPassed, contextSoft, contextStall, errSig, normOf, overSize, push, riskGlobsOf, sizeBudget } from "./tripwires.ts";
@@ -130,6 +132,10 @@ export function installLocal(pi: Pi, d: LocalDeps) {
   const pkg = d.nodes && { api: d.api, children: (node: string) => d.packageChildren?.(node) ?? [], caps: d.nodes.caps, hex: d.hex, tree: d.nodes.tree };
   const ladder = d.nodes && pkg && createLadderDrive({ tree: d.nodes.tree, strategy: d.nodes.strategy, arms: d.nodes.arms, log: d.nodes.log,
     quotaWait: () => false, actions: { split: splitStep(pkg) } });
+  // CON-5 (LF8.T7): the package children's breakers (API 3 events, the gate's red runs) enter the ladder
+  const breakers = ladder && d.nodes && createBreakers({ strategy: d.nodes.strategy, level: () => api3Of(d.api()).level,
+    limits: () => ({ ...d.settings.localFirst.breakers, uncached: d.settings.localFirst.context.uncachedBreakerTokens }),
+    log: { hint: (taskId, trip, stage, n) => d.log.hint(taskId, trip, stage, n, d.sessionId()) }, enter: (x) => ladder.enter(x) });
   const runner = gitRunner(), git = d.git ?? createGit(runner);
   /** CLS-2 (LF6.T7 obligation 4): the policy file's reader, over the runner `createGit` is built on. */
   const policy = d.policyGit ?? policyGit(runner);
@@ -250,6 +256,11 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     /** Resolves when no diff read is running or waiting (a test seam). */
     settled: async (): Promise<void> => { while (sizing) await sizing; await childSizes?.settled(); await ready; await bypassing; },
     /** SIZE-5 child (D68): a turn of the package child `child` of `node` measures the node while the hints are on. Total. */
+    /** CON-5 (LF8.T7): an API event of a routed package child (its node `node`) feeds its breakers; a kill forgets the child. */
+    packageEvent(e: ApiEvent, node: string): void {
+      if (e.type === "kill") breakers?.forget(e.name);
+      else void breakers?.observe(e, node).catch(() => undefined);
+    },
     packageTurn(child: string, node: string): void { if (on("hints")) childSizes?.turn(child, node); },
     /** The git guard for a session in `cwd` (design §3.4.5) while the merge gate is on, else undefined: a routed child's. */
     /** Spawns the fixer (design §3.4.4). */
@@ -331,6 +342,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
       register(requestMergeTool((signal, input) => ({ git, run: d.run ?? runCheck, overseer, branches, approvals, settings: s,
         append: appendRef, tmp: redTmp, fixer: handle.fixer, log: gateLog.merge, policy, ...gated(input),
         exclusive, fixerGone, now: d.now, ...(d.nodes && { nodes: d.nodes }), ...(ladder && { ladder: (x: LadderEntry) => ladder.enter(x) }),
+        ...(breakers && { verify: breakers.verify }),
         ...(signal && { signal }) }), () => ready), gateOn);
     }
     // plan_request and amend_plan (design §3.5.2, §3.5.4) while plans are active (D40); submit_plan is the plan author's child tool.

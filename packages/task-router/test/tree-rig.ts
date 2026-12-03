@@ -11,10 +11,10 @@ export type Reply = { content: { text: string }[]; details: Record<string, any>;
 /** `stored(dir)`: the session's entries before its start (the repository's directory given). */
 export function treeRig(settings: Record<string, unknown> = LF, stored: (dir: string) => { type: string; data: unknown }[] = () => [],
   /** `apiExt`: the actor with the spawn API (reviews run); `extra`: more of the shell's deps (settings parsed for a later release). */
-  o: { apiExt?: boolean; extra?: Record<string, unknown> } = {}) {
+  o: { apiExt?: boolean; extra?: Record<string, unknown>; policyApi?: number } = {}) {
   const r = tempRepo();
   const git = createGit(gitRunner("git", r.env));
-  const h = harness({ settings: settings as never, ...(o.apiExt !== undefined && { apiExt: o.apiExt }), extra: { git, ...o.extra } as never });
+  const h = harness({ settings: settings as never, ...(o.apiExt !== undefined && { apiExt: o.apiExt }), ...(o.policyApi !== undefined && { policyApi: o.policyApi }), extra: { git, ...o.extra } as never });
   const branch = stored(r.dir).map((e) => ({ type: "custom", customType: e.type, data: e.data }));
   const ctx = { sessionManager: { getSessionId: () => "s-main", getBranch: () => branch }, cwd: r.dir };
   h.f.fire("session_start", { reason: "startup" }, ctx);

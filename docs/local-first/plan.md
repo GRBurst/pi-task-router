@@ -1345,10 +1345,12 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - Files: `core/strategy/breakers.ts` (new); test `lf-breakers` (new).
 - RED: one case per breaker (S42) at limit − 1 (none) and limit (trip); reset rules.
 
-#### LF8.T7 Breakers for package children (CON-5 b) `[ ] todo`
+#### LF8.T7 Breakers for package children (CON-5 b) `[x] done`
 - Files: `core/local/childtrips.ts`, `core/local/contacts.ts`; test `lf-breakers` "CON-5 child".
 - Depends: LF7.T2 (API 3 events in `fake-api`); XR PS-1.
 - RED: `tool_result` events: three failing `npm test` runs → one `hint` line `trip: "same-test"` and the ladder entered; under API 2 → only today's trips (XR-2).
+- As built: `createBreakers` in `core/local/childtrips.ts` (counting through `local-first.ts`, NR-6), created by the install with the ladder; the shell feeds every API event of a routed child whose card names a package (`lm.packageEvent`). Counters per child (a fresh child starts at zero; a tripped child counts no more), `verify` per node. A failing bash run is a check run keyed by its command; a passing run counts only as the current row's check (a read in between resets nothing); `edit`/`write` results with a path are applies. Below API 3 nothing counts (the `turn` event exists under API 2 too). Each trip: one `hint` line, stage `hint`, `count` = the counter (taskId: the child; the node for `verify`), and the ladder entry `reason: breaker` with the trip and a failure text.
+- As built: `verify` = the gate's red check runs of a local-first node (`MergePorts.verify`, called at step 5's first red run); a trip appends the ladder's detail to the refusal. `contacts.ts` needed no change.
 
 #### LF8.T8 The ladder driver `[x] done`
 - Files: `core/local/ladderdrive.ts` (new), `core/local/install.ts`; test `lf-ladder-shell` (new) "driver".

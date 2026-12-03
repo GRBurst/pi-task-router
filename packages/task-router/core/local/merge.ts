@@ -213,6 +213,8 @@ export type MergePorts = {
   ladder?: LadderPort;
   /** The clock of a review contact's `durationMs` (CON-2); absent: `Date.now`. */
   now?(): number;
+  /** CON-5 (LF8.T7): a red check run of a local-first node counts toward its `verify` breaker; the ladder's detail when it trips. */
+  verify?(node: string, failure: string): Promise<string | undefined>;
 };
 /** What the ladder is entered with (CON-4): the node, why (a breaker's `trip`), and the failure the next step works from. */
 export type LadderEntry = { node: string; reason: LadderReason; failure: string; reviewId?: string; commit?: string; trip?: BreakerTrip };
@@ -494,6 +496,8 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     checks.push({ cmd: c.cmd, exit: r.exit, output: tailOf(r.output) });
     if (r.exit === 0) continue;
     const no = refuse("check", { cmd: c.cmd, exit: String(r.exit), tail: tailOf(r.output) }, commit);
+    const tripped = lf && self && p.verify ? await p.verify(self.id, `\`${c.cmd}\` exit ${r.exit}\n${tailOf(r.output)}`) : undefined;
+    if (tripped !== undefined) return { ...no, detail: `${no.detail}; ${tripped}` };
     return "of" in c && bound ? { ...no, detail: `${no.detail}\n(a regression of ${c.of}; trigger ${trigger(bound, "regression")} is open)` } : no;
   }
   // ── 6 red run (a branch without a plan; its own check only). A plan unit's ran at plan time (§3.5.2): `vacuousCheck` ──

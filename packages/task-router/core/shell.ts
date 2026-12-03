@@ -272,6 +272,7 @@ export function install(pi: PiLike, deps: Deps) {
     lm.onEvent(e);
     if (e.type === "turn" && c?.card.package !== undefined) childContext.turn(e.name); // LOC-5 a (LF12.T5)
     if (e.type === "turn" && c?.card.package !== undefined) lm.packageTurn(e.name, c.card.package); // SIZE-5 child (D68)
+    if (c?.card.package !== undefined) lm.packageEvent(e, c.card.package); // CON-5 child (LF8.T7)
     if (e.type === "kill") { log.killed(e.name); children.delete(e.name); childTrips.forget(e.name); childContext.forget(e.name); }
   };
   // The API may appear after this extension loads (load order), so connect at install and again at session_start.
