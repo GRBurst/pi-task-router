@@ -574,10 +574,11 @@ children is judged as a whole (local-first plan LF11; the design:
   `acquire`, `release`, `leave`). After a restart, a lock whose holder never
   released it is freed, and the waiters come back as reservations: a node
   that calls `request_merge` again takes its old place, ahead of later
-  callers; a reservation never blocks anyone and leaves when its node merges
-  or is abandoned. Esc on a waiting call leaves the queue (an error
-  `aborted-queue`). Each queued call writes one `mqueue` line: target,
-  branch, how long it waited, how it ended (`docs/outcome-log.md`).
+  callers; a reservation never blocks anyone, and the next session start
+  drops those whose node has merged or was abandoned. Esc on a waiting
+  call leaves the queue (an error `aborted-queue`). Each queued call
+  writes one `mqueue` line: target, branch, how long it waited, how it
+  ended (`docs/outcome-log.md`).
 - *Rebase.* A node behind its target is rebased onto the target's tip by the
   router, in the node's worktree. After it, the review of a node judged before reads its
   whole diff again (`rereview`); a retry with an unchanged commit and tree reuses its approval.

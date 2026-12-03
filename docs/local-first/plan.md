@@ -1904,6 +1904,14 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - N6: a request whose signal is aborted before it asks for the lock is a plain `aborted` error with no `mqueue` line or entry
   (`left` stays for a waiter that left). Test `lf-mqueue-git` "MQ-5: a request aborted before it queues → aborted, no mqueue
   line".
+- N8: docs/task-router.md says when a reservation goes: the next session start drops those of nodes merged or abandoned.
+- Not taken (reasons): N2 (one lock per branch name across repositories over-serialises but is safe; a multi-repository tree
+  is not in scope, and the key is in the persisted entries); N4 (re-offering due fit checks at `session_start` is a new
+  trigger, beyond D126's "after the last child's merge": a later decision); N5 (the "moved" retry follows a HEAD move after
+  this call's review, so its second pass is a re-review as well: the sticky flag is right in every reachable case); N7 (a
+  stale holder's `waitMs` counts from its node's first ask, across a restart: a metric of a rare path, the restore keeps no
+  per-session clock); N9 (the `request_merge` description is shared by both profiles and is model-facing text of every
+  session; local-first's answers name the queue, the rebase and the absent size refusal: a change belongs to a prompt pass).
 
 ### LF12 — Thinking budget per request; context values (design §5.7; gaps 19, 20)
 
