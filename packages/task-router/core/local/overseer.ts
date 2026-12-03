@@ -385,15 +385,15 @@ export function createOverseer(d: OverseerDeps) {
       /** One attempt on `p`'s member, held and charged against the Opus budget unless a fallback or chosen, and its line. */
       /** `spent`: the last retry of a run that ends with it; a transient error then gets `fallback: transient` on its line. */
       const once = async (p0: { member: string; effort: ThinkingLevel; fallback?: "budget" | "error" | "transient"; chosen?: true }, model0: string,
-        no: number, spent = false): Promise<Settled<T> & { reviewId: string }> => {
+        no: number, spent = false): Promise<Settled<T> & { reviewId: string; member: string; model: string }> => {
         const reviewId = `rv-${d.hex(4)}`;
         // Q-4 b (LF9.T7, D123): the quota fallback on a cloud member: a queue for a slot, a wait for the reset, or a tier down
         const m0 = d.settings.models[p0.member], down = tierDown(d.settings, p0.member);
         const adm = d.gate && m0 && m0.route !== "local" ? await d.gate.enter({ name: reviewId, provider: providerOf(m0), hold: true, signal: r.signal,
           ask: { kind: CONTACT_KIND[r.role], open: false, cls: (r.line?.class ?? "standard") as RiskClass, t2: false },
           canDrop: down !== undefined && !!d.settings.models[d.settings.localFirst.reviewers[down]]?.model }) : undefined;
-        if (adm?.decision === "aborted") return { kind: "aborted", reviewId };
-        if (adm?.decision === "deny") return { kind: "error", why: "the quota fallback denied the contact", reviewId };
+        if (adm?.decision === "aborted") return { kind: "aborted", reviewId, member: p0.member, model: model0 };
+        if (adm?.decision === "deny") return { kind: "error", why: "the quota fallback denied the contact", reviewId, member: p0.member, model: model0 };
         const dropped = adm?.decision === "downgrade" ? down : undefined, lower = dropped && d.settings.localFirst.reviewers[dropped];
         const p = lower ? { ...p0, member: lower, effort: memberEffort(d.settings, lower) } : p0, model = lower ? d.settings.models[lower]!.model : model0;
         try {
@@ -420,7 +420,7 @@ export function createOverseer(d: OverseerDeps) {
             ...(v && { findings: v.findings.length, blocking: v.findings.filter((f) => f.blocking).length, ...(inconsistent(v) && { inconsistent: true }) }),
             commit: r.commit, branch: r.branch, ...(r.overCap && { overCap: true }), ...r.line,
             ...(dropped && r.line?.reviewer !== undefined && { reviewer: dropped }) }, r.arms); // D123: the reviewer that ran, the E3 arm kept
-          return { ...o, reviewId };
+          return { ...o, reviewId, member: p.member, model }; // rv-lf9 M2: the member that ran (a downgrade's)
         } finally { adm?.leave(); }
       };
       const backoff = r.retryTransient ? RETRY_MS : [];
@@ -437,7 +437,7 @@ export function createOverseer(d: OverseerDeps) {
         if (!model) continue;
         // review lf56 m3: a step 1 whose step 2 would rerun the same (chosen) member ends with its last retry: never a third retry
         const ends = step === 1 && "chosen" in p && p.chosen === true;
-        let o: Settled<T> & { reviewId: string };
+        let o: Settled<T> & { reviewId: string; member: string; model: string };
         for (;;) {
           const spent = backoff.length > 0 && retries === backoff.length;
           o = await once(p, model, step + retries + waited, spent && ends); // the step, then the retries (a skipped step keeps its number)
@@ -459,9 +459,9 @@ export function createOverseer(d: OverseerDeps) {
         if (o.kind === "unrouted") return { ok: false, outcome: "error" }; // a second attempt would meet the same policy
         if (o.kind === "invalid" && r.invalidEnds) return { ok: false, outcome: "invalid" };
         if (o.kind !== "ok") { last = o.kind; if (o.kind === "error" && o.why) whys.push(o.why); continue; }
-        d.append(REVIEW_TYPE, { reviewId: o.reviewId, role: r.role, member: p.member, ...(r.commit && { commit: r.commit }), verdict: o.value,
+        d.append(REVIEW_TYPE, { reviewId: o.reviewId, role: r.role, member: o.member, ...(r.commit && { commit: r.commit }), verdict: o.value,
           ...(r.submit.name === "submit_verdict" && { approved: approve((o.value as Verdict).findings) }), ts: d.now() });
-        return { ok: true, value: o.value, reviewId: o.reviewId, member: p.member, model };
+        return { ok: true, value: o.value, reviewId: o.reviewId, member: o.member, model: o.model };
       }
       return { ok: false, outcome: last, ...(whys.length && { why: [...new Set(whys)].join("; ") }) };
     },

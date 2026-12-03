@@ -310,6 +310,9 @@ test("Q-4 an exhausted window: a standard review on Sonnet, its E3 arm kept; an 
   const [line] = r.lines();
   assert.deepEqual(line!.slice(1, 4), ["sonnet", "sonnet", "approve"]);
   assert.ok((line![4] as string[]).includes("E3=opus"), JSON.stringify(line));
+  // review rv-lf9 M2: the caller (its contact line) and the session entry name the member that ran
+  assert.deepEqual(out.ok && [out.member, out.model, out.reviewId], ["sonnet", "anthropic/claude-sonnet-5-5", line![0]]);
+  assert.deepEqual(s.h.f.entries.filter((e) => e.type === "task-router/review").map((e) => (e.data as { member: string }).member), ["sonnet"]);
   const fallback = s.quota().filter((l) => l.kind === "fallback");
   assert.deepEqual(fallback, [{ event: "quota", taskId: line![0], sessionId: "s-x", provider: "anthropic", window: "5h", source: "headers", kind: "fallback",
     utilization: 1, outcome: "downgrade" }]);
