@@ -6,8 +6,7 @@ import { EFFORTS } from "./members.ts";
 import type { Member, ThinkingLevel } from "./types.ts";
 
 /** What the router reads of a model in pi's registry (pi's `Model`), nothing else; unchecked, so each field is validated. */
-export type RegistryModel = { contextWindow?: unknown; maxTokens?: unknown; reasoning?: unknown; thinkingLevelMap?: Record<string, unknown>;
-  compat?: Record<string, unknown> };
+export type RegistryModel = { contextWindow?: unknown; maxTokens?: unknown; reasoning?: unknown; thinkingLevelMap?: Record<string, unknown> };
 /** pi's `ctx.modelRegistry` (`find(provider, id)`); it may throw before it is loaded. */
 export type RegistryLike = { find(provider: string, id: string): RegistryModel | undefined };
 /** `source`: where the facts came from; `maxTokens` only from the registry (a member has no copy of it). */
@@ -42,12 +41,3 @@ export function modelFacts(registry: RegistryLike | undefined, m: Pick<Member, "
     ...(positive(r.maxTokens) ? { maxTokens: r.maxTokens } : {}), reasoning: r.reasoning === true, levels: levelsOf(r) };
 }
 
-/** The request field a model's reasoning budget goes in (LOC-3, X36): pi's `compat.thinkingTokenBudgetField` (pi's
- *  models-configuration docs: `thinking_token_budget` vLLM, `thinking_budget` Qwen, DashScope, SGLang, `thinking_budget_tokens`
- *  llama.cpp); a model without it, a value pi does not know, or no registry: llama.cpp's, the default (K 6.12). */
-export const BUDGET_FIELDS = ["thinking_token_budget", "thinking_budget", "thinking_budget_tokens"] as const;
-export const DEFAULT_BUDGET_FIELD = "thinking_budget_tokens";
-export function budgetField(registry: RegistryLike | undefined, ref: string): string {
-  const f = lookup(registry, ref)?.compat?.thinkingTokenBudgetField;
-  return BUDGET_FIELDS.find((x) => x === f) ?? DEFAULT_BUDGET_FIELD;
-}

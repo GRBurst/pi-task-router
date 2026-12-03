@@ -444,7 +444,9 @@ contacts stay exceptions.
   16k / 32k / unbounded tokens. The budget caps the reasoning of one
   response, not the context [K 6.13]. pi 1.4 sends `thinkingBudgets` in the
   field `compat.thinkingTokenBudgetField` names (`thinking_budget_tokens` for
-  llama.cpp) [K 6.11]; llama.cpp takes it from the body when no
+  llama.cpp) [K 6.11]; the router, once the server is verified as llama.cpp,
+  always sends `thinking_budget_tokens` itself (D117; other names are ignored
+  silently); llama.cpp takes it from the body when no
   `--reasoning-budget` is set [K 6.12]. Verify on our build first, from its
   version and the llama.cpp docs and source, not by a live run (below). A
   child gets its own level because the router sets `thinking_budget_tokens` in

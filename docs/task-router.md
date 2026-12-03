@@ -360,12 +360,11 @@ placement sets the child's level itself).
   child has none. Both ship disabled and open from release 0.5.0; see
   "Experiments".
 - *The budget in the request.* A `medium` child's every request to a local
-  model carries the model's budget field set to its E13 budget, after the
+  model carries `thinking_budget_tokens` set to its E13 budget, after the
   request has waited for the local stream (a request whose wait ended without
-  the stream goes out as it came). The field is the model's
-  `compat.thinkingTokenBudgetField` in pi's model registry
-  (`thinking_budget_tokens` for llama.cpp; the default when the model names
-  none). Like pi's own budget it leaves 1024 tokens of the request's
+  the stream goes out as it came). The field is llama.cpp's own: the server is
+  verified as llama.cpp first (below), and pi's `compat` budget field for the
+  model is not read. Like pi's own budget it leaves 1024 tokens of the request's
   `max_tokens` for the answer (no field when nothing is left). `unbounded` sends no field. A hooked child that a failover moved to
   the cloud gets none.
 - *Verified build only.* The field goes out only to a server that reads it:

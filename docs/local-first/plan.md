@@ -120,7 +120,7 @@ arm-invariant).
 | X33 | Design §5.7 assumes the main's request can be held; pi 1.4 must await `before_provider_request` handlers, and `extensions.md` says provider hooks run "only when that transport exposes the corresponding stage" | LF1.T0's `pi-hooks` check proves awaiting, payload rewrite and response headers on `openai-completions` and `anthropic-messages` before any task relies on them; a failure → stop and report (R16). Verified by LF1.T0 (pi 1.4.0, the locked nixpkgs): on both transports the hook is awaited (a 300 ms hold delays the request), its returned payload is sent, `after_provider_response` gets the status and the headers |
 | X34 | "Uncached input" for llama.cpp: pi's openai-completions usage mapping (`input` = prompt − cached?) | read pi's provider before LF12.T8; D72 adjusts the sum |
 | X35 | Quota header names (D73) are from knowledge, not from a captured response | fixtures use them; G13 (owner) captures one response; a mismatch is one constant |
-| X36 | The budget field: `compat.thinkingTokenBudgetField` per model (K6.11), default `thinking_budget_tokens` (K6.12) | LF12.T4 reads it from the registry |
+| X36 | The budget field: resolved (D117, owner): once the server is verified as llama.cpp (build ≥ b10964, template end tag) the field is always llama.cpp's own `thinking_budget_tokens` (K6.12), whatever pi's `compat.thinkingTokenBudgetField` or its alias `supportsThinkingTokenBudget` say: llama.cpp ignores other names silently. First version (LF12.T3/T4): the registry's compat field, default `thinking_budget_tokens` | `BUDGET_FIELD` in `core/local/thinking.ts`; no registry read |
 | X37 | Existing tests that change: (a) `flags`, `local-prompt`, `review-log`, `rule` stub `__piExperimentsApi_v1` — the stubs go, flag cases use settings (LF1.T1b, T1c, owner decision); (b) `outcome.test.ts` `v: 1` literals and spawn `arm` (LF1.T2); (c) at LF19 the local-mode cases for the gate size refusal (`local-merge-refuse`, `local-merge-plan`), the `localSection` text (`local-prompt`), the session overseer budget and steer default (`local-overseer`, `local-overseer-shell`, `local-steer`), fixer rounds (`local-fixer`); (d) snapshot lists of `ROLES`/`REASONS`/`TRIPS` grow; (e) `local-default`'s key inventory gains `experiments` (LF1.T4) and `localFirst` (LF3.T2); (f) `test/fake-api.ts` grows for API 3 (LF7.T2): consumer-visible, since `test/harness.ts` imports it and pi-economics' `log-contract` imports the harness — additive only, named in PE-3 (g) the harness' default settings pin `experiments.cloudOnlyShare: 0` (LF1.T4a); the default-mode cases that assert on whole line lists and fire `session_start` (`test/shell.test.ts:21, 56, 70`; `policy.test.ts:132, 287, 439`; `unrouted.test.ts:22–64`) keep their assertions; (h) `local-plan-guard` "AC-L2 plan": its expected `plan` line gains `sessionId: "s-main"` (LF6.T7, owner's decision PA Q1: the gate's lines carry the main session's id, an additive optional field on a legacy line too; recorded by review lf56 m8) | each named in its task with the reason |
 | X38 | Design §7.4 "children keep the `isChild` guards": the router is not loaded in children (D80) | the guards stay for the main's hooks; child-side gating goes through the actor |
 | X39 | Gap 19 "fold through the folding extension's per-model settings or a hint" | a hint only; the router depends on no pi-economics component |
@@ -1628,8 +1628,8 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - As built: `createThinking({local, facts, field, note})` → `rewrite(payload, model, budget)` and `reset()` (`core/local/thinking.ts`): no budget
   (`unbounded`, an xhigh child) or a non-local model → the payload as given; else `withBudget` (S46: a copy with the field; anything but a plain object
   comes back as given) iff `budgetSupported(facts)`; otherwise the payload as given and `BUDGET_UNSUPPORTED` through `note`, once per session. A
-  facts failure counts as unsupported. The field: `budgetField(registry, model)` (`core/facts.ts`, X36) = the registry model's
-  `compat.thinkingTokenBudgetField` when it is one of pi's three names, else `thinking_budget_tokens`. decision (lf12): the note is a user
+  facts failure counts as unsupported. The field: first the registry's `compat.thinkingTokenBudgetField` (`budgetField`), since D117 (X36, rv-lf12 N1) always
+  `BUDGET_FIELD` = `thinking_budget_tokens` (no registry read; `budgetField` and the shell's registry are gone). decision (lf12): the note is a user
   notice (`ui.notify`, as the other `task-router:` notices), not an outcome-log line: no schema change. Plant seen: the support check
   skipped → "LOC-3 payload: an unsupported server …" fails.
 
@@ -1737,8 +1737,10 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
     "64k", was "66k"; X37). N6 rejected: E13 is bound to the node's E12 draw (`child(arms).budget` exists only within `medium`), so a forced
     `medium` spawn gets what the unforced child of that draw would; a `budget` on the node would need a Node field and a tree op (hot files).
     N7 rejected: the `/props` read is bounded (5 s) and kept once answered; a server too slow to answer is the one the stream belongs to.
-    N1 open (owner: X36 "llama.cpp's field once the server is verified as llama.cpp", ignoring the compat value, or pi's alias
-    `compat.supportsThinkingTokenBudget` → `thinking_token_budget`).
+    N1 decided (owner, D117): once the server is verified as llama.cpp the field is always `thinking_budget_tokens`; pi's compat field and
+    alias are not read. `budgetField`, `BUDGET_FIELDS`, `DEFAULT_BUDGET_FIELD`, `RegistryModel.compat`, `ThinkingDeps.field` and the shell's
+    `registry` variable are removed; `lf-thinking` has a registry naming `thinking_budget` and still sees `thinking_budget_tokens`.
+    Consumers: none (no log line carries the field).
 
 #### LF12.T10 Local-first leaves the experimental gate (PRO-9 b, D81) `[ ] todo`
 - Files: `core/settings.ts`, `core/profile.ts`; test `lf-settings` "PRO-9", `lf-profile` "PRO-9".

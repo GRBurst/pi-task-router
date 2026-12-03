@@ -40,8 +40,6 @@ import { byModel, enabled } from "./members.ts";
 import { createPolicy } from "./policy.ts";
 import { armsToMap, assign } from "./strategy/arms.ts";
 import { budgetLine, localFirst } from "./strategy/local-first.ts";
-import { budgetField } from "./facts.ts";
-import type { RegistryLike } from "./facts.ts";
 import { createServing } from "./local/serving.ts";
 import type { Serving, ServingFetch } from "./local/serving.ts";
 import { afterHold, createThinking } from "./local/thinking.ts";
@@ -206,9 +204,8 @@ export function install(pi: PiLike, deps: Deps) {
     roleOf: (sid) => (sid === "main" ? "main" : (tickets.owner(sid)?.role ?? "fixer") === "fixer" ? "child" : "review"),
     log: (i) => log.lqueue({ ...i, sessionId }) });
   // LOC-3 (LF12.T3, T4): a package child at medium has E13's budget set in the payload of each request it sends to a local model, after its
-  // wait for the stream. The model's budget field is the registry's (X36: the main session's ctx); the server's facts, per member URL, are
-  // read through the injected fetch once per session (LOC-8).
-  let registry: RegistryLike | undefined;
+  // wait for the stream. The field is llama.cpp's own (D117, X36); the server's facts, per member URL, are read through the
+  // injected fetch once per session (LOC-8).
   const servings = new Map<string, Serving>();
   const servingOf = (model: string): Serving | undefined => {
     const url = byModel(settings.models, model)?.health;
@@ -217,7 +214,7 @@ export function install(pi: PiLike, deps: Deps) {
     return servings.get(url);
   };
   const thinking = createThinking({ local: (model) => byModel(settings.models, model)?.route === "local",
-    facts: async (model) => (await servingOf(model)?.facts()) ?? "unknown", field: (model) => budgetField(registry, model),
+    facts: async (model) => (await servingOf(model)?.facts()) ?? "unknown",
     note: (text) => { try { ui?.notify?.(text, "warning"); } catch { /* a note is advisory */ } } });
   const policy: SpawnPolicy = async (args, caller) => {
     const r = await routed(args, caller);
@@ -364,7 +361,7 @@ export function install(pi: PiLike, deps: Deps) {
   let pending: Promise<unknown> | undefined;
   const begin = (e: any, ctx: any): void => {
     track(ctx);
-    if (!isChild(ctx)) { registry = ctx?.modelRegistry ?? registry; servings.clear(); thinking.reset(); } // LOC-3: a session's own facts and note
+    if (!isChild(ctx)) { servings.clear(); thinking.reset(); } // LOC-3: a session's own facts and note
     const sid = sessionId && !isChild(ctx) ? sessionId : undefined;
     let branch: unknown[] = [];
     try { branch = ctx?.sessionManager?.getBranch?.() ?? []; } catch { branch = []; }

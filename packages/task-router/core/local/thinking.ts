@@ -6,6 +6,10 @@
 import type { PolicyResult, RequestInfo } from "../api.ts";
 import type { ServingFacts } from "./serving.ts";
 
+/** The request field llama-server reads the budget from (D117, X36): the server is verified as llama.cpp (build, template tag) before it is
+ *  sent, so its own name is used whatever pi's `compat` says; other names (vLLM's, DashScope's) are ignored by it silently. */
+export const BUDGET_FIELD = "thinking_budget_tokens";
+
 /** The first llama-server build that reads the budget from the request (b10964, b29c606; design §5.7). */
 export const BUDGET_BUILD = 10964;
 
@@ -42,12 +46,10 @@ export const withBudget = (payload: unknown, field: string, n: number): unknown 
 /** The tokens pi keeps for the answer under a thinking budget (`MIN_ANSWER_TOKENS`). */
 const ANSWER_TOKENS = 1024;
 
-/** What a rewrite reads: whether the model is a local member's, its server's facts (`serving.ts`), the model's budget field (X36,
- *  `budgetField`), and where the note goes. */
+/** What a rewrite reads: whether the model is a local member's, its server's facts (`serving.ts`), and where the note goes. */
 export type ThinkingDeps = {
   local(model: string): boolean;
   facts(model: string): Promise<ServingFacts | "unknown">;
-  field(model: string): string;
   note(text: string): void;
 };
 /** Why a budget that was asked for did not go out: the server's build or template cannot take it, its facts could not be read, or the
@@ -70,7 +72,7 @@ export function createThinking(d: ThinkingDeps) {
         skipped?.(why);
         return payload;
       }
-      const out = withBudget(payload, d.field(model), budget);
+      const out = withBudget(payload, BUDGET_FIELD, budget);
       if (out === payload) skipped?.("no-room");
       return out;
     },
