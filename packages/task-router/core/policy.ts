@@ -238,6 +238,7 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     // arguments (the force replaces them), then run on the forced model; routing is on here (plan D12).
     const f = d.force?.active();
     // A local member asked for by name in a cloud-only session: the cause is E0, not the settings (a force is the owner's override and skips this).
+    // Only an E0 v1 cloud-only session refuses it: an E0 v2 session runs an explicit model as asked, never triggered (D96, MEAS-10, owner Q6).
     if (cloudOnly && !f && args.model !== undefined && byModel(base.settings.models, args.model)?.route === "local")
       return reject([`model ${args.model} is not available: ${E0_OFF}`]);
     const spIn: SpawnIn = { taskId: args.name, card, verified: v, profile: prof.value, importance, model: f ? undefined : args.model, effort: f ? undefined : args.thinkingLevel };

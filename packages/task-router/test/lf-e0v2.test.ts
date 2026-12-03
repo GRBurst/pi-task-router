@@ -468,3 +468,73 @@ test("MEAS-13 c: two parallel spawns, one drawn cloud-only (awaiting its probe),
     }
   }
 });
+
+// ---- MEAS-10 (D96, D102): exclusions; an explicit local model in a v2 session runs (owner Q6); a switch to cloud-first draws ----
+/** Whether a line carries an E0b arm (a local-first session's line carries its own factors' `arms`, possibly empty). */
+const e0b = (l: Record<string, any> | undefined) => ((l?.arms ?? []) as string[]).some((a) => a.startsWith("E0b="));
+test("MEAS-10 exclusions: force, ticket, explicit model, routing off, a local-first spawn, an ineligible session carry no arm", async () => {
+  const cf = (l: Record<string, any> | undefined) => [l?.triggered, e0b(l), l?.workerMember];
+  // forced onto and off the local member (s = 1, local up: the card triggers when unchosen)
+  for (const [to, member] of [["qwen-local", "qwen-local"], ["sonnet", "sonnet"]]) {
+    const b = v2(`s-10f-${to}`, 1);
+    await b.h.f.commands.get("force")!.handler(`${to} next:1`, b.c);
+    const { r, line } = await place(b, "f1", card());
+    assert.ok(!("reject" in r), JSON.stringify(r));
+    assert.deepEqual([line?.forced, ...cf(line)], [true, false, false, member], `forced onto ${to}`);
+    assert.deepEqual(cf((await place(b, "f2", card())).line), [true, true, "haiku"], "the next spawn is unchosen again: drawn");
+  }
+  // an explicit local model: runs on its member, never refused (D96, owner Q6); an explicit cloud model: runs there
+  for (const [model, member] of [[QWEN, "qwen-local"], ["anthropic/claude-sonnet-5-5", "sonnet"]]) {
+    const b = v2(`s-10e-${member}`, 1);
+    const { r, line } = await place(b, "e1", card(), { model });
+    assert.ok(!("reject" in r), `${model}: ${JSON.stringify(r)}`);
+    assert.deepEqual(cf(line), [false, false, member], `explicit ${model}`);
+  }
+  // the router's own child (a ticket): no counterfactual, no arm
+  {
+    const b = v2("s-10t", 1), s = b.h.router.settings;
+    const id = b.h.router.tickets.issue({ role: "merge", reviewId: "rv-0000abcd", member: "opus", model: s.models.opus!.model, effort: "high", cwd: "/wt",
+      tools: s.overseer.tools, childTools: [], toolGuard: () => undefined });
+    const { r } = await place(b, "ovs-merge-1", { ticket: id } as never);
+    assert.ok(!("reject" in r), JSON.stringify(r));
+    const line = b.h.lines().find((l) => l.event === "spawn" && l.taskId === "ovs-merge-1");
+    assert.equal(line?.ticket, "merge", "the ticket line");
+    assert.deepEqual(["planned", "localUp", "triggered", "arms"].filter((k) => line && k in line), [], JSON.stringify(line));
+  }
+  // routing off: the unrouted line has none of them
+  {
+    const b = v2("s-10r", 1, { routing: false });
+    b.h.a.agents.push({ name: "u1", parent: "main", sessionId: "s-u1", model: "anthropic/claude-sonnet-5-5", thinkingLevel: "medium", state: "idle" } as never);
+    await place(b, "u1", card());
+    const line = b.h.lines().find((l) => l.event === "spawn" && l.taskId === "u1");
+    assert.ok(line, "an unrouted line");
+    assert.deepEqual(["planned", "localUp", "triggered", "arms"].filter((k) => k in line!), []);
+  }
+  // after /profile local-first: a local-first spawn (out of E0b's scope, D102) draws nothing, triggered or not
+  {
+    const b = v2("s-10l", 1, { localFirst: { experimental: true } });
+    await b.h.f.commands.get("profile")!.handler("local-first", b.c);
+    const { line } = await place(b, "l1", card());
+    assert.deepEqual(cf(line), [true, false, "qwen-local"], "local-first: as used, no arm");
+  }
+  // an ineligible session (no enabled cloud member): no E0 at all
+  {
+    const blank = { models: { haiku: { model: "" }, sonnet: { model: "" }, opus: { model: "" } } };
+    const b = v2("s-10i", 1, blank);
+    assert.equal(b.sessions()[0]?.cloudOnlyShare, undefined, "an ineligible session's line carries no share");
+    const { line } = await place(b, "i1", card());
+    assert.deepEqual(cf(line), [false, false, "qwen-local"], "ineligible: no cloud plan, no arm");
+  }
+});
+
+test("MEAS-10 a v2 session started local-first, switched to cloud-first, draws E0b at its triggered spawns (D102, I4)", async () => {
+  const b = v2("s-10s", 1, { profile: "local-first", localFirst: { experimental: true } });
+  assert.deepEqual(b.sessions().map((l) => [l.profile, l.cloudOnlyShare]), [["local-first", 1]]);
+  const before = await place(b, "a1", card());
+  assert.equal(e0b(before.line), false, "local-first: no E0b arm");
+  await b.h.f.commands.get("profile")!.handler("cloud-first", b.c);
+  b.h.clock.t += 61_000;
+  const after = await place(b, "a2", card());
+  assert.deepEqual([after.line?.triggered, after.line?.arms], [true, ["E0b=cloud-only"]]);
+  assert.notEqual(routeOf(after.line?.workerMember), "local");
+});
