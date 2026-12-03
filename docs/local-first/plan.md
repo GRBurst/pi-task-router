@@ -518,7 +518,8 @@ the router chooses the reviewer and queues merges."
 
 **S42 — breakers**: counters per child node from API 3 `tool_result` and `usage` events:
 `sameTest` (key = check command with whitespace collapsed; reset on a passing run or a different key),
-`diffApply` (key = path; reset on success), `verify` (gate red runs; reset never), `turns`, `uncached`
+`diffApply` (key = path; a success resets only its path; the counter is the most failures of any path, so `a ✗, b ✓, a ✗`
+trips at 2), `verify` (gate red runs; reset never), `turns`, `uncached`
 (per request). `breaker(c, l)` returns the first trip in that order.
 
 **S43 — quota**: `parse(provider, headers) → {window, utilization (0–1), resetAt}[]` (a window's `-status: rejected` →
