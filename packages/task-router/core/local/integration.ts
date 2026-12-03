@@ -4,6 +4,7 @@
 // and tier, with the review's arms (E3), never the session's drawn tier. The strategy arrives as a parameter: the mechanism
 // reaches strategy parts only through the composition (NR-6). The contact itself (ticket, verdict, counting) is LF11.T8b.
 import type { Arms, Classification, ClassifyContext, FileFact, Policy, ReviewerChoice, Strategy, Tier } from "../strategy/types.ts";
+import { linesOf } from "./size.ts";
 
 /** The combined diff `target..node tip`: its numstat. */
 export interface CombinedDiff { files: readonly FileFact[] }
@@ -14,7 +15,7 @@ export interface IntegrationChoice { choice: ReviewerChoice; class: Classificati
 export function integrationReviewer(d: CombinedDiff, policy: Policy, arms: Arms, deps: IntegrationDeps): IntegrationChoice {
   const { strategy: s, ctx } = deps;
   const c = s.classify(d.files, policy, ctx);
-  const lines = d.files.reduce((n, f) => (ctx.isSplit(f.path) ? n : n + f.added + f.deleted), 0);
+  const lines = linesOf(d.files.filter((f) => !ctx.isSplit(f.path)));
   const actual = s.tierOfLines(lines);
   return { choice: s.reviewer({ cls: c.cls, actual, inertLike: c.inertLike, review: arms }), class: c, lines, actual };
 }
