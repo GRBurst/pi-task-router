@@ -13,7 +13,7 @@ import { seeded } from "./rand.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { nodeRig } from "./node-rig.ts";
-import { REVISE } from "./merge-rig.ts";
+import { APPROVE, REVISE } from "./merge-rig.ts";
 import { rig as overseerRig } from "./overseer-rig.ts";
 import { TREE_TYPE } from "../core/local/treestore.ts";
 
@@ -183,4 +183,22 @@ test("CON-1: after a resume the re-review reads the diff since the reviewed comm
   const in2 = String(x.reviews[1]!.input);
   assert.ok(in2.includes(`Diff ${c1}..${c2}`) && !in2.includes("src/a.ts"), in2.slice(0, 600));
   assert.equal(x.reviews[1]!.line?.rereview, true);
+});
+
+// Review rv-lf8 m3: the ladder can stop a node while its review runs (a breaker trip from a child event); the gate re-reads the
+// node before it merges, so a stopped node is refused `blocked` and stays blocked.
+test("CON-7: a node the ladder stops during its review does not merge", async () => {
+  const x = await leaf();
+  x.put({ "src/a.ts": 20 });
+  x.verdicts.push(APPROVE);
+  x.hooks.review = () => {
+    assert.equal(x.tree.apply({ op: "ladder", node: "feat", step: "stop" }), undefined);
+    assert.equal(x.tree.apply({ op: "state", node: "feat", state: "blocked" }), undefined);
+  };
+  const before = x.r.git(["rev-parse", "main"]);
+  const r = await x.mergeIt();
+  assert.deepEqual([r.status, r.reason], ["refused", "blocked"], r.detail);
+  assert.ok(r.detail!.includes("the ladder stopped node feat"), r.detail);
+  assert.equal(x.tree.tree().nodes.feat!.state, "blocked");
+  assert.equal(x.r.git(["rev-parse", "main"]), before, "main did not move");
 });

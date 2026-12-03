@@ -430,9 +430,11 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   const self = p.nodes && nodeOfBranch(p.nodes.tree.tree(), branch), open = self ? openChildren(self) : [];
   const lf = self?.profile === "local-first"; // the local-first gate (LF5, LF6): no size refusal, the reviewer by class and size
   // CON-7 (LF8.T12): a node its ladder stopped takes no further contact: its merge is refused before the checks and the review
-  if (self?.ladder.includes("stop")) {
-    return { ...refuse("blocked", x, commit), detail: `${branch} is blocked: the ladder stopped node ${self.id} (${self.ladder.join(", ")}); decide with the user how to go on` };
-  }
+  const stopped = (n: Node | undefined): MergeResult | undefined => n?.ladder.includes("stop")
+    ? { ...refuse("blocked", x, commit), detail: `${branch} is blocked: the ladder stopped node ${n.id} (${n.ladder.join(", ")}); decide with the user how to go on` }
+    : undefined;
+  const halt = stopped(self);
+  if (halt) return halt;
   if (open.length) {
     const names = open.map((id) => nodeOf(p.nodes!.tree.tree(), id)?.branch ?? id).join(", ");
     return { ...refuse("blocked", x, commit), detail: `${branch} has started children that are not merged: ${names}; merge them first (request_merge)` };
@@ -651,6 +653,9 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   }
   // ── 9 merge: fast-forward only (LD7), so main's tree is the reviewed and checked one ──
   if ((await git.sha(wt.dir, "HEAD")) !== commit) return "moved";
+  // rv-lf8 m3: the ladder may have stopped the node while its checks and review ran (a breaker trip): the node read again
+  const late = self && stopped(nodeOf(p.nodes!.tree.tree(), self.id));
+  if (late) return { ...late, ...(reviewId !== undefined && { reviewId }) };
   // TREE-7 d: a node's merge into its parent node advances the parent in its worktree and never pushes; into main, as today
   const adv = target.parent ? await advanceParent(git, repo, target, commit) : await advanceMain(p, repo, main, commit);
   if (!adv.ok) {
