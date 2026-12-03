@@ -115,6 +115,18 @@ test("Q-4 S43's table", () => {
   assert.equal(rule(view({ q5h: 0.99 }), ask("review", "elevated")), "go");
 });
 
+test("Q-4 exhausted, non-review ask → go (S43 literal)", () => {
+  // D113: the rule is only the fallback without quota-wait (the main path); S43 gates reviews alone at exhaustion
+  for (const w of [{ q5h: 1 }, { q7d: 1 }, { q5h: 1.2, q7d: 1.1 }]) {
+    for (const a of [ask("corrective"), ask("corrective", "elevated"), ask("fit"), ask("fit", "elevated")]) {
+      assert.equal(rule(view(w), a), "go", JSON.stringify({ w, a }));
+    }
+  }
+  // an open-ended hand-off is still denied by the 5h rule, never by exhaustion itself
+  assert.equal(rule(view({ q7d: 1 }), ask("handoff")), "go");
+  assert.equal(rule(view({ q5h: 1 }), ask("handoff")), "deny");
+});
+
 test("Q-4 quota-wait present → always go", () => {
   for (const v of [view({ inFlight: 5 }), view({ q5h: 0.9 }), view({ q5h: 1, q7d: 1, inFlight: 9 })]) {
     const w = { ...v, quotaWait: true };
