@@ -365,7 +365,7 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
       return trips || lg || pg ? { ...t, toolGuard: composeGuards(trips, pg, lg, t.toolGuard) } : t;
     };
     // LOC-7 (LF13, rv-lf13 m1): a lean child's tools are its profile's too: the lean list narrowed to toolsFor's list when toolsFor gives one
-    const leaned = (t: ReturnType<typeof toolsFor>) => ({ ...t, ...(place?.lean && { ...place.lean, ...(t.tools && { tools: place.lean.tools.filter((x) => t.tools!.includes(x)) }) }) });
+    const leaned = <T extends { tools?: string[] }>(t: T) => ({ ...t, ...(place?.lean && { ...place.lean, ...(t.tools && { tools: place.lean.tools.filter((x) => t.tools!.includes(x)) }) }) });
     const result = (model: string, thinkingLevel: ThinkingLevel) => ({
       model, thinkingLevel,
       briefAppend: [briefAppend(card, plan, v.t0.specified, prof.value, blocks.value, s.delegation.nudge !== "off"), place?.brief].filter(Boolean).join("\n\n"),
