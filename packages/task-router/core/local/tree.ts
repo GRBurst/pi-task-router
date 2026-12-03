@@ -66,6 +66,8 @@ export function step(t: Tree, o: TreeOp): { tree: Tree; problem?: string } {
       return { tree: put(t, { ...n, state: "split", split: structuredClone(o.plan), ...(o.review === true && { pendingPlanReview: true as const }) }) };
     }
     case "contact": {
+      // CON-7: a node the ladder stopped takes no further contact
+      if (n.ladder.includes("stop")) return keep(`tree: node ${n.id} is stopped by its ladder: no contact`);
       const { pendingPlanReview: _, ...rest } = n; // the plan review's contact is its verdict (CON-12): the children may start
       return { tree: put(t, { ...(o.kind === "plan-review" ? rest : n), contacts: { ...n.contacts, [o.kind]: (n.contacts[o.kind] ?? 0) + 1 },
         ...(typeof o.commit === "string" && { reviewed: o.commit }) }) };

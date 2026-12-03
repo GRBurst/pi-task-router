@@ -14,7 +14,7 @@ import { firstMeeting, lvl, next } from "../members.ts";
 import type { Contacts } from "./contacts.ts";
 import type { Git, Stat } from "./git.ts";
 import { packageBrief } from "./package.ts";
-import { contractOf, isOpen, nodeOf, slugOf, type Caps, type Node, type SplitChild } from "./tree.ts";
+import { contractOf, isOpen, nodeLine, nodeOf, slugOf, type Caps, type Node, type SplitChild } from "./tree.ts";
 
 /** What a step's action did: `ok` false = it could not run (`detail` says why). */
 export type StepResult = { ok: boolean; detail: string };
@@ -155,4 +155,29 @@ export const handoffStep = (p: HandoffPorts): NonNullable<LadderActions["handoff
   p.contacts.record({ node: n.id, kind: "handoff", shape: "open", member, model: p.settings.models[member]?.model ?? "", class: cls,
     tier: p.tier(), round: 1, durationMs: Math.max(0, p.now() - t0), outcome: r.ok ? "done" : "error" });
   return r.ok ? { ok: true, detail: `${r.name} (${member}) takes over ${n.id}${old.length ? `; ${old.join(", ")} killed` : ""}` } : { ok: false, detail: r.reason };
+};
+
+// ── stop and report (LF8.T12, CON-7) ──
+
+/** The main's message of a stopped node (its custom type). */
+export const LADDER_MESSAGE_TYPE = "task-router/ladder";
+/** What the stop needs: the package ports, the tree's ops, the node line and the session's tier, and the message to the main. */
+export type StopPorts = { pkg: PackagePorts; tree: Pick<TreeStore, "tree" | "apply">; log: { node(i: ReturnType<typeof nodeLine>): void };
+  tier(): string; tell(content: string): void };
+/** CON-7: the node is `blocked` (its op and node line), its package children are killed and the main gets one message naming the
+ *  node, the steps taken and the last failure; the stopped node takes no further step or contact (the driver, the tree's op). */
+export const stopStep = (p: StopPorts): NonNullable<LadderActions["stop"]> => async (n, e) => {
+  const problem = p.tree.apply({ op: "state", node: n.id, state: "blocked" });
+  if (problem !== undefined) return { ok: false, detail: problem };
+  const now = nodeOf(p.tree.tree(), n.id)!;
+  p.log.node(nodeLine(now, p.tier()));
+  const a = p.pkg.api(), old = a ? await killKids(p.pkg, a, now) : [];
+  const f = e.failure.length > FAILURE_CHARS ? `${e.failure.slice(0, FAILURE_CHARS)} …` : e.failure;
+  p.tell([
+    `task-router: node ${n.id} is blocked: the ladder stopped (CON-7); it takes no further step or contact.`,
+    `Steps taken: ${now.ladder.join(", ")}`,
+    `Last failure: ${f}`,
+    `Decide with the user how to go on (its branch ${n.branch} and worktree ${n.worktree} stay).`,
+  ].join("\n"));
+  return { ok: true, detail: `node ${n.id} is blocked${old.length ? `; ${old.join(", ")} killed` : ""}` };
 };

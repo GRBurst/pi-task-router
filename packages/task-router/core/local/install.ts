@@ -43,7 +43,7 @@ import { runCheck } from "../gate.ts";
 import type { Runner } from "../gate.ts";
 import { tmpdir } from "node:os";
 import type { FixerPort, LadderEntry } from "./merge.ts";
-import { correctedChild, createLadderDrive, handoffStep, retryStep, splitStep } from "./ladderdrive.ts";
+import { correctedChild, createLadderDrive, handoffStep, LADDER_MESSAGE_TYPE, retryStep, splitStep, stopStep } from "./ladderdrive.ts";
 import { correctiveStep } from "./corrective.ts";
 import { createContacts } from "./contacts.ts";
 import { createBreakers } from "./childtrips.ts";
@@ -145,8 +145,12 @@ export function installLocal(pi: Pi, d: LocalDeps) {
   const handoff = nodes && pkg && contacts && handoffStep({ pkg, fixer: (x) => overseer.fixer(x), contacts, settings: d.settings, git, now: d.now,
     classify: (files) => policyClass(d.settings, nodes.strategy, files), tier: () => nodes.strategy.sessionTier(nodes.arms()),
     guard: (wt): Guard | undefined => composeGuards(packageGuard, handle.childGuard(wt)) });
+  // CON-7 (LF8.T12): stop: the node blocked, one message to the main
+  const stop = nodes && pkg && stopStep({ pkg, tree: nodes.tree, log: nodes.log, tier: () => nodes.strategy.sessionTier(nodes.arms()),
+    tell: (content) => pi.sendMessage?.({ customType: LADDER_MESSAGE_TYPE, content, display: true }, { triggerTurn: true }) });
   const ladder = nodes && pkg && createLadderDrive({ tree: nodes.tree, strategy: nodes.strategy, arms: nodes.arms, log: nodes.log,
-    quotaWait: () => false, actions: { "retry-xhigh": retryStep(pkg), split: splitStep(pkg), ...(corrective && { corrective }), ...(handoff && { handoff }) } });
+    quotaWait: () => false, actions: { "retry-xhigh": retryStep(pkg), split: splitStep(pkg), ...(corrective && { corrective }), ...(handoff && { handoff }),
+      ...(stop && { stop }) } });
   // CON-5 (LF8.T7): the package children's breakers (API 3 events, the gate's red runs) enter the ladder
   const breakers = ladder && d.nodes && createBreakers({ strategy: d.nodes.strategy, level: () => api3Of(d.api()).level,
     limits: () => ({ ...d.settings.localFirst.breakers, uncached: d.settings.localFirst.context.uncachedBreakerTokens }),

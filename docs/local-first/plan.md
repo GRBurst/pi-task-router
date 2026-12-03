@@ -1387,9 +1387,11 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - As built: `handoffStep` is the ladder's `handoff` action: it kills the node's package children and spawns today's fixer ticket (`overseer.fixer`, which gains `member`, `name`, `prompt`) in the node's worktree on `handoffMember(settings)`, the first member at the next level of the write scale above the start member (`qwen-local` → `sonnet` by default; without a start member `mergeGate.fixerMember`), at that member's effort as a chosen reviewer's (`fixerEffort` for the fixer member). Its prompt `HANDOFF_PROMPT`, its brief the package contract (`packageBrief`, no split rule; there are no review findings for `fixerCard`), its message `ladderMessage` with the worktree; its guard the worktree's git guard and the package's remote rule (R26).
 - As built (decision): the open contact (`kind: handoff`, `shape: open`, class by the settings' policy over the worktree's changes) is written when the agent is handed the package: `done`, or `error` for a refused spawn (the step did not run, the ladder climbs to `stop`); the agent's own cost is in its spawn and usage lines. A main-spawned `t2` package card (TREE-6's open-ended contact) is not counted here.
 
-#### LF8.T12 Stop and report (CON-7) `[ ] todo`
+#### LF8.T12 Stop and report (CON-7) `[x] done`
 - Files: `core/local/ladderdrive.ts`; test `lf-ladder-shell` "CON-7".
 - RED: `stop` → node `blocked`, one message to the main (node, steps, last failure; prefix-asserted), no later contact for the node (property over further events).
+- As built: `stopStep` is the ladder's `stop` action: the tree op `state: blocked` and its `node` line, the node's package children killed, one message to the main (`LADDER_MESSAGE_TYPE` `task-router/ladder`, `triggerTurn`): `task-router: node <id> is blocked: the ladder stopped (CON-7); …`, `Steps taken: …`, `Last failure: …` (≤ 2000 characters), what stays (branch, worktree). The ladder line is `stop … done`.
+- As built: "no further contact" holds in three places: the driver takes no step for a stopped node (LF8.T8), the tree op `contact` is refused for a node whose ladder holds `stop` (`tree.ts`; so `Contacts.record` writes no line), and `request_merge` of a stopped node is refused `blocked` before its checks and review (`merge.ts`).
 
 #### LF8.T13 Steer only as an arm (CON-10) `[ ] todo`
 - Files: `core/local/steer.ts`; test `lf-ladder-shell` "CON-10".

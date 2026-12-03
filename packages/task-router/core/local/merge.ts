@@ -421,6 +421,10 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   // review M1 (D65): a node with a started child not merged yet is blocked by it (no reason of its own: the closed lists, R14)
   const self = p.nodes && nodeOfBranch(p.nodes.tree.tree(), branch), open = self ? openChildren(self) : [];
   const lf = self?.profile === "local-first"; // the local-first gate (LF5, LF6): no size refusal, the reviewer by class and size
+  // CON-7 (LF8.T12): a node its ladder stopped takes no further contact: its merge is refused before the checks and the review
+  if (self?.ladder.includes("stop")) {
+    return { ...refuse("blocked", x, commit), detail: `${branch} is blocked: the ladder stopped node ${self.id} (${self.ladder.join(", ")}); decide with the user how to go on` };
+  }
   if (open.length) {
     const names = open.map((id) => nodeOf(p.nodes!.tree.tree(), id)?.branch ?? id).join(", ");
     return { ...refuse("blocked", x, commit), detail: `${branch} has started children that are not merged: ${names}; merge them first (request_merge)` };

@@ -188,3 +188,44 @@ test("handoff", async () => {
   assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f4" })).step, "stop");
   assert.equal(s.contacts().filter((l) => l.kind === "handoff").length, 1);
 });
+
+test("CON-7", async () => {
+  const s = await climbRig();
+  for (const f of ["f1", "f2", "f3"]) await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: f });
+  const handoff = s.contacts().length;
+  const r = await s.h.router.ladder!.enter({ node: "auth.form", reason: "breaker", trip: "verify", failure: "f4: `true` exit 1\nlast lines" });
+  assert.equal(r.step, "stop", r.detail);
+  // the node is blocked (its op and its node line), the ladder's stop is done
+  const t = s.h.router.tree.tree();
+  assert.equal(t.nodes["auth.form"]!.state, "blocked");
+  assert.ok(s.ops().some((o) => o.op === "state" && o.node === "auth.form" && o.state === "blocked"));
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "node" && l.taskId === "auth.form").map((l) => l.outcome).at(-1), "blocked");
+  assert.deepEqual(s.ladder().at(-1) && [s.ladder().at(-1)!.step, s.ladder().at(-1)!.reason, s.ladder().at(-1)!.trip, s.ladder().at(-1)!.outcome],
+    ["stop", "breaker", "verify", "done"]);
+  // one message to the main: the node, the steps taken, the last failure
+  const sent = s.h.f.sent.filter((m) => (m.msg as { customType?: string }).customType === "task-router/ladder");
+  assert.equal(sent.length, 1);
+  const text = (sent[0]!.msg as { content: string }).content.split("\n");
+  assert.ok(text[0]!.startsWith("task-router: node auth.form is blocked: the ladder stopped"), text[0]);
+  assert.ok(text.some((l) => l.startsWith("Steps taken: split, corrective, handoff, stop")), text.join("\n"));
+  assert.ok(text.some((l) => l.startsWith("Last failure: f4: `true` exit 1")), text.join("\n"));
+  // property: no later contact, ladder step or message for the node, whatever comes
+  let seed = 7;
+  const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) % 2 ** 31; return seed % n; };
+  const KINDS = ["review", "plan-review", "integration", "corrective", "handoff", "spot", "fit"] as const;
+  const REASONS = ["breaker", "check", "fit", "conflict"] as const;
+  const lines0 = s.ladder().length;
+  for (let i = 0; i < 40; i++) {
+    if (rnd(2) === 0) await s.h.router.ladder!.enter({ node: "auth.form", reason: REASONS[rnd(4)]!, failure: `again ${i}` });
+    else s.h.router.contacts.record({ node: "auth.form", kind: KINDS[rnd(KINDS.length)]!, shape: "bounded", member: "sonnet", model: "m",
+      class: "standard", tier: "standard", round: 1, durationMs: 1, outcome: "approve" });
+  }
+  assert.equal(s.contacts().length, handoff);
+  assert.equal(s.ladder().length, lines0);
+  assert.equal(s.h.f.sent.filter((m) => (m.msg as { customType?: string }).customType === "task-router/ladder").length, 1);
+  assert.deepEqual(s.h.router.tree.tree().nodes["auth.form"]!.contacts, t.nodes["auth.form"]!.contacts);
+  // its merge is refused before any contact (CON-7: no further contact)
+  const m = await s.call("request_merge", { branch: t.nodes["auth.form"]!.branch } as never);
+  assert.match(m.content[0]!.text, /the ladder stopped/);
+  assert.equal(s.contacts().length, handoff);
+});

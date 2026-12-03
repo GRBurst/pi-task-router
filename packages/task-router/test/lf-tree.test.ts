@@ -54,8 +54,10 @@ test("TREE-3 replay", () => {
         assert.deepEqual(r.tree, t, `an op on the unknown node ${target} leaves the tree unchanged`);
         assert.equal(typeof r.problem, "string", "one problem");
       } else if ((o.op === "add" && Object.hasOwn(t.nodes, o.node.id)) || (o.op === "fit" && !t.nodes[o.node]!.split)
-        || (o.op === "split" && (t.nodes[o.node]!.state !== "active" || t.nodes[o.node]!.split !== undefined))) {
-        assert.deepEqual(r.tree, t, "a second add of an id, a fit without a split, or a split of a split or inactive node, changes nothing");
+        || (o.op === "split" && (t.nodes[o.node]!.state !== "active" || t.nodes[o.node]!.split !== undefined))
+        || (o.op === "contact" && t.nodes[o.node]!.ladder.includes("stop"))) {
+        assert.deepEqual(r.tree, t, "a second add of an id, a fit without a split, a split of a split or inactive node, or a contact of a "
+          + "stopped node (CON-7), changes nothing");
         assert.equal(typeof r.problem, "string");
       } else {
         assert.equal(r.problem, undefined, JSON.stringify(o));
