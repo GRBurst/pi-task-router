@@ -658,13 +658,16 @@ test("D103 estTokens: every routed spawn line and every refuse line carry round(
   assert.deepEqual(lines.filter((l) => "estTokens" in l), []);
 });
 
-// ---- MEAS-9: the counterfactual is arm-invariant; an untriggered root spawn's whole line is (P1) ----
+// ---- MEAS-9: the counterfactual is arm-invariant; an untriggered spawn's whole line is (P1), outside a cloud-only chain. Roots and
+// their direct retries (every third card re-spawns the one before, review M5): a retry of a chain drawn cloud-only is sticky at s = 1
+// (its line, or its refuse line, carries E0b=cloud-only) and keeps the counterfactual of s = 0 (review I1). Deeper chains are not
+// covered: path S's cloud lineage escalates from the member that ran (D107 a), the as-used arm's from its own dry cloud plan. ----
 test("MEAS-9 arm-invariance: planned, localUp, triggered, estTokens, kind, importance, ability equal at s = 0 and 1; untriggered lines equal", async () => {
   const INV = ["planned", "localUp", "triggered", "estTokens", "kind", "importance", "ability"];
   const pick = (l: Record<string, any> | undefined) => Object.fromEntries(INV.filter((k) => l && k in l).map((k) => [k, l![k]]));
-  const cards = rootCards(300, 1009);
+  const cards = rootCards(300, 1009).map((c, i) => (i % 3 === 2 ? card({ ...c, attemptOf: `p${i - 1}` }) : c));
   const HEALTH = { up: [200, {}], down: [0, {}], capped: [200, { models: { "qwen-local": { dailyCap: 0 } } }] } as const;
-  let triggered = 0, compared = 0, rejected = 0;
+  let triggered = 0, compared = 0, rejected = 0, sticky = 0;
   for (const [state, [health, more]] of Object.entries(HEALTH)) {
     for (const chosen of ["none", "force", "explicit"] as const) {
       const run = async (s: number) => {
@@ -673,18 +676,29 @@ test("MEAS-9 arm-invariance: planned, localUp, triggered, estTokens, kind, impor
         const lines: { r: Record<string, unknown>; line?: Record<string, any> }[] = [];
         for (const [i, c] of cards.entries()) {
           const extra = chosen === "explicit" ? { model: i % 2 ? QWEN : "anthropic/claude-sonnet-5-5" } : {};
-          lines.push(await place(b, `p${i}`, c, extra));
+          const p = await place(b, `p${i}`, c, extra);
+          lines.push({ r: p.r, line: p.line ?? refuses(b).find((l) => l.taskId === `p${i}`) });
           b.h.clock.t += 61_000;
         }
         return lines;
       };
       const [zero, one] = [await run(0), await run(1)];
+      const cloud = new Set<number>(); // the s = 1 chains drawn cloud-only
       for (const [i, { r: r0, line: l0 }] of zero.entries()) {
         const { r: r1, line: l1 } = one[i]!, tag = `${state}/${chosen}/p${i}`;
-        if ("reject" in r0) { assert.deepEqual(r1, r0, `${tag}: refused alike (the explicit model's own check)`); rejected++; continue; }
-        assert.ok(l0 && l1, `${tag}: both spawned`);
+        const retryOfCloud = cards[i]!.attemptOf !== undefined && cloud.has(i - 1);
+        if ("reject" in r0 && !l1) { assert.deepEqual(r1, r0, `${tag}: refused alike (the explicit model's own check)`); rejected++; continue; }
+        assert.ok(l0 && l1, `${tag}: both logged`);
         assert.deepEqual(pick(l1), pick(l0), `${tag}: the counterfactual`);
-        if (l0.triggered === true) { triggered++; continue; }
+        assert.equal(levelOf(l0), undefined, `${tag}: no arm at s = 0`);
+        if (levelOf(l1) === "cloud-only") cloud.add(i);
+        if (retryOfCloud && chosen === "none") { assert.equal(levelOf(l1), "cloud-only", `${tag}: sticky`); sticky++; continue; }
+        if (l0.triggered === true) {
+          // the drawn-on value is the logged one (MEAS-5): a triggered spawn at s = 1 carries its unit's level, cloud-only
+          assert.equal(levelOf(l1), "cloud-only", `${tag}: the triggered spawn's arm`);
+          triggered++; continue;
+        }
+        if (retryOfCloud) continue; // a chosen retry of a cloud-only chain: its chain ran elsewhere
         const { arms: _a, ...rest1 } = l1!, { arms: _b, ...rest0 } = l0;
         assert.deepEqual(rest1, rest0, `${tag}: an untriggered line`);
         assert.equal(levelOf(l1), undefined, `${tag}: no arm`);
@@ -693,7 +707,7 @@ test("MEAS-9 arm-invariance: planned, localUp, triggered, estTokens, kind, impor
     }
   }
   // (an explicit model below the card's level is refused in both arms alike: about half of the explicit spawns)
-  assert.ok(triggered > 50 && compared > 1500, `triggered ${triggered}, compared ${compared}, rejected ${rejected}`);
+  assert.ok(triggered > 40 && sticky > 10 && compared > 1200, `triggered ${triggered}, sticky ${sticky}, compared ${compared}, rejected ${rejected}`);
 });
 
 // LF20 review I2 (D97): with randomized legs (`randomize` on), the cloud-only arm's plans replay the as-used plan's draws, so the
