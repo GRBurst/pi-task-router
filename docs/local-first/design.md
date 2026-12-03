@@ -26,6 +26,9 @@ baseline). *Cloud-first*: today's default mode.
 
 ## Changelog
 
+- **E0 v2 (2026-11-28, owner)**: the cloud-only reference is drawn per
+  triggered task chain (factor `E0b`, §6; §5.8); E0 v1 stays for sessions
+  whose snapshot predates 0.5.0. Plan milestone LF20.
 - **r6 (2026-11-17)**: the owner's additions (§11 "r6 answers", items 24–30);
   open: none. Review fixes of the same day (orchestrator's calls, §12
   items 14–17).
@@ -513,6 +516,11 @@ contacts stay exceptions.
   parent, kind, outcome), split (reason: estimate, breaker, failed check,
   choice), profile switch, local-queue wait, merge-queue lock wait, re-review and rebase
   conflict (parent, child, wait, outcome), quota wait, arm per factor.
+- The cloud-only reference (E0b, §6) needs a counterfactual on every routed
+  spawn, in both arms: the member the as-used plan picks, whether it is a
+  local member that is up, whether a cloud plan exists (the trigger), the
+  card's token estimate; and a line for a spawn refused after its arm
+  applies, so a refusal stays in its arm (owner, 2026-11-28).
   `docs/outcome-log.md` governs versions; pi-economics' consumer copy follows
   at its next router bump.
 
@@ -565,7 +573,8 @@ once; the staging is in the note after the table (orchestrator's call).
 
 | # | Factor | Levels | Unit | Outcomes | n |
 |---|---|---|---|---|---|
-| E0 | baseline, no factor | local-first and cloud-first as used; cloud-only reference = the bench plus a minority arm of cloud-first sessions with local members off (orchestrator's call) | — | all; σ and clustering for the n above | 2 weeks |
+| E0 | baseline, no factor | local-first and cloud-first as used; cloud-only reference = the bench plus a minority arm of cloud-first sessions with local members off (orchestrator's call) | v1: per cloud-first session; from 0.5.0 only sessions whose snapshot predates 0.5.0 | all; σ and clustering for the n above | 2 weeks |
+| E0b | baseline: cloud-only reference, v2 (router ≥ 0.5.0) | per task chain, drawn only when the as-used plan starts on a local member that is up (triggered): `as-used` / `cloud-only` at `cloudOnlyShare` (default 0.5); a chain drawn cloud-only stays cloud-only | task chain | cost, verdict, escalation, review revise, refusal, main tokens attributable, reverts within 7 days; trigger rate and local uptime | ≥ 30 units per arm (gate, waivable by the owner); cost σ for the n above |
 | E1 | re-measure local re-prefill | before vs after `cache-ram` (by date), with the router's queue on; passive, from the meter's `timings` in normal use (§5.7) | request | uncached tokens and prefill time after another session's request | a few hundred requests per side |
 | E2 | target size tier | small / standard / large | session | cost, acceptance, reverts, crossings, review rounds | ≈ 200/arm (acceptance) |
 | E3 | standard-class reviewer | Sonnet / Opus | review | cost; escapes by shadow replay and spot-checks | cost ≈ 190; escapes by replay |
@@ -584,6 +593,27 @@ once; the staging is in the note after the table (orchestrator's call).
 | E16 | top-level plan author | local main drafts + bounded cloud review (default) / Opus authors | request | cost, acceptance, amendments | ≈ 200/arm |
 | E17 | reviewer of small and inert-like packages | two strata, 50/50 each: small, qwen3.8 / Sonnet (both binding); inert-like, qwen3.8 / Haiku (both advisory); qwen in a fresh session, fallback to the cloud reviewer, intention to treat (§5.4) | review | cost ($ and EUR), wall time with queue wait, rounds, fallbacks; escapes (shadow review at the same 10 % rate, a later failing check, a revert within 7 days) per arm with a confidence interval | long-running: escapes are rare; stop only for harm (a bound set before the start) |
 | E18 | child brief and tools | full / lean (minimal brief, about a dozen tools; §5.7) | package child | cost (EUR), wall time, acceptance, tool-call count | ≈ 200/arm |
+
+**E0 v2** (owner, 2026-11-28; factor `E0b`). Drawn per session, E0 collected almost
+nothing: the local server was down for most planned local spawns, and a
+session of days is a huge, heterogeneous unit. E0b randomizes where the
+contrast exists. Its unit is a *task chain*, the first spawn of a task and
+every re-spawn of it (`attemptOf`) within one main session, `u =
+<mainSid>:<rootTaskId>` (the root persisted, so a reload or resume finds it).
+A cloud-first spawn is *triggered* when neither a force nor an explicit
+`model` chose its member, the as-used plan starts on a local member, that
+member is up and the same plan without the local members succeeds (the
+router's `triggered`, logged on every routed `spawn` line in both arms). Only
+a triggered spawn draws: `cloud-only` with probability `cloudOnlyShare`
+(default 0.5 from 0.5.0), else `as-used`; a chain drawn cloud-only routes
+cloud-only to its end, unless forced or given a `model`. A spawn whose level
+applies carries `arms: ["E0b=<level>"]`, and one refused after that writes a
+`refuse` line (intention to treat). Sessions whose snapshot predates 0.5.0
+keep E0 v1. Local-first spawns draw no E0b (revisited after LF12). Spill-over
+into the main session is measured per unit (the main's tokens attributable to
+the task), interference between units of one session remains (the analysis
+clusters by main session). The owner's gate for the other factors becomes
+"≥ 30 E0b units per arm and E1 reported", waivable by the owner.
 
 Not factors: the profile (the user's choice, a stratum), the spot-check rate
 (the instrument), the size-hint stages (80 %/100 %), the quota fallback.

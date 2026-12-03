@@ -42,13 +42,17 @@ events and new values, which need no further bump:
 - the `session` event (below), one line per `session_start` of a main
   session (none from a child) in local mode, and in a cloud-first session
   while E0 runs (`experiments.cloudOnlyShare` above 0);
+- from 0.5.0 (E0 v2): the `refuse` event (below), and on routed `spawn`
+  lines the counterfactual (`planned`, `localUp`, `triggered`) and
+  `estTokens`;
 - the `merge` fields `base`, `target`, `repo` and `repoId`, which join a
   merge to a later revert;
 - the field `arms` (string[], below), the levels of the router's own
   randomized factors that apply to a line: on every line of a local-first
   session (later releases), and in a cloud-first session on its `session`
-  line only, E0's (`["E0=as-used"]` or `["E0=cloud-only"]`) while E0 is
-  drawn;
+  line only, E0's (`["E0=as-used"]` or `["E0=cloud-only"]`) while E0 (v1)
+  is drawn, and from 0.5.0 on a `spawn` or `refuse` line whose E0b level
+  applies (`["E0b=as-used"]` or `["E0b=cloud-only"]`, E0 v2);
 - the exports a reader takes its lists from instead of copying them:
   `EVENTS_V2` (the events v2 added), `ENUMS_V2` (`"<event>.<field>"` → the
   field's values; only fields v2 added, the values of the v1 fields stay in
@@ -71,7 +75,11 @@ events and new values, which need no further bump:
   placeholders: E0 is weighted `[1 − s, s]` by its share `s` (the snapshot's
   `cloudOnlyShare`), so a reader takes E0's weights from the share, not from
   `FACTORS`. E0 is not in the entry's `arms`; its arm is the `session` line's
-  (`docs/task-router.md`, "The snapshot").
+  (`docs/task-router.md`, "The snapshot"). E0 is the per-session design
+  (v1, unit `session`), E0b the per-task-chain one (v2, unit `chain`, from
+  0.5.0); both are weighted by the share, E0b's `weights` are placeholders
+  too, and neither is in the entry's `arms`. An analysis reading `E0` never
+  sees a v2 unit: the factor id tells the designs apart.
 
 A reader keeps reading `v` ≤ 1 lines as before (with `arm`), and v2 lines
 without it.
@@ -94,7 +102,7 @@ fields must also take the optional `arms` (on `session` lines from 0.3.0).
   of a session writes a line (a resume or a reload repeats it, with the same
   `localMembers`, because the draw depends on the session id only): a reader
   keeps the first line per `taskId`. A session whose lines disagree on
-  `localMembers` is left out of E0. Since the arm is drawn from the
+  `localMembers` is left out of E0 (v1). Since the arm is drawn from the
   session's stored experiments settings (the session entry `task-router/arms`,
   from 0.3.0; its shape, with each factor's levels, is in `docs/task-router.md`,
   "The snapshot"), a settings change across a resume no longer changes it.
@@ -104,6 +112,14 @@ fields must also take the optional `arms` (on `session` lines from 0.3.0).
   not enabled. A factor counts for a session
   only while it is listed; the session's `session` line carries the session's
   arms.
+- **Task chain (E0b).** E0b's unit is a task chain: the first spawn of a
+  task and every re-spawn of it (`attemptOf`, followed to its first
+  attempt) within one main session, `<sessionId of the main>:<root taskId>`.
+  A `spawn` line joins its main session by `parentSessionId`, a `refuse` line
+  by `sessionId` (it has no child). The unit's arm is the first line of the
+  chain that carries `E0b=…`; every later line of a chain drawn cloud-only
+  carries `E0b=cloud-only` (the router persists the root and the level, so a
+  reload or resume keeps them).
 
 ## Events
 
@@ -113,8 +129,9 @@ on `review` lines; the node id on `node` and `split` lines; the branch on `merge
 
 | event | fields (required **bold**) | meaning |
 | --- | --- | --- |
-| `spawn` | **`kind`**, **`workerTier`** (`qwen` \| `haiku` \| `T1` \| `T2` \| …), **`workerEffort`**, `reviewTier`, `reviewEffort`, `cardHash`, `base`, `importance`, `reasons` (string[]), `arm`* (`v` ≤ 1), **`sessionId`** (child), **`parentSessionId`**, `attemptOf`, `assigned`† (`router` \| `random`), `routeBase`† (tier), `unresolved`† (`true`), `reviewOf`†, `ability`†, `level`† (int ≥ 0), `draft`† (`true`), `workerLevel`†, `reviewLevel`† (int ≥ 0), `workerMember`†, `workerModel`†, `startEffort`†, `waitMs`† (≥ 0), `forced`‡ (`true`), `forceSource`‡ (`command` \| `settings`), `routedModel`‡, `routedEffort`‡, `ticket`§ (`merge` \| `plan-author` \| `plan-review` \| `delta` \| `steer` \| `fixer`), `planned`¤, `localUp`¤ (bool), `triggered`¤ (bool) | a routed (or unrouted) spawn; with `ticket`, the router's own child (§) |
-| `session` | **`profile`** (`cloud-first` \| `local-first` \| `local-mode`), **`mainModel`**, **`startSet`** (bool), **`localMembers`** (`on` \| `off`), **`routerVersion`**, `cloudOnlyShare`⁂ (number), `arms`∥ | v2: a main session started; `taskId` is its session id; `local-mode` = `mode: "local"`; `mainModel` is `provider/id` (`""` when unknown); `localMembers` is E0's arm: `off` = the router routed no spawn of the session to a `route: "local"` member (a forced spawn is excluded: it may run on one, and its `spawn` line has `forced`), `on` = it may; it is absent when the session is outside E0 (routing off, no enabled cloud member in the member table, a local-first session); the legacy `local-mode` line says `on`; `routerVersion` is the package's version; `startSet` (from 0.4.0) = the router set the session's main model at this start (local-first's start model, `docs/task-router.md` "Routing profiles"), and `mainModel` is that model |
+| `spawn` | **`kind`**, **`workerTier`** (`qwen` \| `haiku` \| `T1` \| `T2` \| …), **`workerEffort`**, `reviewTier`, `reviewEffort`, `cardHash`, `base`, `importance`, `reasons` (string[]), `arm`* (`v` ≤ 1), **`sessionId`** (child), **`parentSessionId`**, `attemptOf`, `assigned`† (`router` \| `random`), `routeBase`† (tier), `unresolved`† (`true`), `reviewOf`†, `ability`†, `level`† (int ≥ 0), `draft`† (`true`), `workerLevel`†, `reviewLevel`† (int ≥ 0), `workerMember`†, `workerModel`†, `startEffort`†, `waitMs`† (≥ 0), `forced`‡ (`true`), `forceSource`‡ (`command` \| `settings`), `routedModel`‡, `routedEffort`‡, `ticket`§ (`merge` \| `plan-author` \| `plan-review` \| `delta` \| `steer` \| `fixer`), `planned`¤, `localUp`¤ (bool), `triggered`¤ (bool), `estTokens`¤ (int ≥ 0), `arms`∥ | a routed (or unrouted) spawn; with `ticket`, the router's own child (§) |
+| `refuse` | **`kind`**, **`importance`**, **`ability`**, `attemptOf`, **`sessionId`** (the main session), **`reason`** (`no-plan` \| `no-member-up` \| `no-member-free`), `planned`¤, `localUp`¤ (bool), **`triggered`**¤ (bool), `estTokens`¤ (int ≥ 0), **`arms`**∥ | v2, from 0.5.0 (E0 v2): a spawn whose E0b level applied (a triggered cloud-first spawn of an E0 v2 session, or a re-spawn of a chain drawn cloud-only) was refused after the level applied, in either arm; written instead of a `spawn` line, so the unit stays in its arm (no child, so no worker fields and no `parentSessionId`). `reason`: `no-plan` = the plan (in a chain drawn cloud-only, on the cloud members) found no member, `no-member-up` / `no-member-free` = the selection found none up, or none free within `queueMaxSec`. Any other refused spawn writes no line |
+| `session` | **`profile`** (`cloud-first` \| `local-first` \| `local-mode`), **`mainModel`**, **`startSet`** (bool), **`localMembers`** (`on` \| `off`), **`routerVersion`**, `cloudOnlyShare`⁂ (number), `arms`∥ | v2: a main session started; `taskId` is its session id; `local-mode` = `mode: "local"`; `mainModel` is `provider/id` (`""` when unknown); `localMembers` is E0's arm: `off` = the router routed no spawn of the session to a `route: "local"` member (a forced spawn is excluded: it may run on one, and its `spawn` line has `forced`), `on` = it may; it is absent when the session is outside E0 (routing off, no enabled cloud member in the member table, a local-first session) and in an E0 v2 session (first started under 0.5.0, ⁂); the legacy `local-mode` line says `on`; `routerVersion` is the package's version; `startSet` (from 0.4.0) = the router set the session's main model at this start (local-first's start model, `docs/task-router.md` "Routing profiles"), and `mainModel` is that model |
 | `profile` | **`from`** (`cloud-first` \| `local-first` \| `local-mode`), **`to`** (`cloud-first` \| `local-first`), **`by`** (`settings` \| `command`), `arms`∥ | v2, from 0.4.0: the session's routing profile switched; `taskId` is its session id; `/profile` writes it with `by: "command"` (the profile a session starts with is on its `session` line; `settings` is enumerated, no line carries it yet) |
 | `node` | `parent`, **`depth`** (int ≥ 0), **`kind`** (`leaf` \| `plan` \| `integration` \| `fix`), **`fanout`** (int ≥ 0), **`outcome`** (`started` \| `split` \| `merged` \| `blocked` \| `abandoned`), **`tier`**, `class`, **`profile`**, `sessionId`◊, `arms`∥ | v2, local-first preview: a node of the work tree (`docs/task-router.md` "The work tree") started, split or merged; `taskId` is the node id, `parent` its parent's (absent on the request node); `fanout` the children of its split; `tier` is `inert` for an inert estimate, else the session's drawn tier (as on `crossing` and `merge`) |
 | `split` | **`node`**, **`reason`** (`estimate` \| `breaker` \| `check` \| `choice` \| `review`), **`children`**, **`depth`**, **`planLines`** (int ≥ 0), `sessionId`◊, `arms`∥ | v2, local-first preview: a node's split plan was committed (`split` by the main or `submit_split` by a package child: `choice`); `taskId` and `node` are the split node; `planLines` the rendered plan's lines; no plan text is logged |
@@ -137,7 +154,9 @@ on `review` lines; the node id on `node` and `split` lines; the branch on `merge
 ∥ Optional, added with v2 (2026-11-26, from 0.3.0): `arms` (string[] of `"<id>=<level>"`, sorted; ids and levels from
 `FACTORS`). In a cloud-first session only its `session` line has it, `["E0=as-used"]` or `["E0=cloud-only"]`, and only
 while E0 is drawn (it agrees with `localMembers`: `cloud-only` = `off`); a `session` line without `localMembers` has no
-`arms`. A local-first session (later releases) will carry it on every line, `[]` included. Legacy local mode never does. A gate `review` line
+`arms`. From 0.5.0, in an E0 v2 session, a `spawn` or `refuse` line whose E0b level applies
+has `["E0b=as-used"]` or `["E0b=cloud-only"]`: a triggered spawn (¤), or a re-spawn of a chain drawn cloud-only (triggered or
+not); a forced spawn, an explicit `model`, a ticket child, an unrouted spawn and a local-first spawn have none. A local-first session (later releases) will carry it on every line, `[]` included. Legacy local mode never does. A gate `review` line
 (each attempt) also carries its review's own factors, the review-unit ones (E3, from 0.4.0), drawn once per reviewed commit of a node: its `arms` are the
 session's and the review's, sorted. E3's unit is the review, not the line: its id is (`sessionId`, `branch`, `commit`) of the
 line (a node has one branch; the `merge` line's `node` maps it to the node id). One `review` line is written per overseer attempt
@@ -210,7 +229,12 @@ arm the session's draw used, read from the session's snapshot (`task-router/arms
 line: a resume under another share repeats the first line's value. Written only while E0 is drawn, that is, where
 `localMembers` is written by an eligible cloud-first session; absent in the legacy `local-mode` line and in a session outside E0.
 It makes a later change of `experiments.cloudOnlyShare` visible in the data: an analysis of E0 groups sessions by the share they
-were drawn with. A number, so no `ENUMS_V2` key.
+were drawn with. A number, so no `ENUMS_V2` key. From 0.5.0 it is also on the line of every E0 v2 session, whatever its start
+profile (a local-first start may switch to cloud-first and draw): the share of triggered task chains drawn cloud-only. A
+session is E0 v2 when it is eligible (as for E0), its share is above 0 and its snapshot was taken by router 0.5.0 or later; a
+session first started earlier keeps E0 (v1) after an upgrade. Telling the lines apart: an E0 v1 session line is
+`profile: "cloud-first"` with `localMembers`; every other line with `cloudOnlyShare` is an E0 v2 session's (no `localMembers`,
+no `arms`, no version field: its spawns carry `E0b=…`).
 
 ¤ Optional, added within v2 (from 0.5.0; no bump): the counterfactual of the as-used plan, on a routed spawn line (not on a ticket
 child's, not on an unrouted one), computed the same way in both E0 arms. `planned` is the member (a router settings key, such as
@@ -228,11 +252,16 @@ routing): in a `cloud-only` session on the full table (the as-used plan), in an 
 cloud plan). A re-spawn's (`attemptOf`) counterfactual is a model of the other arm's attempt, not a replay: the other plan keeps its own
 lineage of attempts, and in a `cloud-only` session an attempt whose local member was down is taken to have run where the real one ran.
 If, in a `cloud-only` session, the plan for the line fails (the as-used plan picks nothing, for example an explicit
-cloud model below its level), the line has `triggered: false` and no `planned`. A spawn that is refused has no line, and the refusal has no line of its own: this includes a spawn refused at the selection
+cloud model below its level), the line has `triggered: false` and no `planned`. In an E0 v2 session (from 0.5.0) the same three
+fields are computed the same way, whatever the chain's arm: the E0b draw reads the logged `triggered`, so the trigger is the same in
+both arms; a re-spawn's counterfactual follows the other table's lineage of the chain. An E0b-applied spawn refused after its level
+applied writes a `refuse` line instead (it keeps the three fields and `estTokens`). `estTokens` (int ≥ 0, from 0.5.0) is the
+card files' verified token estimate, rounded, on every routed `spawn` line and every `refuse` line, the same in both arms (a
+pre-treatment covariate for E0b). Outside that (v1, or a spawn with no applied E0b level), a spawn that is refused has no line, and the refusal has no line of its own: this includes a spawn refused at the selection
 after the counterfactual was computed (no member up or free within `queueMaxSec`: every candidate blocked by a provider limit, at its
 `dailyCap`, down or full; either arm can see it, as used on the local member's slot, in a `cloud-only` session on the cloud members). Its
 `triggered` is lost with it, so counts of `triggered` spawns omit such spawns (rare with the default table: the cloud members have no
-`health` or `slots`). A reader that rejects unknown fields must take the three keys. They are strings and booleans, so
+`health` or `slots`). A reader that rejects unknown fields must take the three keys and `estTokens`. They are strings and booleans, so
 no `ENUMS_V2` key; `planned` is a member name (a settings key), not an enumerated list.
 
 § Optional, added with task-router's overseer (local mode L4, no `v` bump). The router spawns its own children (an
@@ -270,11 +299,24 @@ off: no `localMembers`, no `arms`), and a merge with the fields a revert needs.
 
 ## Examples: 0.5.0
 
-A cloud-only session (its `session` line names the share it was drawn with) in which the as-used plan picked the local member while it was
+An E0 v2 session (first started under 0.5.0): its `session` line carries the share and no `localMembers` or `arms`. Spawn `t1`
+was triggered (the as-used plan picked the local member while it was up) and its chain drawn cloud-only: it ran on a cloud
+member. Spawn `t3` was triggered and drawn cloud-only too, and every cloud member was down: a `refuse` line in its arm. Spawn
+`t2`'s plan picked a cloud member: not triggered, no arm.
+
+```jsonl
+{"v":2,"ts":"2026-12-03T09:00:00.000Z","event":"session","taskId":"s-main","profile":"cloud-first","mainModel":"anthropic/claude-opus-5-5","startSet":false,"routerVersion":"0.5.0","cloudOnlyShare":0.5}
+{"v":2,"ts":"2026-12-03T09:01:00.000Z","event":"spawn","taskId":"t1","cardHash":"988975daea7ef376","kind":"implement","workerTier":"haiku","workerEffort":"medium","workerMember":"haiku","workerModel":"anthropic/claude-haiku-5-5","planned":"qwen-local","localUp":true,"triggered":true,"estTokens":4200,"sessionId":"s-t1","parentSessionId":"s-main","arms":["E0b=cloud-only"]}
+{"v":2,"ts":"2026-12-03T09:05:00.000Z","event":"spawn","taskId":"t2","cardHash":"74e46dd9f1e7dcc2","kind":"lookup","workerTier":"T1","workerEffort":"high","workerMember":"sonnet","workerModel":"anthropic/claude-sonnet-5-5","planned":"sonnet","triggered":false,"estTokens":900,"sessionId":"s-t2","parentSessionId":"s-main"}
+{"v":2,"ts":"2026-12-03T09:20:00.000Z","event":"refuse","taskId":"t3","kind":"implement","importance":"normal","sessionId":"s-main","reason":"no-member-up","ability":"write","planned":"qwen-local","localUp":true,"triggered":true,"estTokens":4200,"arms":["E0b=cloud-only"]}
+```
+
+An E0 v1 session (first started under 0.4.0, resumed under 0.5.0: it keeps its per-session draw) drawn cloud-only (its `session`
+line names the share it was drawn with) in which the as-used plan picked the local member while it was
 up: the spawn ran on a cloud member, and the line says the filter changed it (`triggered`). The second spawn's plan picked a cloud member.
 
 ```jsonl
 {"v":2,"ts":"2026-12-02T09:00:00.000Z","event":"session","taskId":"s-main","profile":"cloud-first","mainModel":"anthropic/claude-opus-5-5","startSet":false,"localMembers":"off","cloudOnlyShare":0.1,"routerVersion":"0.5.0","arms":["E0=cloud-only"]}
-{"v":2,"ts":"2026-12-02T09:01:00.000Z","event":"spawn","taskId":"t1","cardHash":"988975daea7ef376","kind":"implement","workerTier":"haiku","workerEffort":"medium","workerMember":"haiku","workerModel":"anthropic/claude-haiku-5-5","planned":"qwen-local","localUp":true,"triggered":true,"sessionId":"s-t1","parentSessionId":"s-main"}
-{"v":2,"ts":"2026-12-02T09:05:00.000Z","event":"spawn","taskId":"t2","cardHash":"74e46dd9f1e7dcc2","kind":"lookup","workerTier":"T1","workerEffort":"high","workerMember":"sonnet","workerModel":"anthropic/claude-sonnet-5-5","planned":"sonnet","triggered":false,"sessionId":"s-t2","parentSessionId":"s-main"}
+{"v":2,"ts":"2026-12-02T09:01:00.000Z","event":"spawn","taskId":"t1","cardHash":"988975daea7ef376","kind":"implement","workerTier":"haiku","workerEffort":"medium","workerMember":"haiku","workerModel":"anthropic/claude-haiku-5-5","planned":"qwen-local","localUp":true,"triggered":true,"estTokens":4200,"sessionId":"s-t1","parentSessionId":"s-main"}
+{"v":2,"ts":"2026-12-02T09:05:00.000Z","event":"spawn","taskId":"t2","cardHash":"74e46dd9f1e7dcc2","kind":"lookup","workerTier":"T1","workerEffort":"high","workerMember":"sonnet","workerModel":"anthropic/claude-sonnet-5-5","planned":"sonnet","triggered":false,"estTokens":900,"sessionId":"s-t2","parentSessionId":"s-main"}
 ```

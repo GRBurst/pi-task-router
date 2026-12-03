@@ -10,6 +10,9 @@ factor disabled by default (§2.8), E0 on by default, the experimental gate (PRO
 (PRO-10), the full actor API 3 (§2.6, XR-3), the per-release consumer contract (§2.7), E17's shadow rate
 (REV-11), package scope (TREE-14).
 
+E0 v2 (owner, 2026-11-28; plan milestone LF20): the cloud-only reference per triggered task chain, factor E0b
+(§2.1, §2.2, §2.4, §2.7, §2.8; MEAS-1 and MEAS-2 amended, MEAS-5…MEAS-13 new, RND-1, RND-2/3, RND-5, NR-1 extended).
+
 Conventions. `REQ-<area>-<n>` ids are stable; a later revision adds ids and never renumbers. Each requirement
 has an acceptance criterion and the one check that executes it: `test/<file> › "<name>"` is a `node --test`
 case of the `task-router` check (under `packages/task-router/`), a bare name is a flake check. Checks use
@@ -57,8 +60,8 @@ Unknown keys and invalid values go to the problem list (today's rule) and take t
 | `localFirst.quotaFallback` | `{maxCloud, q5hOpenEnded}` | `{2, 0.8}` | §5.6 |
 | `localFirst.overCapBytes` | integer | `60000` | §5.3 |
 | `experiments.seed` | string | `"task-router"` | §6, §8 |
-| `experiments.cloudOnlyShare` | number in [0, 1] | `0.1` (E0 runs from the first release; 0 turns it off) | §6 E0 |
-| `experiments.factors.<id>` | `{enabled?: boolean, weights?: number[]}` | every factor disabled, in every release | §6; the owner enables a factor after E0 and E1 have data |
+| `experiments.cloudOnlyShare` | number in [0, 1] | `0.5` from 0.5.0 (plan D104; `0.1` before): the share of triggered task chains drawn cloud-only (E0b); in a session whose snapshot predates 0.5.0, of eligible sessions (E0, v1); 0 turns it off | §6 E0, E0b |
+| `experiments.factors.<id>` | `{enabled?: boolean, weights?: number[]}` | every factor disabled, in every release | §6; the owner enables a factor after E0b and E1 have data; `E0` and `E0b` are ignored with a problem ("E0b runs while experiments.cloudOnlyShare is above 0; ignored") |
 
 The levels of each factor are fixed in the registry (§2.8); settings enable a factor and weight its levels,
 never invent levels. The size-hint stages (80 %, 100 %) and the depth/fan-out caps' meaning are constants.
@@ -74,7 +77,8 @@ test/CI/config globs); unknown keys or a parse error → every change classed el
 | Type | Payload (`v: 1` in every payload) | Written | Restored as |
 |---|---|---|---|
 | `task-router/profile` | `{profile, by: "settings" \| "command", at}` | at the first local-first `session_start` and at each `/profile` switch | the last entry; none → settings |
-| `task-router/arms` | `{v: 1, sessionId, experiments: <snapshot of the effective experiments settings: seed, cloudOnlyShare, and for every factor of the registry its effective enabled flag, its levels (the order the session took) and its weights, defaults included>, routerVersion, arms: {[factorId]: level}}`; `arms` holds the session's draws of every enabled factor except E0 (E0 is drawn only in an eligible session, D93: a child, an empty id, routing off or no cloud member draws none; its arm is on the `session` line) | once, at the first `session_start` of the session | the snapshot; every later draw of the session uses its levels and weights, also after an upgrade that changes a default or moves a factor's first level (§2.8, RND-5) |
+| `task-router/arms` | `{v: 1, sessionId, experiments: <snapshot of the effective experiments settings: seed, cloudOnlyShare, and for every factor of the registry its effective enabled flag, its levels (the order the session took) and its weights, defaults included>, routerVersion, arms: {[factorId]: level}}`; `arms` holds the session's draws of every enabled factor except E0 (E0 is drawn only in an eligible session, D93: a child, an empty id, routing off or no cloud member draws none; its arm is on the `session` line) | once, at the first `session_start` of the session | the snapshot; every later draw of the session uses its levels and weights, also after an upgrade that changes a default or moves a factor's first level (§2.8, RND-5); a snapshot with `routerVersion` < 0.5.0 marks an E0 v1 session, ≥ 0.5.0 an E0 v2 session; no snapshot or an unparsable version: no E0 (plan D99, D108) |
+| `task-router/chain` | `{v: 1, taskId, root, e0b?}` (`core/chainstore.ts`): the task's chain root (`attemptOf` followed to its first attempt) and the chain's E0b level once applied | one per routed spawn of an E0 v2 session | E0b's unit `mainSid:root` and a chain's level after a reload or resume (plan D109, MEAS-8) |
 | `task-router/tree` | `{op, node, …}`, `op ∈ add \| state \| split \| contact \| ladder \| fit` (S36 in the plan) | one per tree change | replay of all ops = the live tree |
 | `task-router/mqueue` | `{target, child, op: "enqueue" \| "acquire" \| "release" \| "leave", at}` | one per queue change | the waiters per target in order; a lock held by a dead process is released at `session_start` |
 | `task-router/branch` (exists) | gains `node?`, `parent?` | as today | as today |
@@ -106,16 +110,17 @@ Plan-review verdict (the overseer's verdict tool, role `plan-review`, CON-12): `
 One bump to `v: 2` (owner's decision 2026-11-16, recorded with the author's configuration): the router stops
 reading `__piExperimentsApi_v1` and retires `spawn.arm` (a child joins its parent by `parentSessionId`). Every
 line written after the bump carries `v: 2`; nothing else in a cloud-first line changes (G7), except the
-`session` line while E0 runs (MEAS-1). The other additions below are optional fields, new events and new
+`session` line while E0 runs (MEAS-1) and the measurement fields of E0 v2 (MEAS-4, MEAS-6, MEAS-11, plan D103). The other additions below are optional fields, new events and new
 enumerated values, so they need no further bump. A consumer reads the event list and every enumerated
 field's values from the exports (`EVENTS_V2`, `ENUMS_V2`, `FALLBACKS`, …); each release that adds any of them
 has its consumer-contract task in pi-economics (§2.7).
 
 | Event | New or changed fields (v2) |
 |---|---|
-| every line of a local-first session | `arms: string[]` — the enabled factors' levels of the line's unit and its session, `"<id>=<level>"`, sorted; in a cloud-first session only the `session` line carries `arms` (E0) |
-| `spawn` | `arm` removed; from 0.5.0 (R3A.T3, MEAS-4) optional `planned: string` (the member the as-used plan picked, before E0's filter or any health fallback), `localUp?: boolean` (that member's `up`: health ∧ ¬blocked ∧ ¬capped, when it is a `route: "local"` member), `triggered?: boolean` (the router chose the member, the as-used plan picked a local member, it was up and a cloud plan exists); on a routed spawn line, in both E0 arms alike |
-| `session` (new) | `taskId = sessionId`; `profile: cloud-first \| local-first \| local-mode` (`local-mode` = the legacy `mode: "local"` until its retirement), `mainModel`, `startSet: boolean`, `localMembers?: "on" \| "off"` (E0's arm; absent in a session outside E0, §2.8), `cloudOnlyShare?: number` (from 0.5.0, R3A.T1: the snapshot's share while E0 is drawn), `routerVersion`; one line per main session start, none from a child |
+| every line of a local-first session | `arms: string[]` — the enabled factors' levels of the line's unit and its session, `"<id>=<level>"`, sorted; in a cloud-first session only the `session` line carries `arms` (E0, v1) and an E0b-applied `spawn` or `refuse` line (E0b, plan D98) |
+| `spawn` | `arm` removed; from 0.5.0 (R3A.T3, MEAS-4) optional `planned: string` (the member the as-used plan picked, before E0's filter or any health fallback), `localUp?: boolean` (that member's `up`: health ∧ ¬blocked ∧ ¬capped, when it is a `route: "local"` member), `triggered?: boolean` (the router chose the member, the as-used plan picked a local member, it was up and a cloud plan exists); on a routed spawn line, in both E0 arms alike (none on ticket and unrouted lines; the trigger, MEAS-5, is this `triggered`); from 0.5.0 (LF20) `estTokens?: int ≥ 0` (the card files' verified estimate, plan D103) on a routed spawn line; `arms?: ["E0b=as-used" \| "E0b=cloud-only"]` on an E0b-applied spawn (MEAS-6) |
+| `refuse` (new, plan D106) | `taskId`, `kind`, `importance`, `ability`, `attemptOf?`, `sessionId` (the main session; no child), `planned?`, `localUp?`, `triggered`, `estTokens?`, `reason` (`no-plan` \| `no-member-up` \| `no-member-free`), `arms: ["E0b=<level>"]`; written instead of a `spawn` line by an E0b-applied spawn refused after its level applies (MEAS-11) |
+| `session` (new) | `taskId = sessionId`; `profile: cloud-first \| local-first \| local-mode` (`local-mode` = the legacy `mode: "local"` until its retirement), `mainModel`, `startSet: boolean`, `localMembers?: "on" \| "off"` (E0's arm; absent in a session outside E0, §2.8), `cloudOnlyShare?: number` (from 0.5.0, R3A.T1: the snapshot's share while E0 is drawn; from LF20 on every E0 v2 session's line, any start profile), `routerVersion`; one line per main session start, none from a child. An E0 v2 session (§2.8 eligible, share > 0, snapshot ≥ 0.5.0) has no `arms`, a cloud-first one no `localMembers`; an E0 v1 session line is `cloud-first` with `localMembers` (plan D98) |
 | `profile` (new) | `from`, `to`, `by: "settings" \| "command"` |
 | `node` (new) | `taskId = node`; `parent`, `depth`, `kind: leaf \| plan \| integration \| fix`, `fanout`, `outcome: started \| split \| merged \| blocked \| abandoned`, `tier`, `class?`, `profile` |
 | `split` (new) | `node`, `reason: estimate \| breaker \| check \| choice \| review` (`review` = a plan-review amendment), `children`, `depth`, `planLines` |
@@ -132,7 +137,11 @@ has its consumer-contract task in pi-economics (§2.7).
 The exports `log-contract` imports (`TRIPS`, `ROLES`, `REASONS`, `TRIGGERS`, `PLAN_TYPE`, `BRANCH_TYPE`, and
 `test/harness.ts`, `test/fake-git.ts`) stay, grow only by new values, and gain `FACTORS`
 (`core/strategy/arms.ts`), `EVENTS_V2`, `ENUMS_V2` (`{"<event>.<field>": readonly (string | number)[]}`)
-and `FALLBACKS` (`core/outcome.ts`), `TREE_TYPE`, `MQUEUE_TYPE`. `test/fake-api.ts` is consumer-visible too
+and `FALLBACKS` (`core/outcome.ts`), `TREE_TYPE`, `MQUEUE_TYPE`. LF20 (E0 v2): `EVENTS_V2` gains `refuse`, `ENUMS_V2`
+gains `"refuse.reason"` (plan D106), no other key (D98); `FACTORS.E0` stays as exported (`{unit: "session", levels:
+["as-used", "cloud-only"], from: "0.3.0"}`), `FACTORS.E0b` = `{unit: "chain", levels: ["as-used", "cloud-only"],
+weights: [0.5, 0.5] (placeholders mirroring D104's default; the share decides, as E0's), from: "0.5.0"}`; `FactorUnit`
+gains `"chain"`. `test/fake-api.ts` is consumer-visible too
 (the harness imports it): it only grows. Strings stay clipped at 256 and text-free (no prompt text, no
 paths; `repo` is a basename).
 
@@ -210,8 +219,9 @@ gates or switches a factor. It needs, from its own repository:
   factor only from sessions whose `session` snapshot lists it enabled; quality from router-recorded verdicts
   (`review`, `merge`, spot `review` lines) and reverts within 7 days computed from `merge` lines (`commit`,
   `base`, `branch`, `target`, `repo`, `repoId`) against the repository's history; local-queue (`lqueue`),
-  merge-queue (`mqueue`) and quota waits (quota-wait's own meter lines; the router's `quota` lines); E0 (σ,
-  clustering, the cloud-only reference by `session.localMembers = "off"`) and E1 (re-prefill before/after
+  merge-queue (`mqueue`) and quota waits (quota-wait's own meter lines; the router's `quota` lines); E0b per
+  task chain (outcomes incl. refusals, covariates, SRM check, trigger and uptime rates; plan D100, D110); E0 (v1)
+  per session for cloud-first sessions with `session.localMembers` (σ, clustering) and E1 (re-prefill before/after
   2026-11-13 from the meter's `timings`, stratified by router version).
 - E17's pre-registered harm rule (PA-4), fixed before E17 is enabled: per stratum (small binding;
   inert-like advisory), on the shadow-reviewed subset only (REV-11); a unit counts once its 7 days have
@@ -229,15 +239,18 @@ The first level is the default (used when the factor is disabled or a session pr
 deterministic: `level = pick(levels, weights, u)`, `u = (the first 53 bits of sha256(seed ‖ 0 ‖ id ‖ 0 ‖
 unit), big-endian) / 2^53` (exact in a JavaScript number), with the session's experiments snapshot (§2.2).
 Every factor is disabled by default in every release; no release enables one in code. The owner enables a
-factor in settings once E0 and E1 have data (plan §15.3). `From` = the first release whose mechanism runs the
+factor in settings once E0b and E1 have data (plan §15.3). `From` = the first release whose mechanism runs the
 factor; enabling it earlier is a settings problem and keeps the default. E0 is not switched by `enabled`: it
-runs while `cloudOnlyShare > 0` (default 0.1), in a main session with an id whose routing is on (`routing`, and the
+runs while `cloudOnlyShare > 0` (default 0.5 from 0.5.0, 0.1 before), in a main session with an id whose routing is on (`routing`, and the
 actor's spawn-policy API) and whose member table has at least one enabled cloud member (a `route` other than
 `local`); any other session is outside E0: no draw, no `localMembers` on its `session` line (plan D93).
+From 0.5.0 an eligible session draws E0b per triggered task chain (MEAS-5…MEAS-13); a session whose snapshot
+predates 0.5.0 keeps E0's per-session draw (MEAS-2).
 
 | Id | Unit (its id) | Levels (default first) | From |
 |---|---|---|---|
-| E0 | session (sessionId), cloud-first only, eligible (§2.8) | `as-used`, `cloud-only` (weight = `cloudOnlyShare`) | 0.3.0 |
+| E0 | session (v1: sessions whose snapshot predates 0.5.0) (sessionId), cloud-first only, eligible (§2.8) | `as-used`, `cloud-only` (weight = `cloudOnlyShare`) | 0.3.0 |
+| E0b | task chain (mainSessionId:rootTaskId), cloud-first spawn, triggered (MEAS-4, MEAS-5); sticky once cloud-only (MEAS-12) | `as-used`, `cloud-only` (weight = `cloudOnlyShare`) | 0.5.0 |
 | E2 | session | `standard`, `small`, `large` | 0.4.0 |
 | E3 | review (session id, node, reviewed commit: one draw for every attempt and re-request of that commit, not the review id, which is minted per attempt; plan decision lf14), standard tier | `opus`, `sonnet` | 0.4.0 |
 | E12 | package child (node id + attempt) | `xhigh`, `medium` | 0.5.0 |
@@ -268,7 +281,7 @@ design's review points (CON-3), E10 `2` its leaf rounds.
 
 | REQ | Requirement | Acceptance | Check |
 |---|---|---|---|
-| NR-1 | Cloud-first stays as built (G7), outside E0's cloud-only arm | default settings: `checks/router-golden/golden.txt` unchanged and green (it reads `planSpawn`/`resolveLeg`, no session draw); the default-mode inventory and key tests pass, changed only as plan X37 lists; a session drawn `E0=as-used` places every spawn as before | `router-golden`; `test/local-default.test.ts` (all); `test/lf-e0.test.ts › "MEAS-2"` |
+| NR-1 | Cloud-first stays as built (G7), outside E0's cloud-only arm | default settings: `checks/router-golden/golden.txt` unchanged and green (it reads `planSpawn`/`resolveLeg`, no session draw); the default-mode inventory and key tests pass, changed only as plan X37 lists; a session drawn `E0=as-used` places every spawn as before; LF20: `planSpawn` untouched, and an `E0b=as-used` spawn (or one not triggered) at s = 0.5 places and logs as the same card at s = 0 but for `arms` | `router-golden`; `test/local-default.test.ts` (all); `test/lf-e0.test.ts › "MEAS-2"`; `test/lf-e0v2.test.ts › "NR-1 as-used"` |
 | NR-2 | Cloud-first log lines change only in `v` | the v1 lines of a default-settings fixture session are captured before the bump (`test/fixtures/v1-lines.jsonl`); after it, for every event, the v2 line = the v1 line with `v: 2` and without `arm`; the `session` line (MEAS-1) is the only new line | `test/lf-default.test.ts › "NR-2 v1 capture"`, `"NR-2 cloud-first lines"` |
 | NR-3 | No dependency on pi-economics | no source reads `__piExperimentsApi_v1`; `withFlags` reads settings only | `test/lf-default.test.ts › "NR-3 no experiments read"` (source scan) |
 | NR-4 | Claim protocol frozen | `test/runtime-guard.test.ts` unmodified and green | `task-router` |
@@ -281,15 +294,24 @@ design's review points (CON-3), E10 `2` its leaf rounds.
 
 | REQ | Requirement | Acceptance | Check |
 |---|---|---|---|
-| MEAS-1 | `session` line at every local-first (and legacy local-mode) `session_start` of a main session, and at every cloud-first one while `cloudOnlyShare > 0` | fields of §2.4; no `session` line in a cloud-first session with `cloudOnlyShare = 0` (G7), none from a child session, none without a session id | `test/lf-session-log.test.ts › "MEAS-1"` |
-| MEAS-2 | E0 cloud-only reference | `E0=cloud-only` → the router routes no spawn of that session to a `route: "local"` member (property over random cards) and `localMembers = "off"` (defined so: forced spawns are excluded); a `/force` onto a local member is the owner's override and runs, its spawn line carries `forced: true` and analysis excludes forced spawns; an explicit local `model` is refused with the cause ("cloud-only session (E0): local members are off"); share 0 → no draw; `routing: false`, no spawn-policy API, a table without an enabled cloud member, a child session or no session id → no draw and no `localMembers`; a `/profile local-first` switch keeps a `cloud-only` draw (no local member in that session; tested from LF3.T5, where `/profile` exists) | `test/lf-e0.test.ts › "MEAS-2"`, `"MEAS-2 force"`, `"MEAS-2 routing off"`, `"MEAS-2 eligibility"`, `"MEAS-2 refusals"`; LF3: `/profile` case |
+| MEAS-1 | `session` line at every local-first (and legacy local-mode) `session_start` of a main session, and at every cloud-first one while `cloudOnlyShare > 0` | fields of §2.4; no `session` line in a cloud-first session with `cloudOnlyShare = 0` (G7), none from a child session, none without a session id; an E0 v2 session's line (LF20): `cloudOnlyShare = s`, whatever its start profile; cloud-first: no `localMembers`; no `arms`, no other new key | `test/lf-session-log.test.ts › "MEAS-1"`; `test/lf-e0v2.test.ts › "MEAS-1 v2"`, `"MEAS-1 v2 local-first start"` |
+| MEAS-2 | E0 cloud-only reference (v1; narrowed by LF20) | for a session whose snapshot `routerVersion` < 0.5.0, also when resumed under 0.5.0; `e0Mode` = `off` with no snapshot or an unparsable version (plan D108; table over `undefined`, `""`, `"x"`, `"0.4.0"`, `"0.5.0"`, `"0.5.0-rc1"`, `"1.0.0"` × eligible × s ∈ {0, 0.5}); as built in such a session: `E0=cloud-only` → the router routes no spawn of that session to a `route: "local"` member (property over random cards) and `localMembers = "off"` (defined so: forced spawns are excluded); a `/force` onto a local member is the owner's override and runs, its spawn line carries `forced: true` and analysis excludes forced spawns; an explicit local `model` is refused with the cause ("cloud-only session (E0): local members are off"); share 0 → no draw; `routing: false`, no spawn-policy API, a table without an enabled cloud member, a child session or no session id → no draw and no `localMembers`; a `/profile local-first` switch keeps a `cloud-only` draw (no local member in that session; tested from LF3.T5, where `/profile` exists) | `test/lf-e0.test.ts › "MEAS-2"`, `"MEAS-2 force"`, `"MEAS-2 routing off"`, `"MEAS-2 eligibility"`, `"MEAS-2 refusals"` (at `routerVersion: "0.4.0"`); LF3: `/profile` case; `test/lf-e0v2.test.ts › "MEAS-2 v1 and off"`, `"MEAS-2 resume"`, `"D108 e0Mode"`, `"D108 router version"` |
 | MEAS-3 | Share on the session line (R3A.T1, owner B5) | a session that draws E0 writes `cloudOnlyShare` = its snapshot's share (a number; after a resume with another share the snapshot's); a session outside E0 writes none | `test/lf-session-log.test.ts › "MEAS-3"` |
 | MEAS-4 | Counterfactual on the spawn line (R3A.T3, owner) | every routed `spawn` line has `planned` (the as-used plan's member, before E0's filter and any health fallback), `localUp` (its `up`, as the selection reads it: cached health probe, no health URL = up, ∧ not blocked ∧ not capped; only for a `route: "local"` member) and `triggered` (true iff no force and no explicit model, planned is local and up, and the same plan without the local members succeeds, so a spawn the cloud-only arm would refuse is not triggered; a failed as-used plan: `triggered: false`, no `planned`); computed the same in both E0 arms (each arm plans once more, for the line only: the cloud-only arm unfiltered, the as-used arm on the cloud-only table; routing, random draws and attempt state do not change); a ticket child's and an unrouted line have none | `test/lf-e0.test.ts › "MEAS-4 …"` |
-| RND-1 | Registry = §2.8 | `FACTORS` deep-equals the table (literal); `Record<FactorId, …>` tables type-check | `test/lf-arms.test.ts › "RND-1"`; `typecheck-task-router` |
-| RND-2 | Deterministic draw | ∀ seed, id, unit: `draw` twice → equal; frequencies over 20 000 units within ±2 % of the weights | `test/lf-arms.test.ts › "RND-2"` |
+| MEAS-5 | Trigger (E0 v2, LF20) | the E0b draw reads MEAS-4's `triggered`, computed once per spawn (the drawn-on value is the logged one); `triggerOf` (`core/e0.ts`) = R3A's predicate extracted, `¬forced ∧ ¬explicit ∧ route(planned)=local ∧ localUp ∧ cloudPlanOk` (truth table over the 5 inputs, 32 rows); ticket and unrouted spawns never reach it | `test/lf-e0v2.test.ts › "MEAS-5 predicate"`; the drawn-on value: `"MEAS-6"`, `"MEAS-9"` |
+| MEAS-6 | Draw and arm | v2 session, cloud-first, triggered: `arms = ["E0b=" + assign(x,"E0b",u)]`; a re-spawn of a chain drawn cloud-only: `["E0b=cloud-only"]`; otherwise, or not v2: no `arms` on the spawn line | `test/lf-e0v2.test.ts › "MEAS-6"`, `"MEAS-12"` |
+| MEAS-7 | Cloud-only routing | ∀ random root cards (`rand.ts`), local up, s = 1: a triggered spawn's `workerMember` has route ≠ local, the child entry's `failover` holds no local member, its `planned` is local; s = 0.5, a `u` drawn as-used, and a spawn that is not triggered: the spawn line equals the s = 0 line of the same card except `arms` (NR-1) | `test/lf-e0v2.test.ts › "MEAS-7"`, `"NR-1 as-used"` |
+| MEAS-8 | Chain stickiness | ∀ chains root → retry → escalation (`attemptOf`): every drawn re-spawn's level = the root's; unit id = `mainSid:root`, also after a reload or resume between attempts (chain store, plan D109); unknown `attemptOf` x → `mainSid:x` | `test/lf-e0v2.test.ts › "MEAS-8 chain store"`, `"MEAS-8 a chain root → retry → escalation"`, `"MEAS-8 reload"` |
+| MEAS-9 | Arm-invariance of the counterfactual | ∀ cards × health × force/explicit/ticket: `{planned, localUp, triggered, estTokens, kind, importance, ability}` equal at s = 0 and s = 1; a spawn that is not triggered and has no cloud-only ancestor in its chain has its whole line equal at s = 0 and s = 1 (`level` is the running plan's, not invariant) | `test/lf-e0v2.test.ts › "MEAS-9"` |
+| MEAS-10 | Exclusions | forced, ticket, explicit `model` (also naming a local member: runs, no refusal), `routing: false`, local-first profile at the spawn, D93 a ineligible session → no `arms`; an explicit local model in a v2 session is not refused (plan D96, owner Q6); a v2 session started local-first and switched to cloud-first draws at its triggered spawns (D102) | `test/lf-e0v2.test.ts › "MEAS-10 exclusions"`, `"MEAS-10 a v2 session started local-first"` |
+| MEAS-11 | A refused E0b spawn leaves its arm (plan D106) | ∀ E0b-applied spawns refused after the level applies, both arms: exactly one `refuse` line (fields of D106, `arms: ["E0b=<level>"]`, `reason` = the refusal's) and no `spawn` line; a refused spawn without an applied level, or in a v1 or off session: no line, as before | `test/lf-e0v2.test.ts › "MEAS-11"`; `test/lf-e0.test.ts › "MEAS-4 a triggered spawn refused at the selection writes no spawn line"` (v1, unchanged); `test/lf-outcome.test.ts` (LINES, `EVENTS_V2`, "refuse") |
+| MEAS-12 | Re-spawn lineage (plan D107) | a cloud-only root that fails on cloud member C at level n: its retry runs at level ≥ n+1 from C, `escalate.from` = C, no local `workerMember`, no local member in `failover`, `arms: ["E0b=cloud-only"]`, also when the retry itself is not triggered; a chain whose first triggered spawn is a re-spawn after an as-used attempt on L: drawn cloud-only, it escalates from L (`escalate.from` = L); a sticky re-spawn whose cloud plan fails → `refuse` `no-plan`; a forced or explicit-model re-spawn of a sticky chain takes the chosen path (no `arms`), the chain stays sticky | `test/lf-e0v2.test.ts › "MEAS-12 …"` (four) |
+| MEAS-13 | Force and concurrency (plan D111) | (a) R3A L1's scenario (`/force X next:1`, two spawns at once) with triggered cards at s = 1: exactly one forced spawn, force lines `[set, used, expired]`; (b) a force set while A awaits its probe: A runs unforced with `E0b=cloud-only`, the next spawn B runs forced; (c) two parallel spawns, one cloud-only: both entries present afterwards in `d.attempts` and in `shadow` | `test/lf-e0v2.test.ts › "MEAS-13 a"`, `"MEAS-13 b"`, `"MEAS-13 c"` |
+| RND-1 | Registry = §2.8 | `FACTORS` deep-equals the table (literal); `Record<FactorId, …>` tables type-check; LF20: the literal table keeps E0's row byte-equal and gains E0b's; `effective(x, "E0b")` = `[1−s, s]`, on iff s > 0; `armsOf` never lists E0b; `experiments.factors.E0b` is ignored with a problem | `test/lf-arms.test.ts › "RND-1"`, `"RND-1 E0b"`; `test/lf-settings.test.ts` (factor keys); `typecheck-task-router` |
+| RND-2 | Deterministic draw | ∀ seed, id, unit: `draw` twice → equal; frequencies over 20 000 units within ±2 % of the weights; LF20: over chain units, `assign(x, "E0b", u)` within ±2 % of [1−s, s], joint with a second unit of the same session ≈ the product (RND-3) | `test/lf-arms.test.ts › "RND-2"`, `"RND-2 E0b"` |
 | RND-3 | Independent factors | joint frequencies of two factors over 20 000 units within ±2 % of the product of the marginals | `test/lf-arms.test.ts › "RND-3"` |
 | RND-4 | Disabled factor | level = default; absent from `arms` | `test/lf-arms.test.ts › "RND-4"` |
-| RND-5 | Resume-stable | the `task-router/arms` snapshot is written once; after a settings change and a resume every draw equals the pre-resume draw (property) | `test/lf-arms-shell.test.ts › "RND-5"` |
+| RND-5 | Resume-stable | the `task-router/arms` snapshot is written once; after a settings change and a resume every draw equals the pre-resume draw (property); LF20: the 0.5 default (plan D104) reaches only sessions first started under 0.5.0: a session with a 0.4.0 snapshot at s = 0.1 draws E0 at 0.1 (±2 % over 3 000 session ids, > 4σ) | `test/lf-arms-shell.test.ts › "RND-5"`; `test/lf-e0.test.ts › "RND-5 v1 share"` |
 | RND-6 | Arms on lines | every line of a local-first session carries `arms` = sorted `id=level` of its unit's and its session's enabled factors | `test/lf-arms-shell.test.ts › "RND-6"` |
 | RND-7 | Intention to treat | a unit's recorded level is the assigned one, also after a fallback (E17) or a skipped step | `test/lf-reviewer-gate.test.ts › "RND-7"` |
 | RND-8 | v2 bump | `SCHEMA_VERSION = 2`; `spawn` has no `arm` | `test/outcome.test.ts › "RND-8 v2"` |
@@ -431,7 +453,7 @@ design's review points (CON-3), E10 `2` its leaf rounds.
 ## 4. Traceability (design → REQ)
 
 §5.1 → PRO-*, HM-1, MEAS-1 · §5.2 → TREE-*, MQ-*, CON-12–14 · §5.3 → SIZE-* · §5.4 → CLS-*, REV-* · §5.5 → CON-*, REV-11 · §5.6
-→ Q-* · §5.7 → LOC-*, NR-5 · §5.8 → LOG-*, RND-6, RND-8 · §5.9 → NR-6 · §6 → RND-*, MEAS-2, §2.8 · §7 gaps 1–2 →
+→ Q-* · §5.7 → LOC-*, NR-5 · §5.8 → LOG-*, RND-6, RND-8, MEAS-4, MEAS-11, plan D103 · §5.9 → NR-6 · §6 → RND-*, MEAS-2, §2.8 · §6 E0b → MEAS-5…MEAS-13 · §7 gaps 1–2 →
 PRO; 3–5, 18 → TREE; 6–7 → SIZE; 8–9, 12 → CLS, REV; 10, 13–17 → CON; 11, 23 → Q, REV-9; 19–22 → LOC; 24 → RND;
 25 → LOG; 26 → NR; 27 → MQ; 28 → LOC-7 · G7 → NR-1, NR-2 · actor API 3 → XR-1–3 · the plan review
 (revision 2) → PRO-9, PRO-10, TREE-14, CON-12–14, REV-11, XR-3.

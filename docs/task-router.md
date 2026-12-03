@@ -93,7 +93,7 @@ counts as none, with its notice). The first local-first start records the
 settings' choice. `/profile` shows the session's profile; `/profile cloud-first` or
 `/profile local-first` switches it from then on: one entry, one `profile` line
 (`from`, `to`, `by`, `docs/outcome-log.md`) and the status line
-(`local-first`; cloud-first leaves it alone). A switch keeps the session's E0
+(`local-first`; cloud-first leaves it alone). A switch keeps the session's E0 (v1)
 arm. Under local-first:
 
 - *The main model.* At the start of a local-first main session the router sets
@@ -930,7 +930,8 @@ session branch; never in the model's context):
 | `task-router/approval` | `{repo, branch, commit, tree, reviewId, reviewer?, binding?}` (`reviewer`, `binding`: the local-first choice that approved) |
 | `task-router/main-ref` | `{repo, branch, sha}`, the last main tip the router knows |
 | `task-router/plan` | `{slug, repo, file, skeletonHash, approvedBy, triggers: [{id, kind, task?, open, rejected?}]}` |
-| `task-router/arms` | `{v: 1, sessionId, experiments: {seed, cloudOnlyShare, factors: {<id>: {enabled, levels, weights}}}, routerVersion, arms: {<id>: level}}`, once per main session, in default mode too (Experiments, below); `arms` holds the session's draws of its enabled factors, E0 aside (E0's is on the `session` line) |
+| `task-router/arms` | `{v: 1, sessionId, experiments: {seed, cloudOnlyShare, factors: {<id>: {enabled, levels, weights}}}, routerVersion, arms: {<id>: level}}`, once per main session, in default mode too (Experiments, below); `arms` holds the session's draws of its enabled factors, E0 and E0b aside (E0's is on the `session` line, E0b's on `spawn` and `refuse` lines) |
+| `task-router/chain` | `{v: 1, taskId, root, e0b?}`, one per routed spawn of an E0 v2 session (from 0.5.0): the task's chain root and the chain's E0b level once applied ("The snapshot", E0 below) |
 
 A steer review's result reaches the main session as a displayed message of
 type `task-router/steer`.
@@ -956,7 +957,8 @@ verdict slot.
 | a setting is invalid | reported once at `session_start` (`<path>: <why>; default kept`); `plans = "on"` without both `worktrees` and `mergeGate` is `plans: needs worktrees and mergeGate; off` |
 | `force.model` cannot be resolved | reported at `session_start`; the settings force stays inactive |
 | a forced spawn cannot run | rejected; the text names the force and how to end it (above) |
-| an explicit `model` naming a local member, or a card whose level only a local member reaches, in an E0 cloud-only session | rejected with the cause: `model <m> is not available: cloud-only session (E0): local members are off`, or `no enabled member reaches <ability> level <n> (cloud-only session (E0): local members are off)`; not the settings' "not an enabled member" or "blank or missing" (a force is not refused: it is the owner's override) |
+| a spawn of a task chain drawn cloud-only (E0b, from 0.5.0) whose plan on the cloud members finds no member (a re-spawn at a level only a local member reaches) | rejected with `no enabled member reaches <ability> level <n> (cloud-only task chain (E0b): local members are off)`; the router writes a `refuse` line (`reason: "no-plan"`, the chain's arm). An explicit `model`, local or not, is never refused for E0b: it is the caller's choice and carries no arm |
+| an explicit `model` naming a local member, or a card whose level only a local member reaches, in an E0 cloud-only session (E0 v1: a session first started before 0.5.0) | rejected with the cause: `model <m> is not available: cloud-only session (E0): local members are off`, or `no enabled member reaches <ability> level <n> (cloud-only session (E0): local members are off)`; not the settings' "not an enabled member" or "blank or missing" (a force is not refused: it is the owner's override) |
 | no spawn API (`spawnPolicyApi` < 2) in local mode | one warning at `session_start` ("task-router: local mode needs actor-subagents with spawnPolicyApi ≥ 2; merges are refused and plans are unavailable"); `request_merge` fails closed (`review-unavailable`), `plan_request` answers `author-unavailable`, steer falls back to the escalation; the git guard still blocks |
 | an overseer's member and its fallback are blocked, capped, down or full | the review does not run: `request_merge` and `amend_plan` answer `error` `review-unavailable`, `plan_request` `author-unavailable` (the detail names each cause); a fixer does not start (`revise`) |
 | an agent the router's policy did not place takes a ticket | killed with a warning; the attempt is an `error`, neither charged nor retried |
@@ -979,7 +981,7 @@ could set `routing`, `verifyGate`, `autoEscalate`, `freshOnCold` and
 | Key | Default | Unit, values | Effect |
 |---|---|---|---|
 | `experiments.seed` | `"task-router"` | string | the draws' seed |
-| `experiments.cloudOnlyShare` | 0.1 | share of cloud-first sessions, [0, 1] | E0's cloud-only arm; 0 turns E0 off |
+| `experiments.cloudOnlyShare` | 0.5 (0.1 before 0.5.0) | share of triggered task chains drawn cloud-only (E0b); in a session first started before 0.5.0, of cloud-first sessions (E0 v1); [0, 1] | the cloud-only arm; 0 turns E0 and E0b off. The default is 0.5 until the owner's gate (≥ 30 E0b units per arm) is met; lowering it afterwards is the owner's settings change |
 | `experiments.factors.<id>` | none: every factor off | `{enabled?: boolean, weights?: number[]}` | switches a factor of the registry on and weights its levels |
 
 **Factors.** The registry `FACTORS` (`packages/task-router/core/strategy/arms.ts`)
@@ -987,13 +989,13 @@ fixes each factor's id, its unit (what one draw is for: a session, a review,
 a package child, a request, a node, a package, a ladder entry), its levels
 (the first is the default) and `from`, the first release whose mechanism runs
 it. Every factor ships off, in every release: no release turns one on in
-code. The owner turns a factor on in settings once E0 and E1 have data
-(at least two weeks of E0), for example
+code. The owner turns a factor on in settings once E0b and E1 have data
+(at least 30 E0b units per arm, the owner's gate below), for example
 `"experiments": {"factors": {"E2": {"enabled": true, "weights": [2, 1, 1]}}}`;
 without `weights` the levels are drawn with equal weights, and one-hot
 weights (`[0, 1, 0]`) conclude a factor at a level. Settings never invent
 levels. Each of these is a problem at `session_start` and keeps the default:
-an unknown id; E0 (it runs by `cloudOnlyShare`); a value that is no object;
+an unknown id; E0 and E0b (they run by `cloudOnlyShare`); a value that is no object;
 `enabled` that is no boolean; `weights` that are not one non-negative number
 per level, or all 0; an unknown key; and `enabled` before the factor's
 release (`experiments.factors.E2 is available from 0.4.0`; the factor stays
@@ -1023,21 +1025,36 @@ or no cloud member draws none), after the snapshot is written, so E0's arm is
 the `session` line's `arms`. A child session, a session without an id and
 legacy local mode take none (they draw nothing).
 
+The snapshot's `routerVersion` decides the session's E0 design for its whole
+life: a snapshot taken by a router before 0.5.0 marks an E0 v1 session (the
+per-session draw), one taken by 0.5.0 or later an E0 v2 session (E0b, per
+task chain); no snapshot, or a version that does not parse (an unreadable
+`package.json`), runs no E0 at all. So an upgrade never moves a running
+session from one design to the other. An E0 v2 session also appends a
+`task-router/chain` entry `{v: 1, taskId, root, e0b?}` per routed spawn: the
+task's chain root (`attemptOf` followed to the first attempt) and the
+chain's E0b level once it applied. They are restored at `session_start`,
+so a reload or a resume finds a re-spawn's chain and level.
+
 **Arms on lines.** A local-first session (later releases) will carry `arms`,
 the sorted `id=level` of its enabled factors, on every outcome line, and
 a gate `review` line also carries the arm of its own review (E3, below); a
 cloud-first session carries `arms` on its `session` line only, and only
-E0's (`["E0=as-used"]` or `["E0=cloud-only"]`) while E0 is drawn
-(`docs/outcome-log.md`).
+E0's (`["E0=as-used"]` or `["E0=cloud-only"]`) while E0 is drawn; from
+0.5.0, a `spawn` or `refuse` line whose E0b level applies carries
+`["E0b=as-used"]` or `["E0b=cloud-only"]` (`docs/outcome-log.md`).
 
 **Running a factor.** A factor runs in three steps, all the owner's: the
 gate, the switch and the weights.
 
 - *The owner's gate.* No release enables a factor in code: the registry's
   `enabled` is `false` for every id (a check holds it). The owner enables one
-  in `settings.json` once E0 has run for at least two weeks with a share
-  above 0 and its analysis has reported E0 and E1 (randomizing before a
-  baseline exists pollutes the data). A factor named before its release is a
+  in `settings.json` once the analysis (pi-economics' PA-1) reports at
+  least 30 E0b units per arm (forced spawns excluded, refused units
+  included) and has reported E0b and E1 (randomizing before a baseline
+  exists pollutes the data). Time alone counts nothing while the local
+  server is often off; the owner may waive the gate explicitly. Before
+  0.5.0 the gate was two weeks of E0 with a share above 0. A factor named before its release is a
   problem at `session_start` and stays off, so a settings file may be
   written ahead of an upgrade. Stage 1 is E2 with the reviewer factor E3.
 - *The switch.* `experiments.factors.<id>.enabled: true`. It acts on
@@ -1082,14 +1099,60 @@ carry no arms. Such a review is missing from the analysis, and that loss is
 unbiased: whether a node outlives a switch does not depend on its review's
 draw.
 
-**E0, the cloud-only reference.** At a cloud-first `session_start`, while
-the snapshot's `cloudOnlyShare` is above 0, the router draws the session's
-arm through the registry from the seed and the session id: `cloud-only`
-with probability `cloudOnlyShare`, else `as-used`. The share defaults to 0.1
-from the first release, so a default install writes a `session` line per
-session and routes one session in ten to cloud members only; set
-`"experiments": {"cloudOnlyShare": 0}` to turn E0 off for new sessions (no
-draw, no `session` line, routing as before). A session resumed from before
+**E0, the cloud-only reference.** The reference every other factor is
+measured against: what the work costs and how good it is when no spawn runs
+on a local member. It has two designs. From 0.5.0 a new session runs E0 v2,
+factor `E0b`, drawn per task chain where the arms can differ; a session
+first started before 0.5.0 keeps E0 v1, factor `E0`, drawn once per session
+(its snapshot's version decides, "The snapshot"). Drawn per session, E0
+collected almost nothing: the local server was down for most spawns planned
+on it, and a session of days is a huge, mixed unit.
+
+*E0b (E0 v2, from 0.5.0).* Its unit is a *task chain*: the first spawn of a
+task and every re-spawn of it (`attemptOf`, followed to its first attempt)
+within one main session, `<main session id>:<root task id>`. A spawn is
+*triggered* when the router chose its member (no force, no explicit
+`model`), the as-used plan starts on a `route: "local"` member, that member
+is up and the same plan without the local members succeeds: the `triggered`
+of its `spawn` line (below), computed the same way whatever the arm. A
+triggered spawn in a cloud-first profile draws its chain's level from the
+seed and the unit: `cloud-only` with probability `cloudOnlyShare`, else
+`as-used`. The share defaults to 0.5 from 0.5.0 (until the owner's gate is
+met); `"experiments": {"cloudOnlyShare": 0}` turns E0b off for new sessions.
+A chain drawn `cloud-only` is planned again on the table without the local
+members, with the as-used plan's random draws replayed, so the two plans
+differ only in the local members; its selection and failover see only cloud
+members. Once a chain is drawn cloud-only (it ran, or was refused under the
+draw) every later re-spawn of it routes cloud-only too, triggered or not,
+from what really ran (its escalation starts from the cloud member that
+failed): a retry keeps the first coin. An `as-used` chain routes as before.
+A spawn that is not triggered, of a chain not drawn cloud-only, draws
+nothing and routes as before. A force or an explicit `model` (local or not)
+is never refused and never carries an arm, also in a chain drawn cloud-only
+(the chain stays cloud-only after it). The force is read once, before
+planning; only a spawn the router chose, whose unit hashes to `cloud-only`
+and whose chain is not drawn yet, waits for the local member's health probe
+before its selection. A spawn whose level applies carries
+`arms: ["E0b=<level>"]` on its `spawn` line; if it is refused after the
+level applied (its cloud plan finds no member, or the selection finds none
+up or free), it writes one `refuse` line in its arm instead, so the unit
+stays in its arm. The `session` line of an E0 v2 session carries
+`cloudOnlyShare`, whatever the start profile, and no `localMembers` or
+`arms`. E0b draws only at a cloud-first spawn: a spawn after
+`/profile local-first` draws none, and a session that started local-first
+draws at its triggered spawns once switched to cloud-first. Spill-over into
+the main session is measured per unit by the analysis (the main's tokens
+attributable to the task); interference between units of one session
+remains (the analysis clusters by main session).
+
+*E0 v1 (a session first started before 0.5.0).* At a cloud-first
+`session_start`, while the snapshot's `cloudOnlyShare` is above 0, the
+router draws the session's arm through the registry from the seed and the
+session id: `cloud-only` with probability `cloudOnlyShare`, else `as-used`.
+The share defaulted to 0.1 before 0.5.0, so a default install wrote a
+`session` line per session and routed one session in ten to cloud members
+only; with the share at 0 there is no draw, no `session` line, routing as
+before. A session resumed from before
 keeps the share of its snapshot ("The snapshot"): it stays cloud-only or
 as-used, and keeps writing its `session` line, whatever the settings say. In a `cloud-only` session
 the router routes no spawn to a `route: "local"` member: the plan, the
@@ -1105,8 +1168,8 @@ draw used), `arms` `["E0=cloud-only"]` or `["E0=as-used"]`); with the share at 0
 nothing is drawn and no `session` line is written.
 
 *The counterfactual on every routed `spawn` line (from 0.5.0).* The same three
-fields in both arms, so an analysis of E0 (or a later per-spawn E0, pending
-the owner's OK) can tell which spawns the cloud-only filter could have changed:
+fields in both arms, so an analysis of E0 (and E0b's draw, which reads the
+logged `triggered`) can tell which spawns the cloud-only filter could have changed:
 `planned` is the member the as-used plan picked, before E0's filter and before
 any health fallback of the selection; `localUp` is that member's `up`, written
 only when it is a `route: "local"` member; `triggered` is `true` iff the router
@@ -1130,19 +1193,25 @@ random stream and the attempt state are what they were without the logging; a
 cloud-only session therefore also probes the local server (at most one probe per
 30 s) when a plan picks a local member. A re-spawn's counterfactual is a model of the other arm's attempt (that plan keeps its own lineage; in a cloud-only session an attempt
 whose local member was down is taken to have run where the real one ran), not a replay. When that second plan fails in a cloud-only session (it picked nothing), the line has
-`triggered: false` and no `planned`. A spawn the cloud-only plan refuses has no line,
+`triggered: false` and no `planned`. In an E0 v1 session a spawn the cloud-only plan refuses has no line,
 nor has one refused at the selection after its counterfactual was computed (no member up or free within `queueMaxSec`; either arm can see
 it): the refusal has no line of its own, so counts of `triggered` spawns omit such spawns (rare with the default table, whose cloud
-members have no `health` or `slots`). A ticket
-child's and an unrouted line carry none.
+members have no `health` or `slots`). In an E0 v2 session the plan that runs always plans on the real attempt state, and the
+other table's lineage of a chain feeds only these three fields; a spawn refused after its E0b level applied writes a `refuse`
+line with the three fields, so E0b's counts keep it. Every routed `spawn` line and every `refuse` line also carries
+`estTokens`, the card files' verified token estimate, rounded (the same in both arms). A ticket
+child's and an unrouted line carry none of these.
 
-A session is in E0 only when it is a main session with an id, routing is on
-(`routing`, and the actor's spawn-policy API is there) and the member table
+A session is in E0 (v1 or v2) only when it is a main session with an id, routing is on
+(`routing`, and the actor's spawn-policy API is there), the member table
 has at least one enabled cloud member (a `route` other than `local`; a
-table of local members only has no cloud-only arm). Any other session draws
-nothing and writes its `session` line without `localMembers` and `arms`; a child
+table of local members only has no cloud-only arm) and its share is above 0. Any other session draws
+nothing and writes its `session` line (a cloud-first one only while the share is above 0) without `localMembers`
+and `cloudOnlyShare`, a cloud-first one also without `arms`; a child
 session that loads the router writes none. Local mode is not part of E0: it
-writes its `session` line with `profile: "local-mode"` and never draws.
+writes its `session` line with `profile: "local-mode"` and never draws. Within an E0 v2 session,
+a forced spawn, an explicit `model`, a ticket child, an unrouted spawn and a local-first spawn never
+carry an E0b arm.
 
 ## Scout gate, dependencies and checks
 
