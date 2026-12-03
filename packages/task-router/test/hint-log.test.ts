@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ESCALATION, HINT_TEXT, block } from "../core/local/hints.ts";
-import { TRIPS } from "../core/local/tripwires.ts";
+import { HINT_TRIPS as TRIPS } from "../core/local/tripwires.ts";
 import { createOutcomeLog } from "../core/log.ts";
 import { hintEvent, serializeEvent } from "../core/outcome.ts";
 import type { OutcomeEvent } from "../core/outcome.ts";

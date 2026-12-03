@@ -4,7 +4,8 @@ import { basename, isAbsolute, join } from "node:path";
 import type { MergeReason } from "./local/merge.ts";
 import type { Role, TicketRole } from "./local/overseer.ts";
 import type { TriggerKind } from "./local/plan.ts";
-import type { Trip } from "./local/tripwires.ts";
+import { BREAKER_TRIPS, type BreakerTrip, type LoggedTrip } from "./local/tripwires.ts";
+import type { ContactKind, LadderStep } from "./strategy/types.ts";
 import type { Card, LoggedPlan, Start, ThinkingLevel } from "./types.ts";
 
 export type OutcomeEvent = Record<string, string | number | boolean | string[]>;
@@ -55,6 +56,8 @@ const KEYS = [
   "reviewer", "binding", "rereview", "of", "sample", "batch", "classBy",
   // the lqueue line (LF10.T4, LOC-6): who waited behind whom, how long; `outcome` above
   "waiter", "holder", "waitedMs",
+  // the contact and ladder lines (LF8.T1, spec §2.4): a contact's shape and review round, a ladder step
+  "shape", "round", "step",
   // NOT listed: `arms` (RND-6, S33) is added by log.ts after the builders, and is not clipped to MAX_ITEMS: the registry has 21
   // factors, so a line can carry 21 `id=level` items, one more than the cap.
 ];
@@ -139,7 +142,7 @@ export const forceEvent = (i: { now: Date; action: ForceAction; source: ForceSou
 
 export type HintStage = "hint" | "steer" | "parent";
 /** A hint (design §3.1.2, §3.0.3): `taskId` is "main" or the child's name; the trip and stage, never the hint's text. */
-export const hintEvent = (i: { now: Date; taskId: string; trip: Trip; stage: HintStage; count?: number; sessionId?: string }) =>
+export const hintEvent = (i: { now: Date; taskId: string; trip: LoggedTrip; stage: HintStage; count?: number; sessionId?: string }) =>
   finish({ ...base("hint", i.now, i.taskId), trip: i.trip, stage: i.stage, count: i.count, sessionId: i.sessionId });
 
 export type ReviewOutcome = "approve" | "revise" | "invalid" | "timeout" | "error";
@@ -194,7 +197,7 @@ export const planEvent = (i: PlanLogInput & { now: Date }) =>
     sessionId: i.sessionId });
 
 /** The events v2 added (local-first spec §2.4, LOG-2); a consumer reads the event list from here. */
-export const EVENTS_V2 = ["session", "profile", "node", "split", "crossing", "refuse", "lqueue"] as const;
+export const EVENTS_V2 = ["session", "profile", "node", "split", "crossing", "refuse", "lqueue", "contact", "ladder"] as const;
 /** The review line's `fallback` values (D86): `local-unavailable` = a local reviewer could not run, `transient` = the retries of a
  *  transient provider error ran out (REV-9). */
 export const FALLBACKS = ["budget", "error", "local-unavailable", "transient"] as const;
@@ -224,6 +227,16 @@ const LQUEUE_ROLES = ["main", "child", "review"] as const;
 const LQUEUE_OUTCOMES = ["granted", "aborted", "timeout"] as const;
 /** The classifier's proxies (`core/strategy/classify.ts`) and the gate's fail-closed `error` (S38, CLS-2). */
 const CLASS_BY = ["risk", "ci", "policy-edit", "gate-config", "public-api", "weakened-tests", "coupled", "multi-component-config", "error"] as const;
+/** A contact's kind (spec §2.4, the strategy's `ContactKind`), its shape (a bounded ticket or an open-ended agent) and how it ended
+ *  (`done`: a contact without a verdict, such as a hand-off, finished). */
+const CONTACT_KINDS = ["review", "plan-review", "integration", "corrective", "handoff", "spot", "fit"] as const satisfies readonly ContactKind[];
+const CONTACT_SHAPES = ["bounded", "open"] as const;
+const CONTACT_OUTCOMES = ["approve", "revise", "amend", "invalid", "timeout", "error", "done"] as const;
+/** S40's `LadderStep` (`steer`: an E11 arm); why the ladder was entered; what taking the step did: its action `started`, its action
+ *  could not run (`error`: a refused spawn, a failed port), or the step is final and done (`done`: `stop`'s report sent). */
+const LADDER_STEPS = ["retry-xhigh", "split", "corrective", "handoff", "steer", "stop"] as const satisfies readonly LadderStep[];
+const LADDER_REASONS = ["breaker", "check", "fit", "conflict"] as const;
+const LADDER_OUTCOMES = ["started", "error", "done"] as const;
 /** Every v2 enumerated field's values, by `"<event>.<field>"` (LOG-4); the lists only grow. A key in `ARRAY_FIELDS_V2` is a
  *  `string[]` field: each of its items is one of the values; every other key holds one value. */
 export const ENUMS_V2: Readonly<Record<string, readonly (string | number)[]>> = {
@@ -253,6 +266,15 @@ export const ENUMS_V2: Readonly<Record<string, readonly (string | number)[]>> = 
   "lqueue.waiter": LQUEUE_ROLES,
   "lqueue.holder": LQUEUE_ROLES,
   "lqueue.outcome": LQUEUE_OUTCOMES,
+  "contact.kind": CONTACT_KINDS,
+  "contact.shape": CONTACT_SHAPES,
+  "contact.class": CLASSES,
+  "contact.tier": TIERS,
+  "contact.outcome": CONTACT_OUTCOMES,
+  "ladder.step": LADDER_STEPS,
+  "ladder.reason": LADDER_REASONS,
+  "ladder.trip": BREAKER_TRIPS,
+  "ladder.outcome": LADDER_OUTCOMES,
 };
 /** The `ENUMS_V2` keys whose field is a `string[]` (review lf56 M3): its values apply per item. Append-only, like `ENUMS_V2`. */
 export const ARRAY_FIELDS_V2: readonly string[] = ["review.classBy", "merge.classBy"];
@@ -306,6 +328,25 @@ export type LQueueInput = { now: Date; name: string; waiter: LQueueRole; holder?
  *  hold timeout); `sessionId` the main session's. Never the request's payload. */
 export const lqueueEvent = (i: LQueueInput) =>
   finish({ ...base("lqueue", i.now, i.name), waiter: i.waiter, holder: i.holder, waitedMs: Math.max(0, Math.round(i.waitedMs)), outcome: i.outcome,
+    sessionId: i.sessionId });
+
+export type ContactShape = (typeof CONTACT_SHAPES)[number];
+export type ContactOutcome = (typeof CONTACT_OUTCOMES)[number];
+export type LadderReason = (typeof LADDER_REASONS)[number];
+export type LadderOutcome = (typeof LADDER_OUTCOMES)[number];
+export type ContactInput = { now: Date; node: string; kind: ContactKind; shape: ContactShape; member: string; model: string; class: Cls;
+  tier: Tier; round: number; durationMs: number; reviewId?: string; outcome: ContactOutcome; sessionId?: string };
+/** One counted contact (CON-2, spec §2.4): `taskId` and `node` are the node it is counted on; the member and model asked, the node's
+ *  class and tier, the review round (1 for a contact without rounds), how long it took, its review id, how it ended. */
+export const contactEvent = (i: ContactInput) =>
+  finish({ ...base("contact", i.now, i.node), node: i.node, kind: i.kind, shape: i.shape, member: i.member, model: i.model, class: i.class,
+    tier: i.tier, round: i.round, durationMs: i.durationMs, reviewId: i.reviewId, outcome: i.outcome, sessionId: i.sessionId });
+export type LadderInput = { now: Date; node: string; step: LadderStep; reason: LadderReason; trip?: BreakerTrip; outcome: LadderOutcome;
+  sessionId?: string };
+/** One ladder step taken (CON-4, spec §2.4): `taskId` and `node` are the node; the step, why the ladder was entered (the breaker's
+ *  `trip`), and what taking it did. */
+export const ladderEvent = (i: LadderInput) =>
+  finish({ ...base("ladder", i.now, i.node), node: i.node, step: i.step, reason: i.reason, trip: i.trip, outcome: i.outcome,
     sessionId: i.sessionId });
 
 export const serializeEvent = (e: OutcomeEvent): string => `${JSON.stringify(e)}\n`;

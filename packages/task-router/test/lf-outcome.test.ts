@@ -252,3 +252,52 @@ test("lqueue", () => {
   assert.deepEqual(ENUMS_V2["lqueue.holder"], ["main", "child", "review"]);
   assert.deepEqual(ENUMS_V2["lqueue.outcome"], ["granted", "aborted", "timeout"]);
 });
+
+// LF8.T1 (spec §2.4, LOG-2): the contact and ladder lines; `taskId` and `node` are the node; every enumerated field from the
+// exports (`kind`, `shape`, `outcome`, `step`, `reason`, `trip`, `class`, `tier`); the breakers' trips join `TRIPS` (X37d).
+test("contact, ladder", async () => {
+  const { contactEvent, ladderEvent } = await import("../core/outcome.ts");
+  const { BREAKER_TRIPS, HINT_TRIPS } = await import("../core/local/tripwires.ts");
+  assert.deepEqual(
+    contactEvent({ now: NOW, node: "auth.form", kind: "plan-review", shape: "bounded", member: "sonnet", model: "anthropic/claude-sonnet-5",
+      class: "standard", tier: "small", round: 1, durationMs: 42, reviewId: "rv-1", outcome: "amend", sessionId: "s-main", ...stray(seeded(3)) } as never),
+    { v: SCHEMA_VERSION, ts: NOW.toISOString(), event: "contact", taskId: "auth.form", node: "auth.form", kind: "plan-review", shape: "bounded",
+      member: "sonnet", model: "anthropic/claude-sonnet-5", class: "standard", tier: "small", round: 1, durationMs: 42, reviewId: "rv-1",
+      outcome: "amend", sessionId: "s-main" });
+  assert.deepEqual(
+    ladderEvent({ now: NOW, node: "auth", step: "retry-xhigh", reason: "breaker", trip: "same-test", outcome: "started", sessionId: "s-main",
+      ...stray(seeded(4)) } as never),
+    { v: SCHEMA_VERSION, ts: NOW.toISOString(), event: "ladder", taskId: "auth", node: "auth", step: "retry-xhigh", reason: "breaker",
+      trip: "same-test", outcome: "started", sessionId: "s-main" });
+  assert.deepEqual(lacking(EVENTS_V2, ["contact", "ladder"]), []);
+  assert.deepEqual(ENUMS_V2["contact.kind"], ["review", "plan-review", "integration", "corrective", "handoff", "spot", "fit"]);
+  assert.deepEqual(ENUMS_V2["contact.shape"], ["bounded", "open"]);
+  assert.deepEqual(ENUMS_V2["contact.outcome"], ["approve", "revise", "amend", "invalid", "timeout", "error", "done"]);
+  // S40's LadderStep: `steer` in (an E11 arm), no `fix`
+  assert.deepEqual(ENUMS_V2["ladder.step"], ["retry-xhigh", "split", "corrective", "handoff", "steer", "stop"]);
+  assert.deepEqual(ENUMS_V2["ladder.reason"], ["breaker", "check", "fit", "conflict"]);
+  assert.deepEqual(BREAKER_TRIPS, ["same-test", "diff-apply", "verify", "turns", "uncached"]);
+  assert.deepEqual(ENUMS_V2["ladder.trip"], BREAKER_TRIPS);
+  // TRIPS ⊇ the breakers' trips (CON-5: each trip logged on a `hint` line), appended after the hint trips (append-only)
+  // (LF12 appended `context-fold`, `uncached`, `budget-unsupported` first: its `uncached` hint is a breaker too, listed once)
+  assert.deepEqual([...TRIPS], [...HINT_TRIPS, ...BREAKER_TRIPS.filter((b) => !(HINT_TRIPS as readonly string[]).includes(b))]);
+  assert.deepEqual([...TRIPS].slice(0, 14), [...SNAPSHOT.TRIPS, "context-fold", "uncached", "budget-unsupported"]);
+  assert.deepEqual([...TRIPS].slice(14), ["same-test", "diff-apply", "verify", "turns"]);
+  const enums = new Set(Object.values(ENUMS_V2).flat().map(String));
+  const rnd = seeded(808);
+  const pick = (k: string) => one(rnd, ENUMS_V2[k]!) as string;
+  for (let i = 0; i < 200; i++) {
+    const c = contactEvent({ ...stray(rnd), now: NOW, node: `n${rnd(9)}`, kind: pick("contact.kind"), shape: pick("contact.shape"), member: "opus",
+      model: "anthropic/claude-opus-5-5", class: pick("contact.class"), tier: pick("contact.tier"), round: 1 + rnd(3), durationMs: rnd(1e5),
+      ...(rnd(2) ? { reviewId: `rv-${i}` } : {}), outcome: pick("contact.outcome") } as never);
+    const l = ladderEvent({ ...stray(rnd), now: NOW, node: `n${rnd(9)}`, step: pick("ladder.step"), reason: pick("ladder.reason"),
+      ...(rnd(2) ? { trip: pick("ladder.trip") } : {}), outcome: pick("ladder.outcome") } as never);
+    for (const x of [c, l]) {
+      assert.deepEqual(textFree(x, enums), [], JSON.stringify(x));
+      for (const [key, values] of Object.entries(ENUMS_V2)) {
+        const [event, field] = key.split(".") as [string, string];
+        if (x.event === event && field in x) assert.ok(values.includes(x[field] as string), `${key}: ${String(x[field])}`);
+      }
+    }
+  }
+});

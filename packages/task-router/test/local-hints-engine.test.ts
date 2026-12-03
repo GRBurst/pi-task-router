@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ESCALATION, HINT_TEXT, block, createHintEngine } from "../core/local/hints.ts";
 import type { Delivery } from "../core/local/hints.ts";
-import { TRIPS } from "../core/local/tripwires.ts";
+import { HINT_TRIPS as TRIPS } from "../core/local/tripwires.ts";
 import type { Trip } from "../core/local/tripwires.ts";
 import { defaults } from "../core/settings.ts";
 

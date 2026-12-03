@@ -6,9 +6,20 @@ import type { HintSettings, RouterSettings } from "../types.ts";
 import type { Stat } from "./git.ts";
 import { planBudget } from "./plan.ts";
 
-export const TRIPS = ["identical-call", "no-change-writes", "alternation", "repeated-error", "churn", "check-failing",
+/** The trips with a hint text (`HINT_TEXT`): the main session's and a routed child's detectors (LF12 appended the last three). */
+export const HINT_TRIPS = ["identical-call", "no-change-writes", "alternation", "repeated-error", "churn", "check-failing",
   "over-size", "risky-path", "context-soft", "context-stall", "outside-worktree", "context-fold", "uncached", "budget-unsupported"] as const;
-export type Trip = (typeof TRIPS)[number];
+export type Trip = (typeof HINT_TRIPS)[number];
+/** A package child's breakers (local-first CON-5, S42; the strategy's `Trip`): logged on `hint` lines, they enter the ladder and
+ *  have no hint text (LF8.T1); `uncached` is a hint trip too (LF12: the main's), listed once in `TRIPS`. */
+export const BREAKER_TRIPS = ["same-test", "diff-apply", "verify", "turns", "uncached"] as const;
+export type BreakerTrip = (typeof BREAKER_TRIPS)[number];
+/** Every `hint.trip` value; token-meter's contract keeps a copy (log-contract). Append-only: the hint trips in their order, then the
+ *  breakers not among them. */
+export const TRIPS = [...HINT_TRIPS, "same-test", "diff-apply", "verify", "turns"] as const;
+export type LoggedTrip = (typeof TRIPS)[number];
+const _breakersLogged: readonly LoggedTrip[] = BREAKER_TRIPS; // every breaker is a logged trip
+void _breakersLogged;
 /** One tool call (§3.1.1): `hashBefore`/`hashAfter` are the target file's hashes around a write (undefined = the hash failed,
  *  or a missing file before a write); `turn` is the main session's turn number; `cmd` a bash command's first 200 characters,
  *  for the steer input only (plan D32). */

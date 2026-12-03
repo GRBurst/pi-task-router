@@ -1250,12 +1250,17 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 
 ### LF8 — Contact budgets, the ladder, breakers, spot-checks, batching (design §5.5; gaps 10, 13–17)
 
-#### LF8.T1 `contact` and `ladder` builders (LOG-2) `[ ] todo`
+#### LF8.T1 `contact` and `ladder` builders (LOG-2) `[x] done`
 - Files: `core/outcome.ts`; test `lf-outcome` "contact, ladder".
 - RED: `contactEvent`/`ladderEvent` → every spec §2.4 field; `kind`, `shape`, `outcome`, `step` ∈ `ENUMS_V2`;
   `TRIPS` ⊇ spec §2.4's new `hint` trips; fails first: no builders.
 - GREEN: both builders; `ENUMS_V2["ladder.step"]` = S40's `LadderStep` (`steer` in, no `fix`); `EVENTS_V2` += `contact`, `ladder`; `TRIPS` += the new trips (X37d snapshot grows;
   consumer-visible: PE-3).
+- As built: `TRIPS` = `HINT_TRIPS` (the 11 trips with a hint text, `HINT_TEXT`'s keys, the type `Trip`) + `BREAKER_TRIPS`
+  (`LoggedTrip`, `hint.trip`); `hint-log` and `local-hints-engine` iterate `HINT_TRIPS` (X37d). Both lines carry `taskId = node`
+  and the main's `sessionId`; `ENUMS_V2` gains `contact.{kind,shape,class,tier,outcome}` and `ladder.{step,reason,trip,outcome}`,
+  `ladder.trip` = `BREAKER_TRIPS`, `contact.tier` = the node's drawn tier (`TIERS`). decision (spec silent): `ladder.outcome` ∈
+  `started` (the step's action ran) | `error` (it could not: a refused spawn, a failed port) | `done` (`stop`'s report sent).
 
 #### LF8.T2 Contact counters (CON-2) `[ ] todo`
 - Files: `core/local/contacts.ts` (new), `core/local/treestore.ts`; test `lf-contacts-shell` (new) "CON-2".

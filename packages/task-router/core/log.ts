@@ -1,8 +1,8 @@
 // Outcome log with verdict tracking: a task killed without a verdict is logged `unjudged`.
 import { checkEvent, correctiveEvent, crossingEvent, escalateEvent, forceEvent, gatebypassEvent, hintEvent, mergeEvent, nodeEvent, planEvent, refuseEvent, splitEvent, rerouteEvent, reviewEvent, spawnEvent, spotcheckEvent, ticketSpawnEvent, verdictEvent } from "./outcome.ts";
 import type { CrossingInput, EscalateFields, HintStage, MergeInput, NodeLogInput, OutcomeEvent, PlanLogInput, SplitLogInput, ReviewInput, Verdict } from "./outcome.ts";
-import type { Trip } from "./local/tripwires.ts";
 import { lqueueEvent, type LQueueInput } from "./outcome.ts";
+import type { LoggedTrip } from "./local/tripwires.ts";
 
 export type OutcomeLogDeps = {
   append: (e: OutcomeEvent) => void; now: () => Date;
@@ -41,7 +41,7 @@ export function createOutcomeLog(d: OutcomeLogDeps) {
     },
     spotcheck(taskId: string) { w(spotcheckEvent({ now: d.now(), taskId })); },
     force(i: Omit<Parameters<typeof forceEvent>[0], "now">) { w(forceEvent({ ...i, now: d.now() })); },
-    hint(taskId: string, trip: Trip, stage: HintStage, count?: number, sessionId?: string) { w(hintEvent({ now: d.now(), taskId, trip, stage, count, sessionId })); },
+    hint(taskId: string, trip: LoggedTrip, stage: HintStage, count?: number, sessionId?: string) { w(hintEvent({ now: d.now(), taskId, trip, stage, count, sessionId })); },
     review(i: ReviewInput, unitArms?: readonly string[]) { w(reviewEvent({ ...i, now: d.now() }), unitArms); },
     merge(i: MergeInput) { w(mergeEvent({ ...i, now: d.now() })); },
     gatebypass(i: Omit<Parameters<typeof gatebypassEvent>[0], "now">) { w(gatebypassEvent({ ...i, now: d.now() })); },
