@@ -1494,8 +1494,10 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   session's first request). Every queued wait writes its line, also one granted within the same millisecond (`waitedMs: 0`).
   Timers (the affinity deadline) use the shell's injected `sleep`.
 
-#### LF10.T7 Docs `[ ] todo`
+#### LF10.T7 Docs `[x] done`
 - Files: `docs/task-router.md` (the local queue, `affinitySec`, its relation to `slots`/`queueMaxSec`).
+- As built: `docs/task-router.md` "The local queue (local-first)"; `docs/outcome-log.md` (the schema's owner) gains the
+  `lqueue` row, its `taskId` and `sessionId`◊ notes and the v2 additions' list entry.
 
 ### LF11 — The merge queue and integration per level (design §5.2, §12.14, §12.16; gap 27)
 

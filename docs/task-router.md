@@ -305,6 +305,40 @@ and fallback member.
   `tier`, `actualTier` (and `reviewer`, `binding` on a review, `node` on
   a merge); see `docs/outcome-log.md`.
 
+### The local queue (local-first)
+
+One local server streams one request at a time well, so in a local-first
+session at most one session holds the local stream: the main on a local
+member's model, a local child, or one of the router's own reviews on a
+local member (local-first spec LOC-6). A request of another session waits
+before it is sent, first come first served, until the holder's request ends
+and `localFirst.localQueue.affinitySec` (10) more pass: a holder that
+requests again within it keeps the stream (its cache stays warm), so a
+child's tool loop is not interleaved with another session's prompt. A kill,
+pause or error of a child holder hands the stream over at once.
+
+- *Where it waits.* A child or a review waits in the actor's `beforeRequest`
+  hook (API 3, which a local placement gets; see "Routing profiles"); its
+  request ends at its `usage`. The hook decides per request from the
+  request's model: a hooked child that a failover moved to the cloud passes
+  at once. The main waits in pi's `before_provider_request` (registered at
+  the first local-first start or switch); its assistant message ends its
+  request. The payload is never changed.
+- *Leaving.* A waiter whose turn stops (Esc on the main, a kill, a pause, a
+  shutdown of a child) leaves the queue at once, and the next waiter moves
+  up. A child's or review's wait ends after `hookTimeoutSec` (600, the
+  actor's timeout); the main's, when pi gives it no abort signal, after
+  `mainHoldSec` (600). Then the request is sent anyway.
+- *Slots and `queueMaxSec`.* The queue is per request, inside running
+  sessions; a member's `slots` and `queueMaxSec` stay the spawn-level limit
+  (how many children a member runs, and how long a spawn waits for a free
+  one). With `slots` above 1 on the local member, several local children
+  run, and the queue serialises their requests.
+- *Off.* `localFirst.localQueue.enabled = false`: no request waits.
+- *Lines.* Each wait writes one `lqueue` line (who waited behind whom, how
+  long, and whether it was granted, aborted or timed out); see
+  `docs/outcome-log.md`.
+
 ## Local mode
 
 The milestones L1–L7 below, then a reference (switch, settings, tools, session

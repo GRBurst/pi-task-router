@@ -45,6 +45,8 @@ events and new values, which need no further bump:
 - from 0.5.0 (E0 v2): the `refuse` event (below), and on routed `spawn`
   lines the counterfactual (`planned`, `localUp`, `triggered`) and
   `estTokens`;
+- the `lqueue` event (below), a wait in a local-first session's local
+  queue;
 - the `merge` fields `base`, `target`, `repo` and `repoId`, which join a
   merge to a later revert;
 - the field `arms` (string[], below), the levels of the router's own
@@ -137,7 +139,7 @@ fields must also take the optional `arms` (on `session` lines from 0.3.0).
 ## Events
 
 Common: `v` (int), `ts` (ISO), `event`, `taskId` (subagent name; `""` on `force` lines, which belong to the session,
-not to a task, and on a `merge` refused before any branch was known or whose `branch` argument is no branch name; `"main"` or the child's name on `hint` lines; the review id
+not to a task, and on a `merge` refused before any branch was known or whose `branch` argument is no branch name; `"main"` or the child's name on `hint` and `lqueue` lines; the review id
 on `review` lines; the node id on `node` and `split` lines; the branch on `merge` lines; the main branch on `gatebypass` lines; the plan's slug on `plan` lines; the session id on `session` and `profile` lines) — all required.
 
 | event | fields (required **bold**) | meaning |
@@ -149,6 +151,7 @@ on `review` lines; the node id on `node` and `split` lines; the branch on `merge
 | `node` | `parent`, **`depth`** (int ≥ 0), **`kind`** (`leaf` \| `plan` \| `integration` \| `fix`), **`fanout`** (int ≥ 0), **`outcome`** (`started` \| `split` \| `merged` \| `blocked` \| `abandoned`), **`tier`**, `class`, **`profile`**, `sessionId`◊, `arms`∥ | v2, local-first preview: a node of the work tree (`docs/task-router.md` "The work tree") started, split or merged; `taskId` is the node id, `parent` its parent's (absent on the request node); `fanout` the children of its split; `tier` is `inert` for an inert estimate, else the session's drawn tier (as on `crossing` and `merge`) |
 | `split` | **`node`**, **`reason`** (`estimate` \| `breaker` \| `check` \| `choice` \| `review`), **`children`**, **`depth`**, **`planLines`** (int ≥ 0), `sessionId`◊, `arms`∥ | v2, local-first preview: a node's split plan was committed (`split` by the main or `submit_split` by a package child: `choice`); `taskId` and `node` are the split node; `planLines` the rendered plan's lines; no plan text is logged |
 | `crossing` | **`node`**, **`stage`** (`80` \| `100`), **`lines`**, **`budget`**, **`estimate`** (int ≥ 0), **`tier`** (`small` \| `standard` \| `large` \| `inert`), **`class`** (`inert` \| `standard` \| `elevated`), **`depth`** (int ≥ 0), **`kind`** (`code` \| `plan` \| `inert`), **`turn`**, **`call`**, **`sinceStartMs`** (int ≥ 0), `sessionId`◊, `arms`∥ | v2, local-first: a node reached a size stage (`docs/task-router.md` "Size"): 80 % or 100 % of the session tier's budget during the work, once per stage and node, or a split above `planLines` (stage `100`, `kind: plan`, `budget` = `planLines`); `taskId` and `node` are the node; `lines` its changed lines (a split's: its rendered lines), `estimate` the node's estimated lines, `kind` its estimate's kind (an `inert` or `plan` estimate has no work stages: `kind: plan` is only a split above `planLines`), `tier` the session's drawn tier; `turn` and `call` count turns and tool calls: a package child's for its node's work stages, else the main's (its own node, and every split above `planLines`, a child's `submit_split` included), `sinceStartMs` the time since the node was first measured |
+| `lqueue` | **`waiter`** (`main` \| `child` \| `review`), `holder` (`main` \| `child` \| `review`), **`waitedMs`** (int ≥ 0), **`outcome`** (`granted` \| `aborted` \| `timeout`), `sessionId`◊, `arms`∥ | v2, local-first: a request waited in the local queue (`docs/task-router.md` "The local queue"), one line per wait; `taskId` is the waiting session's name (`"main"` or the child's); `waiter` and `holder` the waiting session's and the holder's role (`review`: the router's own child on a local member, other than a fixer); `outcome`: `granted` = it got the stream, `aborted` = its turn stopped (Esc, kill, pause, shutdown) and it left, `timeout` = it waited `hookTimeoutSec` (a child, a review) or `mainHoldSec` (the main without an abort signal) and was sent anyway; `waitedMs` from the request to that moment; `sessionId` the main session's |
 | `reroute` | **`from`**, **`to`**, `reason`, `fromModel`†, `toModel`† | provider fallback (rate limit, outage) |
 | `check` | **`exit`**, `durationMs` | the card's check ran after the child reported |
 | `corrective` | — | one corrective message to the child |
@@ -186,7 +189,7 @@ commit (`git rev-list --max-parents=0 HEAD`, sorted, the first), stable across c
 `repoId` and `commit`.
 
 ◊ Optional, added within v2 (from 0.4.0; no bump: new optional fields and new values). `sessionId` on `review`, `merge`, `plan`,
-`node`, `split`, `crossing` and `gatebypass`: the main session's id (absent when unknown), as on `hint`.
+`node`, `split`, `crossing`, `lqueue` and `gatebypass`: the main session's id (absent when unknown), as on `hint`.
 The rest are written by a local-first merge gate only (behind
 `localFirst.experimental`); their values are in `ENUMS_V2` (`review.*`, `merge.*`) and `FALLBACKS`. `class` (`inert` \| `standard`
 \| `elevated`) is the change's risk class and `classBy` (string[], in `ARRAY_FIELDS_V2`: `risk` \| `ci` \| `policy-edit` \| `gate-config` \| `public-api` \|
