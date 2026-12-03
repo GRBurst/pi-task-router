@@ -30,7 +30,9 @@ export const T0_ALL = { bounded: true, specified: true, verifiable: true, lowRis
 export const card = (o: Partial<Card> = {}): Card => ({ kind: "implement", files: ["src/a.ts"], check: "npm test", acceptance: ["tests pass"], t0: T0_ALL, t2: [], ...o });
 
 export type Health = { health: number; slots: number };
-export function harness(o: { settings?: Partial<RouterSettings>; base?: "defaults" | "today"; health?: Health; extra?: Partial<Deps>; agentDir?: string; apiExt?: boolean } = {}) {
+/** `routerVersion` (E0 v2, D108): the shell's router version (the snapshot's and the session line's); default the package's. */
+export function harness(o: { settings?: Partial<RouterSettings>; base?: "defaults" | "today"; health?: Health; extra?: Partial<Deps>; agentDir?: string; apiExt?: boolean;
+  routerVersion?: string } = {}) {
   const agentDir = o.agentDir ?? mkdtempSync(join(tmpdir(), "task-router-h-"));
   const f = fakePi();
   const a = fakeApi({ ext: o.apiExt });
@@ -53,6 +55,7 @@ export function harness(o: { settings?: Partial<RouterSettings>; base?: "default
     fetch: fetchStub,
     fs: { exists: (p) => p.startsWith("/work/src/"), size: () => 1000, isDir: (p) => p === "/work" || p.startsWith("/work/src") },
     sleep: async (ms) => { sleeps.push(ms); clock.t += ms; hooks.onSleep?.(); },
+    ...(o.routerVersion !== undefined && { routerVersion: o.routerVersion }),
     ...o.extra,
   });
   const lines = (): Record<string, any>[] => {

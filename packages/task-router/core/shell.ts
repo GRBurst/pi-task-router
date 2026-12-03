@@ -81,6 +81,9 @@ export type Deps = {
   factors?: Registry;
   /** Whether this session's lines carry `arms` (RND-6): a local-first session. Default: the profile store (LF3.T3). */
   armed?: () => boolean;
+  /** The router's version (E0 v2, D108): the snapshot's and the session line's `routerVersion`; default `ROUTER_VERSION`. Not the
+   *  settings': a factor's `from` gate stays at the package's version. */
+  routerVersion?: string;
   /** pi's command line, read for a model flag (PRO-4, X43); default `process.argv`. */
   argv?: readonly string[];
 };
@@ -90,6 +93,7 @@ const text = (t: string, isError = false): ToolResult => ({ content: [{ type: "t
 
 export function install(pi: PiLike, deps: Deps) {
   const own = deps.settings ?? defaults();
+  const routerVersion = deps.routerVersion ?? ROUTER_VERSION;
   // routing / verifyGate / autoEscalate / freshOnCold / the delegation rule are the router's own settings (local-first NR-3:
   // no experiments package is read; the router randomizes its own levers).
   let sessionId: string | undefined;
@@ -304,7 +308,7 @@ export function install(pi: PiLike, deps: Deps) {
     if (start && "notice" in start) ctx?.ui?.notify?.(start.notice, "warning");
     // The experiments snapshot (RND-5), read by every draw of the session: a main session with an id only, and not in legacy
     // local mode, which draws nothing and keeps its entries (NR-7).
-    arms.start(local ? undefined : sid, branch, settings.experiments, ROUTER_VERSION);
+    arms.start(local ? undefined : sid, branch, settings.experiments, routerVersion);
     const x = arms.snapshot() ?? settings.experiments;
     // E0 is a cloud-first arm (design §6): a local-first session, like the legacy local mode, draws none and keeps its members.
     if (sid && (p !== "cloud-first" || x.cloudOnlyShare > 0)) {
@@ -312,7 +316,7 @@ export function install(pi: PiLike, deps: Deps) {
       if (p === "cloud-first" && eligible) { e0 = assign(x, "E0", sid) as E0Level; e0drawn = true; }
       const line = (startSet: boolean): void => append({ ...sessionEvent({ now: now(), sessionId: sid, profile: p, mainModel: main ?? "", startSet,
         ...(p === "local-mode" || (p === "cloud-first" && eligible) ? { localMembers: e0 === "cloud-only" ? "off" as const : "on" as const } : {}),
-        ...(e0drawn ? { cloudOnlyShare: x.cloudOnlyShare } : {}), routerVersion: ROUTER_VERSION }),
+        ...(e0drawn ? { cloudOnlyShare: x.cloudOnlyShare } : {}), routerVersion }),
         ...(armed() || sessionArms().length ? { arms: sessionArms() } : {}) });
       // The line waits for the start model: its main model and `startSet` are the session's start.
       if (start && "model" in start) pending = setStart(start, ctx).then(line);

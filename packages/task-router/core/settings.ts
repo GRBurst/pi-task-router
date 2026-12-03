@@ -455,7 +455,7 @@ function validateProfile(s: Settings, problems: string[], raw: Record<string, un
 }
 
 /** "a.b.c" at least "x.y.z", numerically; an unreadable version proves nothing (false). */
-const atLeast = (version: string, from: string): boolean => {
+export const atLeast = (version: string, from: string): boolean => {
   const [a, b] = [version, from].map((v) => /^(\d+)\.(\d+)\.(\d+)/.exec(v)?.slice(1).map(Number));
   if (!a || !b) return false;
   const i = a.findIndex((x, j) => x !== b[j]);

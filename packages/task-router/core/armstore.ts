@@ -27,12 +27,14 @@ const ownEntry = (branch: readonly unknown[], sessionId: string): ArmsEntry | un
     isObj(d) && d.sessionId === sessionId && restorable(d.experiments));
 
 export function createArmStore(append: (type: string, data: unknown) => void, factors: Registry = FACTORS) {
-  let snap: ExperimentsSnapshot | undefined;
+  let snap: ExperimentsSnapshot | undefined, ver: string | undefined;
   return {
     /** At every session_start: restore the session's snapshot, or take it from the settings and the registry (once).
      *  No session id (a child, or none: D93) → no snapshot, nothing drawn. */
     start(sessionId: string | undefined, branch: readonly unknown[], settings: ExperimentsSettings, routerVersion: string): void {
-      snap = sessionId ? ownEntry(branch, sessionId)?.experiments : undefined;
+      const mine = sessionId ? ownEntry(branch, sessionId) : undefined;
+      snap = mine?.experiments;
+      ver = mine ? (typeof mine.routerVersion === "string" ? mine.routerVersion : "") : undefined;
       if (snap || !sessionId) return;
       const ids = Object.keys(factors) as FactorId[];
       const x: ExperimentsSnapshot = { seed: settings.seed, cloudOnlyShare: settings.cloudOnlyShare, factors: Object.fromEntries(ids.map((id) => {
@@ -40,12 +42,16 @@ export function createArmStore(append: (type: string, data: unknown) => void, fa
         return [id, { enabled: e.enabled, levels: [...factors[id].levels], weights: [...e.weights] }];
       })) };
       snap = x;
+      ver = routerVersion;
       // the session's factor draws; E0's is the session line's (drawn only in an eligible session, D93)
       const own = ids.filter((id) => id !== "E0" && factors[id].unit === "session" && x.factors[id]!.enabled).map((id) => [id, assign(x, id, sessionId, factors)]);
       append(ARMS_TYPE, { v: 1, sessionId, experiments: x, routerVersion, arms: Object.fromEntries(own) } satisfies ArmsEntry);
     },
     /** The session's snapshot; undefined before its session_start. */
     snapshot: (): ExperimentsSnapshot | undefined => snap,
+    /** The router version that took the session's snapshot (E0 v2, D108: it decides E0's design); "" when the entry has none; undefined
+     *  without a snapshot. */
+    version: (): string | undefined => (snap ? ver : undefined),
     /** A unit's arms (`id=level` of its kind's enabled factors, sorted); none before the session_start. */
     armsFor: (kind: FactorUnit, unit: string): string[] => (snap ? armsOf(snap, kind, unit, factors) : []),
   };
