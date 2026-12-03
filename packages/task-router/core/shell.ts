@@ -8,7 +8,7 @@ import type { ApiEvent, SpawnPolicy, SubagentsApiV1 } from "./api.ts";
 import { createArmStore } from "./armstore.ts";
 import { createChainStore, e0Unit, rootOf } from "./chainstore.ts";
 import { e0Mode } from "./e0.ts";
-import type { E0Mode } from "./e0.ts";
+import type { E0Mode, E0bLevel } from "./e0.ts";
 import type { Registry } from "./strategy/arms.ts";
 import { createProbes } from "./health.ts";
 import type { FetchLike } from "./health.ts";
@@ -151,9 +151,13 @@ export function install(pi: PiLike, deps: Deps) {
   const pd: PolicyDeps = {
     cloudOnly: () => e0 === "cloud-only", settings, api, children, attempts: new Map(), now: nowMs, skills: () => skillPort,
     // E0 v2 (D94, D109): the session's design, a spawn's chain (its unit on the main session's id, its root, the level its chain drew)
-    e0: { mode: () => e0mode, record: (e) => chains.put(e),
-      chain: (taskId, attemptOf) => ({ u: e0Unit(mainSid ?? "", taskId, attemptOf, chains), root: rootOf(taskId, attemptOf, chains),
-        ...(attemptOf !== undefined && chains.get(attemptOf)?.e0b ? { prior: chains.get(attemptOf)!.e0b } : {}) }) },
+    // and the level the session's snapshot draws for the unit (D61's draw, its weights from the share)
+    e0: { mode: () => e0mode, cloudFirst: () => profile.current() === "cloud-first", record: (e) => chains.put(e),
+      chain: (taskId, attemptOf) => {
+        const u = e0Unit(mainSid ?? "", taskId, attemptOf, chains), prior = attemptOf !== undefined ? chains.get(attemptOf)?.e0b : undefined;
+        return { u, root: rootOf(taskId, attemptOf, chains), level: assign(arms.snapshot() ?? settings.experiments, "E0b", u) as E0bLevel,
+          ...(prior ? { prior } : {}) };
+      } },
     rng: deps.rng ?? Math.random, home: deps.home ?? homedir(),
     fs: deps.fs ?? { exists: existsSync, size: (p) => statSync(p).size, isDir: (p) => existsSync(p) && statSync(p).isDirectory() },
     sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
@@ -427,5 +431,6 @@ export function install(pi: PiLike, deps: Deps) {
     else delete sections.task_cards;
   });
 
-  return { log, settings, arms, profile, tree, tickets, overseer: lm.overseer, budget: lm.budget, branches: lm.branches, approvals: lm.approvals, fixer: lm.fixer, ready: lm.ready, settled: lm.settled };
+  // `routing`: the policy's children and attempt state, read by tests (E0 v2, MEAS-7, MEAS-13)
+  return { log, settings, arms, profile, tree, tickets, routing: { children: pd.children, attempts: pd.attempts }, overseer: lm.overseer, budget: lm.budget, branches: lm.branches, approvals: lm.approvals, fixer: lm.fixer, ready: lm.ready, settled: lm.settled };
 }

@@ -16,7 +16,7 @@ import type { LocalFirstView } from "./local/package.ts";
 import { ticketPolicy } from "./local/overseer.ts";
 import type { Tickets } from "./local/overseer.ts";
 import { dryPlan, planSpawn } from "./pipeline.ts";
-import type { SpawnIn } from "./pipeline.ts";
+import type { SpawnIn, SpawnPlan } from "./pipeline.ts";
 import { profileFor, skillBlocks, skillNames } from "./profile.ts";
 import { pickMember } from "./select.ts";
 import { NO_MEMBER, capToTable } from "./table.ts";
@@ -82,12 +82,17 @@ export type PolicyDeps = {
  *  session, once its level is known). */
 export type E0Port = {
   mode(): E0Mode;
-  chain(taskId: string, attemptOf: string | undefined): { u: string; root: string; prior?: E0bLevel };
+  /** The routing profile at the spawn is cloud-first (E0b draws in cloud-first only, D102). */
+  cloudFirst(): boolean;
+  /** `level`: the snapshot's draw for the unit, `assign(x, "E0b", u)`; it applies only to a triggered spawn (or a sticky chain). */
+  chain(taskId: string, attemptOf: string | undefined): { u: string; root: string; level: E0bLevel; prior?: E0bLevel };
   record(e: ChainEntry): void;
 };
 
 /** The cause a cloud-only session (E0) gives for a refusal only its blank local members explain. */
 export const E0_OFF = "cloud-only session (E0): local members are off";
+/** The same for a task chain drawn cloud-only (E0b). */
+export const E0B_OFF = "cloud-only task chain (E0b): local members are off";
 
 const POLL_MS = 2000;
 /** A spawned or moved child holds its slot this long, listed or not (mi11). */
@@ -191,7 +196,8 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
   // R3A.T3: the attempt state of the logging plan in a cloud-only session (the as-used plan's own), never the router's
   let shadow: AttemptState = new Map();
   return async (args, caller: Caller) => {
-    const cloudOnly = base.cloudOnly?.() === true, d = cloudOnly ? cloud : base, s = d.settings;
+    const cloudOnly = base.cloudOnly?.() === true;
+    let d = cloudOnly ? cloud : base, s = d.settings; // E0b: a spawn drawn cloud-only selects on the cloud table (path C)
     // D25 (design §3.2.2 step 3): the router's own spawn first, whatever routing and a force say; an unknown ticket is no card field.
     const t = d.tickets?.take((args.task as { ticket?: unknown } | undefined)?.ticket, args.name, caller.sessionId, d.now());
     if (t) {
@@ -226,13 +232,62 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     if (cloudOnly && !f && args.model !== undefined && byModel(base.settings.models, args.model)?.route === "local")
       return reject([`model ${args.model} is not available: ${E0_OFF}`]);
     const spIn: SpawnIn = { taskId: args.name, card, verified: v, profile: prof.value, importance, model: f ? undefined : args.model, effort: f ? undefined : args.thinkingLevel };
-    const draws: number[] = []; // R3A.T3: the real plan's random draws, kept for the logging plan
-    const sp = planSpawn({ ...d, rng: () => { const u = d.rng(); draws.push(u); return u; } }, spIn);
-    // Its "blank or missing in the router settings" is untrue here: the blank members are E0's.
-    if (!sp.ok) return reject(cloudOnly ? sp.errors.map((e) => (e.startsWith(NO_MEMBER) ? `${e.split(" (")[0]} (${E0_OFF})` : e)) : sp.errors);
+    // Its "blank or missing in the router settings" is untrue on a cloud table: the blank members are E0's (E0b's).
+    const offErrors = (errors: string[], why: string) => errors.map((e) => (e.startsWith(NO_MEMBER) ? `${e.split(" (")[0]} (${why})` : e));
     const names = skillNames(prof.value, card);
-    const blocks = names.length ? skillBlocks(names, d.skills() ?? { find: () => undefined, read: () => "" }) : { ok: true as const, value: "" };
-    if (!blocks.ok) return reject(blocks.errors);
+    const skilled = () => (names.length ? skillBlocks(names, d.skills() ?? { find: () => undefined, read: () => "" }) : { ok: true as const, value: "" });
+    // E0 v2 (D94, D107, D111): an unchosen spawn of an E0 v2 session whose profile is cloud-first has a task chain and the level its unit
+    // hashes to; the level applies when the spawn is triggered (path C), or to every unchosen spawn of a chain drawn cloud-only (path S,
+    // D107 c). A chosen spawn (a force, read once above and never again, or an explicit model) takes R3A's path, as does every spawn of a
+    // v1 or off session.
+    const e0 = base.e0, ch = e0?.mode() === "v2" && f === undefined && args.model === undefined && e0.cloudFirst() ? e0.chain(args.name, card.attemptOf) : undefined;
+    const ownKey = (m: AttemptState, src: AttemptState) => { const a = src.get(args.name); if (a) m.set(args.name, a); }; // D111: the spawn's own key
+    const record = (e0b: E0bLevel | undefined) => ch && e0!.record({ v: 1, taskId: args.name, root: ch.root, ...(e0b ? { e0b } : {}) });
+    let sp: Result<SpawnPlan>, cfIn: Promise<Counterfactual> | undefined, onCf: ((cf: Counterfactual) => void) | undefined;
+    let blocks: ReturnType<typeof skilled>;
+    if (ch && ch.prior !== "cloud-only" && ch.level === "cloud-only") {
+      // Path C: the only spawn that awaits the probe before its selection (D111). The as-used plan draws from the router's rng (recorded);
+      // the counterfactual cloud plan (R3A's lineage, `shadow`) and the plan that would run (the real attempt state, D107 a) replay its draws.
+      const asUsed = dryPlan({ settings: base.settings, attempts: base.attempts }, spIn, [], base.rng);
+      if (!asUsed.plan.ok) return reject(asUsed.plan.errors);
+      blocks = skilled();
+      if (!blocks.ok) return reject(blocks.errors);
+      const cfDry = dryPlan({ settings: cloud.settings, attempts: shadow }, spIn, asUsed.used);
+      const run = dryPlan({ settings: cloud.settings, attempts: base.attempts }, spIn, asUsed.used);
+      const cf = await counterfactual(base, { planned: asUsed.plan.value.start.member, forced: false, explicit: false, cloudPlanOk: cfDry.plan.ok });
+      cfIn = Promise.resolve(cf);
+      if (cf.triggered) {
+        ownKey(base.attempts, run.attempts); ownKey(shadow, asUsed.attempts); record("cloud-only");
+        if (!run.plan.ok) return reject(offErrors(run.plan.errors, E0B_OFF));
+        sp = run.plan; d = cloud; s = cloud.settings;
+      } else {
+        ownKey(base.attempts, asUsed.attempts); ownKey(shadow, cfDry.attempts); record(ch.prior);
+        sp = asUsed.plan;
+      }
+    } else {
+      const draws: number[] = []; // R3A.T3: the real plan's random draws, kept for the logging plan
+      sp = planSpawn({ ...d, rng: () => { const u = d.rng(); draws.push(u); return u; } }, spIn);
+      if (!sp.ok) return reject(cloudOnly ? offErrors(sp.errors, E0_OFF) : sp.errors);
+      blocks = skilled();
+      if (!blocks.ok) return reject(blocks.errors);
+      // R3A.T3 (owner; review H1): the counterfactual for the spawn line needs the other arm's plan too, one dry plan on the other table (a
+      // private attempt store, the real plan's draws replayed); it never changes the routing below. In a cloud-only session the other is the
+      // as-used plan (its pick is `planned`; the real plan, on the cloud table, is the cloud plan that succeeded); as used it is the cloud plan.
+      const dry = dryPlan({ settings: cloudOnly ? base.settings : cloud.settings, attempts: shadow }, spIn, draws);
+      shadow = dry.attempts;
+      const asUsed = cloudOnly ? dry.plan : sp, cloudPlanOk = cloudOnly || dry.plan.ok;
+      // R3A review M1: the placement's start member as the as-used arm has it (a cloud-only session's `view` has none)
+      const planned = cloudOnly && lf ? placement(card, prof.value, lf) : pl, plannedPlace = planned?.ok ? planned.value.member : undefined;
+      // an as-used plan that fails (a cloud-only session only: the real plan succeeded) picked nothing: untriggered, no `planned`.
+      // The probe is started here and awaited after the child's entry is written (and a `next:N` force consumed): no await between reading
+      // a force and using it (R3A review L1); the spawn line is written later, on the actor's spawn event.
+      cfIn = asUsed.ok
+        ? counterfactual(base, { planned: plannedPlace ?? asUsed.value.start.member, forced: f !== undefined, explicit: args.model !== undefined, cloudPlanOk })
+        : Promise.resolve({ triggered: false });
+      // Path A (E0 v2): a spawn whose unit is drawn as-used, or that has no chain: R3A's path; the level applies when the spawn is triggered,
+      // and its chain entry carries it (or the level its chain drew before, D109)
+      if (ch) onCf = (cf) => record(cf.triggered && ch.level === "as-used" ? "as-used" : ch.prior);
+    }
     // The selection runs on the plan's candidates (D12); a pinned start (an explicit model) runs on its member alone.
     // A pinned start (an explicit model, D14) runs on its member alone, whose window never rejects (OD17: a reason instead),
     // and fails over only at or above it, on the plan's capped levels (S8). The entry is written at the pick, inside resolveLeg;
@@ -241,24 +296,12 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     const plan: Plan = { ...sp.value.plan, reasons: [...sp.value.plan.reasons] }, a = plan.ability, need = v.tokens ?? 0;
     const capped = capToTable(s, prof.value).models, cappedLvl = (m: Named) => lvl(named(capped, m.name)!, a);
     const failover = (st.pinned ? leg.filter((m) => cappedLvl(m) >= cappedLvl(M)) : leg).map((m) => m.name);
-    // R3A.T3 (owner; review H1): the counterfactual for the spawn line needs the other arm's plan too, one dry plan on the other table (a
-    // private attempt store, the real plan's draws replayed); it never changes the routing below. In a cloud-only session the other is the
-    // as-used plan (its pick is `planned`; the real plan, on the cloud table, is the cloud plan that succeeded); as used it is the cloud plan.
-    const dry = dryPlan({ settings: cloudOnly ? base.settings : cloud.settings, attempts: shadow }, spIn, draws);
-    shadow = dry.attempts;
-    const asUsed = cloudOnly ? dry.plan : sp, cloudPlanOk = cloudOnly || dry.plan.ok;
-    // R3A review M1: the placement's start member as the as-used arm has it (a cloud-only session's `view` has none)
-    const planned = cloudOnly && lf ? placement(card, prof.value, lf) : pl, plannedPlace = planned?.ok ? planned.value.member : undefined;
-    // an as-used plan that fails (a cloud-only session only: the real plan succeeded) picked nothing: untriggered, no `planned`.
-    // The probe is started here and awaited after the child's entry is written (and a `next:N` force consumed): no await between reading
-    // a force and using it (R3A review L1); the spawn line is written later, on the actor's spawn event.
-    const cfP: Promise<Counterfactual> = asUsed.ok
-      ? counterfactual(base, { planned: plannedPlace ?? asUsed.value.start.member, forced: f !== undefined, explicit: args.model !== undefined, cloudPlanOk })
-      : Promise.resolve({ triggered: false });
+    const cfP: Promise<Counterfactual> = cfIn!;
     void cfP.catch(() => undefined); // a spawn refused before the await below leaves the probe unobserved
     const withCf = async () => {
       const cf = await cfP, c = d.children.get(args.name);
       if (c) c.cf = cf;
+      onCf?.(cf);
       // R3A review L2: a down local member made the as-used attempt fall back as the real selection did: the as-used lineage (the shadow
       // of a cloud-only session) ran where the real one ran, so a re-spawn's counterfactual escalates from there (`respawn`, `fromRan`)
       const sh = shadow.get(args.name);

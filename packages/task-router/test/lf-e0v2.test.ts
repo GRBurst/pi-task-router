@@ -6,7 +6,11 @@ import { e0Mode, triggerOf } from "../core/e0.ts";
 import type { E0Mode, E0bLevel } from "../core/e0.ts";
 import { CHAIN_TYPE, chainEntry, createChainStore, e0Unit } from "../core/chainstore.ts";
 import type { ChainStore } from "../core/chainstore.ts";
-import { card, harness } from "./harness.ts";
+import { T0_ALL, card, harness, provideSkills } from "./harness.ts";
+import { seeded } from "./rand.ts";
+import { assign } from "../core/strategy/arms.ts";
+import { defaults } from "../core/settings.ts";
+import type { Card, T2 } from "../core/types.ts";
 import { ROUTER_VERSION, atLeast } from "../core/settings.ts";
 
 // ---- MEAS-5: the trigger is R3A's predicate (MEAS-4), one pure function ----
@@ -150,4 +154,88 @@ test("MEAS-2 resume: a session started under 0.4.0 stays v1 when resumed under 0
     assert.ok(first.sessions()[0]!.localMembers !== undefined, id);
     assert.equal(again.h.router.arms.version(), "0.4.0", id);
   }
+});
+
+// ---- T6a: a triggered spawn drawn cloud-only runs on the cloud table (MEAS-7); one drawn as-used runs as today (NR-1) ----
+const LOCAL = Object.values(defaults().models).filter((m) => m.route === "local").map((m) => m.model);
+const LOCAL_NAMES = Object.entries(defaults().models).filter(([, m]) => m.route === "local").map(([n]) => n);
+const SKILLS = ["tdd-implementation-planner", "systematic-debugging", "code-reviewer"];
+// the defaults place mechanical and implement cards on the local member, the other kinds on cloud members
+const KINDS = ["mechanical", "implement", "mechanical", "implement", "scout", "lookup", "debug-design", "review", "plan"];
+const T2S: T2[] = ["security", "concurrency", "repo-wide"];
+/** `n` random root cards: kinds, T0 flags, triggers, importance and files vary, so the as-used plan lands on local and cloud members. */
+const rootCards = (n: number, seed = 707): Card[] => {
+  const rnd = seeded(seed);
+  return Array.from({ length: n }, (_, i) => {
+    const c = card({
+      kind: KINDS[rnd(KINDS.length)], t0: Object.fromEntries(Object.keys(T0_ALL).map((k) => [k, rnd(16) > 0])) as Card["t0"],
+      t2: rnd(4) ? [] : [T2S[rnd(T2S.length)]!], files: Array.from({ length: 1 + rnd(3) }, (_, j) => `src/f${i}-${j}.ts`),
+    });
+    if (!rnd(3)) c.importance = (["high", "critical"] as const)[rnd(2)];
+    return c;
+  });
+};
+type Begun = ReturnType<typeof begin>;
+/** A v2 session at share `s` (more settings merged), its skills provided. */
+const v2 = (id: string, s: number, more: Record<string, unknown> = {}, o: Parameters<typeof harness>[0] = {}) => {
+  const b = begin(id, { settings: share(s, more), routerVersion: V2, ...o });
+  provideSkills(b.h, SKILLS);
+  return b;
+};
+/** Spawn `name` with `task` (and `extra` arguments), then the actor's spawn event: the policy's answer and the spawn line. */
+async function place(b: Begun, name: string, task: Card, extra: Record<string, unknown> = {}) {
+  const r = (await b.h.a.spawn({ name, task, ...extra })) as Record<string, unknown>;
+  if (!("reject" in r)) b.h.a.emit({ type: "spawn", name, by: "main", parent: "main", childSessionId: `s-${name}`, ts: 1 });
+  return { r, line: b.h.lines().find((l) => l.event === "spawn" && l.taskId === name) };
+}
+const routeOf = (member: unknown) => defaults().models[String(member)]?.route;
+/** An answer without its sessions' own skill directories (each harness writes its skills to a fresh one). */
+const norm = (r: Record<string, unknown>) => JSON.parse(JSON.stringify(r).replace(/task-router-skills-[A-Za-z0-9]+/g, "skills"));
+
+test("MEAS-7 a triggered spawn drawn cloud-only runs on a cloud member and fails over to cloud members only; planned stays local", async () => {
+  const b = v2("s-c7", 1);
+  let triggered = 0;
+  for (const [i, c] of rootCards(200).entries()) {
+    const { r, line } = await place(b, `c${i}`, c);
+    b.h.clock.t += 61_000; // the slot's reservation ends; nothing is listed
+    if (line?.triggered !== true) continue;
+    triggered++;
+    assert.ok(!("reject" in r), `c${i}: ${JSON.stringify(r)}`);
+    assert.deepEqual([line.planned, line.localUp], ["qwen-local", true], `c${i}: the as-used plan's local member, up`);
+    assert.notEqual(routeOf(line.workerMember), "local", `c${i}: ran on ${line.workerMember}`);
+    assert.ok(!LOCAL.includes(String(r.model)), `c${i}: model ${r.model}`);
+    const child = b.h.router.routing.children.get(`c${i}`)!;
+    assert.deepEqual(child.failover.filter((m) => routeOf(m) === "local"), [], `c${i}: failover ${child.failover}`);
+    assert.ok(child.failover.length > 0, `c${i}: a cloud leg`);
+    assert.ok((line.reasons as string[]).some((x) => x.includes(`selection: ${line.workerMember}`)), `c${i}: ${line.reasons}`);
+    assert.ok(!(line.reasons as string[]).some((x) => LOCAL_NAMES.some((n) => x.includes(n))), `c${i}: reasons name no local member: ${line.reasons}`);
+  }
+  assert.ok(triggered > 30, `the cards trigger (${triggered})`);
+});
+
+test("NR-1 as-used: at s = 0.5 a spawn drawn as-used, or not triggered, places and logs as the same card at s = 0", async () => {
+  let asUsed = 0, untriggered = 0, cloudOnly = 0;
+  for (const [i, c] of rootCards(100, 808).entries()) {
+    for (const health of [200, 0]) { // the local server up, then down (planned local, not up: not triggered)
+      const o = { health: { health, slots: 200 } }, half = v2("s-n1", 0.5, {}, o), x = half.h.router.arms.snapshot()!;
+      // a task id whose chain unit (`s-n1:<id>`, a root) the snapshot draws as-used, and one it draws cloud-only
+      const id = (p: string, want: E0bLevel) => { let k = 0; while (assign(x, "E0b", `s-n1:${p}${i}-${k}`) !== want) k++; return `${p}${i}-${k}`; };
+      for (const name of [id("t", "as-used"), id("o", "cloud-only")]) {
+        const drawn = assign(x, "E0b", `s-n1:${name}`);
+        const at = drawn === "as-used" ? half : v2("s-n1", 0.5, {}, o);
+        const got = await place(at, name, c), zero = await place(v2("s-n1", 0, {}, o), name, c);
+        if (drawn === "cloud-only" && zero.line?.triggered === true) {
+          if (routeOf(got.line?.workerMember) !== "local") cloudOnly++;
+          continue;
+        }
+        assert.deepEqual(norm(got.r), norm(zero.r), `${name} (${drawn}, health ${health}): the same answer`);
+        assert.deepEqual(got.line, zero.line, `${name} (${drawn}, health ${health}): the same spawn line`);
+        if (drawn === "as-used" && got.line?.triggered === true) asUsed++;
+        if (drawn === "cloud-only" && got.line?.planned === "qwen-local") untriggered++;
+      }
+    }
+  }
+  assert.ok(asUsed > 15, `triggered spawns drawn as-used (${asUsed})`);
+  assert.ok(untriggered > 15, `spawns drawn cloud-only, planned local and not triggered (${untriggered})`);
+  assert.ok(cloudOnly > 15, `the share splits: triggered spawns drawn cloud-only ran on the cloud (${cloudOnly})`);
 });
