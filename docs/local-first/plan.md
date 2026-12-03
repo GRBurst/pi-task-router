@@ -1889,6 +1889,10 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   recorded: its batches lie on no era and cover nothing (more review, the safe direction). Test `lf-integration` "contact:
   CON-9 (D120) after an earlier request's rebase: …" (a red root check after the first request's rebase, the integration in the
   second).
+- M6: the op `rebase` also sets the node's `base` to `onto` (the target's tip), so the readers of `base..HEAD` (corrective's
+  focal diff, the ladder's hand-off class, the fit check, the size hints) read the node's own work only; D120 keeps the first
+  base in `rebases[0].base`. The branch record's `base` is not the node's and stays. Test `lf-mqueue-git` "MQ-2: a rebase moves
+  the node's base to the target's tip" (also after a replay).
 
 ### LF12 — Thinking budget per request; context values (design §5.7; gaps 19, 20)
 

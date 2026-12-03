@@ -258,3 +258,19 @@ test("MQ-3: a fix whose spawn throws → the ladder", async () => {
   assert.deepEqual(entered, [["feat", "check"]]);
   assert.ok(r.detail.endsWith("; the fix could not start: Error: no slot; the ladder: retry-xhigh"), r.detail);
 });
+
+// rv-lf11 M6: the router's rebase moves the node's base to the target's tip (tree op `rebase`, replayed on resume): the ladder's,
+// the corrective's and the fit check's `base..HEAD` read the node's own work, never the target's newer commits
+test("MQ-2: a rebase moves the node's base to the target's tip", async () => {
+  const x = nodeRig();
+  const { root, child } = await x.shape();
+  const moved = x.r.commit("docs/other.md", "x\n", "the parent moves", root.worktree);
+  x.verdicts.push({ ...REVISE, findings: [finding("F1", true, "form.ts:1")] });
+  const r = await x.merge({ branch: child.branch });
+  assert.equal(r.status, "revise", r.detail);
+  const n = x.tree.tree().nodes["auth.form"]!;
+  assert.equal(n.base, moved);
+  assert.equal(x.r.git(["diff", "--name-only", `${n.base}..HEAD`], child.worktree), "form.ts");
+  x.tree.restore(x.entries.map((e) => ({ type: "custom", customType: e.type, data: e.data }))); // the resume: the replay only
+  assert.equal(x.tree.tree().nodes["auth.form"]!.base, moved);
+});

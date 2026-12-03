@@ -104,8 +104,8 @@ export function step(t: Tree, o: TreeOp): { tree: Tree; problem?: string } {
     }
     // MQ-3 (LF11.T6): the node's one bounded fix is used
     case "mqfix": return { tree: put(t, { ...n, mqfix: true }) };
-    // rv-lf11 M4: the merge queue rebased the node's branch from `from` to `to` (onto its target's tip `onto`)
-    case "rebase": return { tree: put(t, { ...n, rebases: [...(n.rebases ?? []), { base: n.base, from: o.from, to: o.to }] }) };
+    // rv-lf11 M4, M6: the merge queue rebased the node's branch from `from` to `to` onto its target's tip `onto`: its new base
+    case "rebase": return { tree: put(t, { ...n, base: o.onto, rebases: [...(n.rebases ?? []), { base: n.base, from: o.from, to: o.to }] }) };
     default: { const _: never = o; return keep(`tree: unknown op ${JSON.stringify(_)}`); }
   }
 }
