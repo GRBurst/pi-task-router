@@ -74,13 +74,13 @@ test("MEAS-8 chain store: the unit is mainSid:root; the level propagates; a rest
 // ---- D108: the router's version is a dep of the shell (default ROUTER_VERSION), the harness's `routerVersion` option ----
 type Entry = { type: string; data: unknown };
 const branchOf = (h: { f: { entries: Entry[] } }) => () => h.f.entries.map((e) => ({ type: "custom", customType: e.type, data: e.data }));
-/** A main session `id` of a harness with `o`, started on `entries` (a resume when there are some). */
-function begin(id: string, o: Parameters<typeof harness>[0] = {}, entries: Entry[] = []) {
+/** A main session `id` of a harness with `o`, started on `entries` (a resume when there are some, or `reason`). */
+function begin(id: string, o: Parameters<typeof harness>[0] = {}, entries: Entry[] = [], reason = entries.length ? "resume" : "startup") {
   const h = harness(o);
   h.f.entries.push(...entries);
   const c = { hasUI: true, ui: { notify: () => undefined, setStatus: () => undefined }, model: { provider: "anthropic", id: "claude-opus-5-5" },
     sessionManager: { getSessionId: () => id, getBranch: branchOf(h) } };
-  h.f.fire("session_start", { reason: entries.length ? "resume" : "startup" }, c);
+  h.f.fire("session_start", { reason }, c);
   return { h, c, sessions: () => h.lines().filter((l) => l.event === "session"), snapshots: () => h.f.entries.filter((e) => e.type === "task-router/arms") };
 }
 const share = (s: number, more: Record<string, unknown> = {}) => ({ experiments: { cloudOnlyShare: s }, ...more }) as never;
@@ -537,4 +537,53 @@ test("MEAS-10 a v2 session started local-first, switched to cloud-first, draws E
   const after = await place(b, "a2", card());
   assert.deepEqual([after.line?.triggered, after.line?.arms], [true, ["E0b=cloud-only"]]);
   assert.notEqual(routeOf(after.line?.workerMember), "local");
+});
+
+// ---- MEAS-8 through the policy (D94, D109): a chain keeps its root's draw, across a reload too (the chain store) ----
+/** A ladder of local members, one per write level and each cheaper than the cloud members there: every attempt of a chain is planned
+ *  on a local member, so each of its spawns is triggered while the servers are up. */
+const LADDER = { models: Object.fromEntries([["qwen-big", 1, 0.5], ["qwen-huge", 2, 0.6]].map(([n, w, cost]) => [n, { model: `llama/${n}`, tier: "qwen",
+  route: "local", abilities: { write: w, read: w }, efforts: ["xhigh"], contextWindow: 262144, cost, order: 0, slots: 1, health: `http://localhost:1155${w}` }])) };
+const levelOf = (l: Record<string, any> | undefined) => ((l?.arms ?? []) as string[]).find((a) => a.startsWith("E0b="))?.slice(4);
+const chainOf = (b: Begun, taskId: string) => b.h.f.entries.filter((e) => e.type === CHAIN_TYPE && (e.data as { taskId: string }).taskId === taskId)
+  .map((e) => (e.data as { root: string }).root);
+
+test("MEAS-8 a chain root → retry → escalation keeps the root's level at every drawn spawn; the unit is mainSid:root", async () => {
+  const b = v2("s-8", 0.5, LADDER), x = b.h.router.arms.snapshot()!;
+  const seen = { "as-used": 0, "cloud-only": 0 };
+  for (let i = 0; i < 30; i++) {
+    const want = assign(x, "E0b", `s-8:r${i}`) as E0bLevel;
+    const names = [`r${i}`, `r${i}-retry`, `r${i}-esc`];
+    for (const [j, name] of names.entries()) {
+      const { r, line } = await place(b, name, card(j ? { attemptOf: names[j - 1] } : {}));
+      b.h.clock.t += 61_000;
+      assert.ok(!("reject" in r), `${name}: ${JSON.stringify(r)}`);
+      assert.equal(levelOf(line), want, `${name}: the root's level (${line?.planned}, triggered ${line?.triggered})`);
+      assert.deepEqual(chainOf(b, name), [`r${i}`], `${name}: its chain entry's root`);
+    }
+    seen[want]++;
+  }
+  assert.ok(seen["as-used"] > 5 && seen["cloud-only"] > 5, JSON.stringify(seen));
+});
+
+test("MEAS-8 reload: after a reload or a resume between attempts the chain store gives the re-spawn its root's unit and level", async () => {
+  const seen = { "as-used": 0, "cloud-only": 0 };
+  for (let k = 0; k < 16; k++) {
+    const reason = k % 2 ? "resume" : "reload";
+    const id = `s-8r-${k}`, first = v2(id, 0.5, LADDER), want = assign(first.h.router.arms.snapshot()!, "E0b", `${id}:a`) as E0bLevel;
+    await place(first, "a", card());
+    first.h.clock.t += 61_000;
+    await place(first, "b", card({ attemptOf: "a" }));
+    // a reload or a resume: a new process over the same branch (snapshot, chain entries); its attempt state starts empty (RG6)
+    const again = begin(id, { settings: share(0.5, LADDER), routerVersion: V2 }, first.h.f.entries, reason);
+    provideSkills(again.h, SKILLS);
+    again.h.clock.t = first.h.clock.t + 61_000;
+    const { r, line } = await place(again, "c", card({ attemptOf: "b" }));
+    assert.ok(!("reject" in r), `${id} (${reason}): ${JSON.stringify(r)}`);
+    assert.deepEqual(chainOf(again, "c"), ["a"], `${id}: c's root`);
+    if (want === "cloud-only") assert.equal(levelOf(line), "cloud-only", `${id}: a chain drawn cloud-only stays cloud-only`);
+    else if (levelOf(line) !== undefined) assert.equal(levelOf(line), want, `${id}: the root's level`);
+    seen[want]++;
+  }
+  assert.ok(seen["as-used"] > 2 && seen["cloud-only"] > 2, JSON.stringify(seen));
 });
