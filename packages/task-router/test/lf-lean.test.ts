@@ -8,6 +8,7 @@ import { packageBrief } from "../core/local/package.ts";
 import type { Node, SplitChild } from "../core/local/tree.ts";
 import { seeded } from "./rand.ts";
 import { rig, type Placed } from "./pkg-rig.ts";
+import { accepted, card } from "./harness.ts";
 import { api3Preview } from "../core/local/api3.ts";
 
 /** E18 forced: every package child draws `lean` (weights [0, 1]). */
@@ -58,4 +59,42 @@ test("LOC-7", async () => {
   const q = (await old.pkg("p1")) as Placed & Record<string, unknown>;
   assert.deepEqual([q.systemPrompt, q.tools, q.contextFiles], [undefined, undefined, undefined], "API 2: full");
   assert.ok(old.notes.includes(api3Preview(2)), `the XR-2 notice: ${old.notes.join(" | ")}`);
+});
+
+/** The placed spawn of a package card of `kind` (`t2`: its triggers); the result's policy keys as a record. */
+type Keys = Placed & Record<string, unknown>;
+const spawnCard = async (r: Awaited<ReturnType<typeof rig>>, name: string, kind: string, extra: Record<string, unknown> = {}): Promise<Keys> =>
+  accepted(await r.h.a.spawn({ name, task: card({ kind, files: ["src/form/a.ts"], package: "auth.form", ...extra } as never) } as never)) as Keys;
+
+test("LOC-7 m1: a read-only card stays read-only under lean (tools intersect toolsFor's list)", async () => {
+  const r = await rig(LEAN);
+  const p = await spawnCard(r, "ro", "scout");
+  assert.deepEqual(p.tools, ["read", "bash", "grep", "find", "ls", "context_map", "context_peek"]);
+  assert.equal(p.contextFiles, false, "still lean");
+});
+
+test("LOC-7 m2a: a t2 cloud package child takes lean too", async () => {
+  const r = await rig(LEAN);
+  const p = await spawnCard(r, "t2", "implement", { t2: ["security"] });
+  assert.notEqual(p.model, "llama/qwen3.8", "cloud route");
+  assert.equal(p.contextFiles, false);
+  assert.ok((p.systemPrompt as string).split("\n").includes("- goal: build the login form"), "the contract in the system prompt");
+  assert.equal(p.briefAppend!.includes("- goal: build the login form"), false, "not twice");
+});
+
+test("LOC-7 m2b: under lean a file-restricted card keeps its write guard outside card.files", async () => {
+  const r = await rig(LEAN);
+  const p = await spawnCard(r, "g", "plan");
+  assert.ok(p.tools!.includes("write") && p.tools!.includes("edit"), "read-only+files: writers listed");
+  assert.equal(typeof p.toolGuard, "function", "a toolGuard is present");
+  assert.equal(await p.toolGuard!("write", { path: "src/form/a.ts" }), undefined, "a card file is allowed");
+  assert.match(String(await p.toolGuard!("write", { path: "src/other/b.ts" })), /limited to the files of your task card/);
+});
+
+test("LOC-7 m2d: E18 absent: the tools are toolsFor's list and no lean key is set", async () => {
+  const r = await rig();
+  const p = await spawnCard(r, "f", "scout");
+  assert.deepEqual(p.tools, ["read", "grep", "find", "ls", "bash", "web_search", "web_fetch", "context_fold", "context_map", "context_peek", "context_search"]);
+  assert.deepEqual([p.systemPrompt, p.contextFiles], [undefined, undefined]);
+  assert.ok(p.briefAppend!.split("\n").includes("- goal: build the login form"), "the contract stays in briefAppend");
 });
