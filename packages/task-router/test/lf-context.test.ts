@@ -179,6 +179,8 @@ test("LOC-5 fold: a boundary with a small context hints nothing, and is not reme
   s.usage.tokens = 96 * K;
   merged(s, "auth");
   assert.deepEqual(s.pair("read", { path: "c.ts" }), [], "exactly the soft value is not above it");
+  s.usage.tokens = 100 * K;
+  assert.deepEqual(s.pair("read", { path: "d.ts" }), [], "the boundary was spent at that reading (rv-lf12 M7): a later one, perhaps inside the next package, hints nothing");
 });
 
 test("LOC-5 fold: at E14f (200k) a fold hint comes regardless of the boundary; 199 999 does not", async () => {

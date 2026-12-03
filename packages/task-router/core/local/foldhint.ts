@@ -15,5 +15,5 @@ export function contextFold(s: FoldState, tokens: number | undefined, v: { mainS
   // the limit first: past E14f the main folds wherever it is
   if (tokens >= v.mainFold && s.limitArmed) return { state: { ...s, boundary: false, limitArmed: false } , fire: "limit" };
   if (s.boundary && tokens > v.mainSoft && s.boundaryArmed) return { state: { ...s, boundary: false, boundaryArmed: false }, fire: "boundary" };
-  return { state: s.boundary && tokens > v.mainSoft ? { ...s, boundary: false } : s };
+  return { state: s.boundary ? { ...s, boundary: false } : s };
 }
