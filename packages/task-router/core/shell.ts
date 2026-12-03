@@ -149,7 +149,7 @@ export function install(pi: PiLike, deps: Deps) {
   // The force override (design §3.6): `/force` and the settings force; the policy reads its port (plan D7).
   const force = installForce(pi, { settings, log, onChange: (ctx) => { ui = ctx?.ui ?? ui; render(); } });
   const pd: PolicyDeps = {
-    cloudOnly: () => e0 === "cloud-only", settings, api, children, attempts: new Map(), now: nowMs, skills: () => skillPort,
+    cloudOnly: () => e0 === "cloud-only", settings, api, children, attempts: new Map(), shadow: new Map(), now: nowMs, skills: () => skillPort,
     // E0 v2 (D94, D109): the session's design, a spawn's chain (its unit on the main session's id, its root, the level its chain drew)
     // and the level the session's snapshot draws for the unit (D61's draw, its weights from the share)
     e0: { mode: () => e0mode, cloudFirst: () => profile.current() === "cloud-first", record: (e) => chains.put(e),
@@ -433,5 +433,5 @@ export function install(pi: PiLike, deps: Deps) {
   });
 
   // `routing`: the policy's children and attempt state, read by tests (E0 v2, MEAS-7, MEAS-13)
-  return { log, settings, arms, profile, tree, tickets, routing: { children: pd.children, attempts: pd.attempts }, overseer: lm.overseer, budget: lm.budget, branches: lm.branches, approvals: lm.approvals, fixer: lm.fixer, ready: lm.ready, settled: lm.settled };
+  return { log, settings, arms, profile, tree, tickets, routing: { children: pd.children, attempts: pd.attempts, shadow: pd.shadow! }, overseer: lm.overseer, budget: lm.budget, branches: lm.branches, approvals: lm.approvals, fixer: lm.fixer, ready: lm.ready, settled: lm.settled };
 }

@@ -386,3 +386,85 @@ test("MEAS-12 a forced or explicit-model re-spawn of a sticky chain takes the ch
   assert.deepEqual(r4.line?.arms, ["E0b=cloud-only"], "the chain r1 → r2 → r3 → r4 keeps its arm");
   assert.notEqual(routeOf(r4.line?.workerMember), "local");
 });
+
+// ---- MEAS-13 (D111): the force is read once before planning; only an unchosen spawn drawn cloud-only awaits its probe before the
+// selection, and never reads the force again; after an await a spawn commits only its own key (`d.attempts`, `shadow`) ----
+/** A health probe the test answers: each `/health` request waits until the test releases it (`go(i)`: the i-th request; `open()`:
+ *  every pending one and every later one at once); `/slots` answers free at once. */
+function heldProbe() {
+  const held: (() => void)[] = [];
+  let opened = false;
+  const fetch = (url: string) => url.includes("/slots") || opened ? Promise.resolve({ status: 200 })
+    : new Promise<{ status: number }>((res) => held.push(() => res({ status: 200 })));
+  return { fetch, held, go: (i: number) => held[i]!(), open: () => { opened = true; held.forEach((g) => g()); } };
+}
+const settle = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
+const forceLines = (b: Begun) => b.h.lines().filter((l) => l.event === "force").map((l) => [l.action, l.source]);
+/** A v2 session at share `s` whose health probes the test answers; `other/model` is a model the registry knows (a force off the table). */
+const heldSession = (id: string, s: number) => {
+  const p = heldProbe(), b = v2(id, s, {}, { extra: { fetch: p.fetch } });
+  Object.assign(b.c, { modelRegistry: { find: (provider: string, mid: string) => ({ provider, id: mid }), getAvailable: () => [] } });
+  return { b, p, force: (a: string) => b.h.f.commands.get("force")!.handler(a, b.c as never) };
+};
+const emitSpawn = (b: Begun, name: string) => b.h.a.emit({ type: "spawn", name, by: "main", parent: "main", childSessionId: `s-${name}`, ts: 1 });
+const ran = (b: Begun, name: string) => {
+  emitSpawn(b, name);
+  return lineOf(b, name)!;
+};
+
+test("MEAS-13 a: /force X next:1 and two triggered spawns at once (s = 1): exactly one runs forced; force lines set, used, expired", async () => {
+  const { b, p, force } = heldSession("s-13a", 1);
+  await force("other/model next:1");
+  // the actor writes the child's spawn event when the policy answers (a forced child off the table is no member: nothing lists it)
+  const go = async (name: string) => { const r = await b.h.a.spawn({ name, task: card() }); emitSpawn(b, name); return r; };
+  const both = Promise.all([go("c1"), go("c2")]);
+  await settle();
+  assert.ok(p.held.length > 0, "the probe is held: a spawn awaits it");
+  p.open();
+  const [r1, r2] = (await both) as { model: string }[];
+  assert.deepEqual([r1!.model, LOCAL.includes(r2!.model) || r2!.model === "other/model"], ["other/model", false], `${r1!.model}, ${r2!.model}`);
+  // (c1's entry, a forced child off the table, is swept by c2's selection as a ghost: the harness lists no child; its answer shows it)
+  const l2 = lineOf(b, "c2")!;
+  assert.deepEqual([l2.forced, l2.arms, l2.triggered], [undefined, ["E0b=cloud-only"], true]);
+  assert.deepEqual(forceLines(b), [["set", "command"], ["used", "command"], ["expired", "command"]]);
+});
+
+test("MEAS-13 b: a force set while a spawn drawn cloud-only awaits its probe: that spawn runs unforced in its arm, the next one forced", async () => {
+  const { b, p, force } = heldSession("s-13b", 1);
+  const a = b.h.a.spawn({ name: "a", task: card() });
+  await settle();
+  assert.equal(p.held.length, 1, "a awaits its probe");
+  await force("other/model next:1");
+  p.open();
+  const ra = (await a) as { model: string };
+  assert.ok(!LOCAL.includes(ra.model) && ra.model !== "other/model", ra.model);
+  const la = ran(b, "a");
+  assert.deepEqual([la.forced, la.arms, la.triggered], [undefined, ["E0b=cloud-only"], true]);
+  const rb = (await b.h.a.spawn({ name: "b", task: card() })) as { model: string };
+  assert.equal(rb.model, "other/model");
+  assert.deepEqual([ran(b, "b").forced, forceLines(b)], [true, [["set", "command"], ["used", "command"], ["expired", "command"]]]);
+});
+
+test("MEAS-13 c: two parallel spawns, one drawn cloud-only (awaiting its probe), one as-used: both keep their entries in d.attempts and shadow", async () => {
+  for (const first of ["cloud-only", "as-used"] as const) {
+    for (const order of [[0, 1], [1, 0]]) {
+      const tag = `${first} first, released ${order}`;
+      const { b, p } = heldSession("s-13c", 0.5);
+      const x = b.h.router.arms.snapshot()!;
+      const id = (want: E0bLevel) => { let k = 0; while (assign(x, "E0b", `s-13c:${want[0]}${k}`) !== want) k++; return `${want[0]}${k}`; };
+      const names = first === "cloud-only" ? [id("cloud-only"), id("as-used")] : [id("as-used"), id("cloud-only")];
+      const one = b.h.a.spawn({ name: names[0]!, task: card() });
+      await settle();
+      b.h.clock.t += 31_000; // a fresh probe for the second spawn (the cache holds 30 s)
+      const two = b.h.a.spawn({ name: names[1]!, task: card() });
+      await settle();
+      assert.equal(p.held.length, 2, `${tag}: both spawns await a probe`);
+      for (const i of order) { p.go(i); await settle(); }
+      const rs = (await Promise.all([one, two])) as Record<string, unknown>[];
+      assert.ok(rs.every((r) => !("reject" in r)), `${tag}: ${JSON.stringify(rs)}`);
+      const { attempts, shadow } = b.h.router.routing;
+      assert.deepEqual(names.map((n) => attempts.has(n)), [true, true], `${tag}: d.attempts`);
+      assert.deepEqual(names.map((n) => shadow.has(n)), [true, true], `${tag}: shadow`);
+    }
+  }
+});

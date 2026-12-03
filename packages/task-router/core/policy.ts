@@ -58,6 +58,9 @@ export type PolicyDeps = {
   /** The health of a member's server by its `health` URL; `counter`: requests per member and day; `blocks`: member → blocked until (ms). */
   probe: (url: string) => Promise<Health>; counter: MemberCounter; blocks: Map<string, number>;
   sleep: (ms: number) => Promise<void>; now: () => number; attempts: AttemptState; children: Map<string, Child>;
+  /** R3A.T3, D107: the counterfactual lineage (per task id the attempt history of the table that did not run); the shell owns it (tests
+   *  read it); absent = a private one. Written only at a spawn's own key (D111). */
+  shadow?: AttemptState;
   skills: () => SkillPort | undefined;
   /** Random source in [0, 1) for randomize / spot checks; `home` expands `~` in a card cwd. */
   rng: () => number; home: string;
@@ -200,7 +203,7 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
   const cloud: PolicyDeps = { ...base, settings: { ...base.settings, models } };
   const reject = (errors: string[]) => ({ reject: errors.join("; ") });
   // R3A.T3: the attempt state of the logging plan in a cloud-only session (the as-used plan's own), never the router's
-  let shadow: AttemptState = new Map();
+  const shadow: AttemptState = base.shadow ?? new Map();
   return async (args, caller: Caller) => {
     const cloudOnly = base.cloudOnly?.() === true;
     let d = cloudOnly ? cloud : base, s = d.settings; // E0b: a spawn drawn cloud-only selects on the cloud table (path C)
@@ -300,7 +303,7 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
       // private attempt store, the real plan's draws replayed); it never changes the routing below. In a cloud-only session the other is the
       // as-used plan (its pick is `planned`; the real plan, on the cloud table, is the cloud plan that succeeded); as used it is the cloud plan.
       const dry = dryPlan({ settings: cloudOnly ? base.settings : cloud.settings, attempts: shadow }, spIn, draws);
-      shadow = dry.attempts;
+      ownKey(shadow, dry.attempts); // D111: the own key only (behaviour-preserving: a dry plan writes no other key)
       const asUsed = cloudOnly ? dry.plan : sp, cloudPlanOk = cloudOnly || dry.plan.ok;
       // R3A review M1: the placement's start member as the as-used arm has it (a cloud-only session's `view` has none)
       const planned = cloudOnly && lf ? placement(card, prof.value, lf) : pl, plannedPlace = planned?.ok ? planned.value.member : undefined;
