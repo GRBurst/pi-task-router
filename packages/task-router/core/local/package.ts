@@ -6,7 +6,7 @@
 // Pure: the policy (core/policy.ts) applies the placement.
 import type { ChildTool } from "../api.ts";
 import type { Arms, Strategy } from "../strategy/types.ts";
-import { budgetLine } from "../strategy/local-first.ts";
+import { budgetLine, lean } from "../strategy/local-first.ts";
 import type { SyncGuard } from "../toolguard.ts";
 import type { Card, Profile, Result } from "../types.ts";
 import { basename } from "node:path";
@@ -18,11 +18,13 @@ import type { Node, SplitChild, Tree } from "./tree.ts";
  *  `submitSplit`: the child tool `submit_split` for a package node (TREE-13). */
 export type LocalFirstView = { tree: Tree; strategy: Strategy; arms: Arms; startMember?: string;
   /** The arms of the package child of `node` (E12, E13: the draws of its unit, `NodeDeps.childArms`). */
-  childArms(node: string): Arms; submitSplit?(node: string): ChildTool | undefined };
+  childArms(node: string): Arms; submitSplit?(node: string): ChildTool | undefined;
+  /** The actor's policy API is 3 (LF13.T2, XR-2): the lean brief's `systemPrompt`, `tools` and `contextFiles` need it; absent = below 3. */
+  api3?: boolean };
 /** `member`: the start member, alone (absent: today's planning); `cwd`, `brief`, `guard`: the package's; `meta`: added to the
  *  result's; `effort`: a package child's thinking level, its node's (LOC-4: xhigh after the ladder's retry). */
 export type Placement = { member?: string; cwd?: string; brief?: string; guard?: SyncGuard; childTools?: ChildTool[]; meta: Record<string, unknown>;
-  effort?: "xhigh" | "medium" };
+  effort?: "xhigh" | "medium"; /** LOC-7 (LF13): a lean child's system prompt (the brief), tools and `contextFiles: false`; replaces `brief`. */ lean?: ReturnType<typeof lean> };
 
 /** R26 (review M3): the git subcommands a package child may run, an allow-list: each reads or changes only its own repository.
  *  Not on it: whatever reaches a remote (push, fetch, pull, remote, clone, ls-remote, archive --remote, send-email), runs a
@@ -108,8 +110,11 @@ export function placePackage(card: Card & { package: string }, v: LocalFirstView
   // TREE-13: submit_split and its rule while the node's depth is below the cap
   const caps = v.strategy.treeCaps(v.arms), tool = n.depth < caps.maxDepth ? v.submitSplit?.(id) : undefined;
   const budgets = budgetLine(v.strategy.sessionTier(v.arms), v.strategy, v.arms);
-  const at = { cwd: n.worktree, brief: packageBrief(n, c, tool && caps.maxChildren, budgets), guard: packageGuard, ...(tool && { childTools: [tool] }),
-    effort: nodeEffort(n, v.strategy.child(v.childArms(id)).effort) };
+  const text = packageBrief(n, c, tool && caps.maxChildren, budgets), arms = v.childArms(id);
+  // LOC-7 (LF13.T2): E18 `lean` at API 3 puts the brief in the system prompt; below API 3 (the preview) the child stays full.
+  const brief = v.api3 === true && v.strategy.child(arms).brief === "lean" ? { lean: lean(text) } : { brief: text };
+  const at = { cwd: n.worktree, ...brief, guard: packageGuard, ...(tool && { childTools: [tool] }),
+    effort: nodeEffort(n, v.strategy.child(arms).effort) };
   return { ok: true, value: card.t2.length ? { ...at, meta: { node: id, contact: "open" } } : { ...at, ...(v.startMember !== undefined && { member: v.startMember }), meta: { node: id } } };
 }
 

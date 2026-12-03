@@ -11,11 +11,11 @@ export const kTokens = (level: string | undefined): number | undefined => {
 };
 
 /** LOC-2: `medium` iff E12 says so, else `xhigh` (E12 off or `xhigh`); LOC-3: E13's budget, only within `medium` (`unbounded` or no
- *  E13 → none). The brief stays `full` (lean children: LF13). */
+ *  E13 → none). LOC-7 (LF13): E18 `lean` → the lean brief; any other level → `full`. */
 export const child: Strategy["child"] = (a) => {
   const effort = a.E12 === "medium" ? "medium" : "xhigh";
   const budget = effort === "medium" ? kTokens(a.E13) : undefined;
-  return { effort, ...(budget !== undefined && { budget }), brief: "full" };
+  return { effort, ...(budget !== undefined && { budget }), brief: a.E18 === "lean" ? "lean" : "full" };
 };
 
 /** The settings' context values (`localFirst.context`): the levels' defaults when no E14 factor is drawn. */
