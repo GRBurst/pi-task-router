@@ -1256,7 +1256,7 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 
 #### LF8.T4 Review points (CON-3) `[x] done`
 - Files: `core/strategy/points.ts` (new), `core/strategy/local-first.ts`; test `lf-contacts` "CON-3".
-- RED: the table: root with 1 child standard → no plan review; 2 children → plan review iff E7 on; integration with 151 lines or elevated → review iff E8 on; E9 on → plan review at every level; rounds = E10;
+- RED: the table: root with 1 child standard → no plan review; 2 children → plan review iff E7 on; integration with 151 lines or elevated → review iff E8 on; E9 on → plan review at every level (a split with > 1 child or elevated; D112); rounds = E10;
   with no arms (every factor disabled, D63) → each factor's default level (spec §2.8), i.e. the design's
   review points.
 - GREEN: `points(node, arms): {planReview, integrationReview, rounds}`.
