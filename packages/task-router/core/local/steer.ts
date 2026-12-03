@@ -58,7 +58,7 @@ export function createSteer(d: SteerDeps) {
     /** `hints.steer` on, the session allowed (CON-10), the overseer ready (the spawn API and the router's policy, review F1), the
      *  steer budget with room, and no steer running. */
     available(): boolean {
-      return d.settings.hints.steer === "on" && (d.allowed?.() ?? true) && !running && d.overseer.ready() && pickMember(d.settings, "steer", d.overseer.budget()) !== "skip";
+      return d.settings.hints.steer === "on" && (d.allowed?.() ?? true) && !running && d.overseer.ready() && pickMember(d.settings, "steer", d.overseer.budget(), undefined, d.overseer.capped()) !== "skip";
     },
     /** Runs in the background; the escalation stands in for a failed run (D31). `rel` shows a path as the input and its targets
      *  name it. */

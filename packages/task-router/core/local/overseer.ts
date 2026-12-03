@@ -110,6 +110,9 @@ export type OverseerDeps = {
   now(): number; sleep(ms: number): Promise<void>;
   /** Mutable: counted at spawn (D30). */
   budget: Budget;
+  /** CON-11 (LF8.T14): whether the session cap (`overseer.budget`, `steerBudget`) applies; absent → yes. A local-first session's
+   *  contacts have per-node budgets and no session cap: nothing is charged, no pick falls back for the budget. */
+  capped?(): boolean;
   /** `pi.appendEntry` (design §3.0.2). */
   append(customType: string, data: unknown): void;
   /** The outcome log's `review` line, one per attempt (design §3.0.3). */
@@ -148,11 +151,12 @@ export const verdictSubmit = (targets?: ReadonlySet<string>): SubmitSpec<Verdict
 });
 
 /** The member for a run's first attempt (design §3.2.2 step 1): the Opus member while the budget lasts, else the fallback;
- *  a `steer` is skipped instead (it also needs `steerBudget`). */
-export function pickMember(s: RouterSettings, role: Role, b: Budget, choice?: ReviewerChoice):
+ *  a `steer` is skipped instead (it also needs `steerBudget`). Without the session cap (`capped` false, CON-11) the budget
+ *  always has room. */
+export function pickMember(s: RouterSettings, role: Role, b: Budget, choice?: ReviewerChoice, capped = true):
   { member: string; effort: ThinkingLevel; fallback?: "budget"; chosen?: true } | "skip" {
   if (choice && choice.reviewer !== "none") { const member = reviewerMember(s, choice.reviewer); return { member, effort: memberEffort(s, member), chosen: true }; }
-  const room = b.opusUsed < s.overseer.budget && (role !== "steer" || b.steerUsed < s.overseer.steerBudget);
+  const room = !capped || (b.opusUsed < s.overseer.budget && (role !== "steer" || b.steerUsed < s.overseer.steerBudget));
   if (room) return { member: s.overseer.member, effort: s.overseer.effort };
   return role === "steer" ? "skip" : { member: s.overseer.fallbackMember, effort: s.overseer.fallbackEffort, fallback: "budget" };
 }
@@ -291,8 +295,11 @@ export function createOverseer(d: OverseerDeps) {
   // last unit of `budget` or `steerBudget`.
   const held = { opus: 0, steer: 0 };
   const budget = (): Budget => ({ opusUsed: d.budget.opusUsed + held.opus, steerUsed: d.budget.steerUsed + held.steer });
+  const capped = (): boolean => d.capped?.() ?? true;
   return {
     ready,
+    /** CON-11: whether the session cap applies (what a pick passes to `pickMember`). */
+    capped,
     /** The budget with the picks in flight counted as used (what the next pick sees). */
     budget,
     /** The merge fixer (design §3.4.4, D45–D47): a ticket on `fixerMember` at `fixerEffort` (or the active force), cwd the worktree,
@@ -344,11 +351,12 @@ export function createOverseer(d: OverseerDeps) {
       const once = async (p: { member: string; effort: ThinkingLevel; fallback?: "budget" | "error" | "transient"; chosen?: true }, model: string,
         no: number, spent = false): Promise<Settled<T> & { reviewId: string }> => {
         const steer = r.role === "steer" ? 1 : 0;
-        let holding = !p.fallback && !("chosen" in p); // CON-11: a chosen reviewer is outside the Opus budget
+        const free = !!p.fallback || "chosen" in p || !capped(); // CON-11: a chosen reviewer and a local-first session are outside it
+        let holding = !free;
         const unhold = (): void => { if (holding) { holding = false; held.opus -= 1; held.steer -= steer; } };
         if (holding) { held.opus += 1; held.steer += steer; }
         const charge = (): void => {
-          if (p.fallback || "chosen" in p) return;
+          if (free) return;
           unhold();
           d.budget.opusUsed += 1;
           if (r.role === "steer") d.budget.steerUsed += 1;
@@ -371,7 +379,7 @@ export function createOverseer(d: OverseerDeps) {
       for (const step of r.role === "steer" ? [1] : [1, 2]) {
         if (r.signal?.aborted) return { ok: false, outcome: "aborted" };
         // local-first (LF6.T8): attempt 2 keeps the chosen member (never weaker than the class and size ask for), `fallback: error`
-        const first = step === 1 || r.choice ? pickMember(d.settings, r.role, budget(), r.choice) : undefined;
+        const first = step === 1 || r.choice ? pickMember(d.settings, r.role, budget(), r.choice, capped()) : undefined;
         const fallback = gaveUp ? "transient" as const : "error" as const;
         const p = step === 1 ? first! : first && first !== "skip" && first.chosen ? { ...first, fallback }
           : { member: s.fallbackMember, effort: s.fallbackEffort, fallback };

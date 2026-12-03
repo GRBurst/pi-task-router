@@ -127,6 +127,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
   const overseer = createOverseer({
     api: d.api, settings: d.settings, tickets: d.tickets, hex: d.hex, now: d.now, sleep: d.sleep, budget, log: gateLog,
     policyOn: d.policyOn, force: d.force, warn: (text) => console.warn(text), base: () => base ?? process.cwd(),
+    capped: () => !d.nodes?.localFirst(), // CON-11: a local-first session has no session cap
     append: (type, data) => { pi.appendEntry?.(type, data); if (type === BUDGET_TYPE) d.onBudget?.(); },
   });
   // CON-12 (LF8.T4b): the plan-review contact's ports, for the main's split and a child's submit_split

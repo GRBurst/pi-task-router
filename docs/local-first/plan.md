@@ -1404,9 +1404,14 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - decision (lf8 T13): the ladder's own `steer` step (E11 = `steer` in place of corrective/hand-off) has no action yet: it is an
   `error` step and the ladder climbs to `stop` (LF18.T1 "E11": a steer contact; its contact kind is not in spec §2.4's list).
 
-#### LF8.T14 No session cap (CON-11) `[ ] todo`
+#### LF8.T14 No session cap (CON-11) `[x] done`
 - Files: `core/local/overseer.ts`; test `lf-contacts-shell` "CON-11".
 - RED: 16 review tickets in a local-first session → all issued (no `fallback: "budget"`); legacy local mode keeps the cap.
+- As built: the 16 node reviews were green before this task (LF6.T8: a chosen reviewer is outside the Opus budget); the red was
+  "CON-11: steers": a local-first session with E11 = `steer` (T13) was refused its 4th steer by `steerBudget` (3).
+  `OverseerDeps.capped?()` (absent → yes; the shell passes `!nodes.localFirst()`), `pickMember(..., capped)`: without the cap the
+  budget always has room and nothing is charged (no `task-router/budget` entry, so no `opus N left` status) — for every pick of
+  a local-first session, a plan-bound (legacy) branch's review in it included. The overseer exposes `capped()` for the steer's pick.
 
 #### LF8.T15 Spot-check sampling (CON-8 a) `[ ] todo`
 - Files: `core/local/spot.ts` (new); test `lf-spotcheck` (new) "sample".
