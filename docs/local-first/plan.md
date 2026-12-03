@@ -289,7 +289,7 @@ factors with `enabled` by settings.
 | `lf-spotcheck` | the spot verdict gates the merge | CON-8 | [ ] |
 | `lf-batching` | an elevated leaf batched | CON-9 | [ ] |
 | `lf-quota` / `-shell` | the notice repeats per session | Q-2 | [ ] |
-| `lf-facts` | the member copy wins over the registry | LOC-1 | [ ] |
+| `lf-facts` | the member copy wins over the registry | LOC-1 | [x] |
 | `lf-serving` | a global `fetch` used | NR-5 | [ ] |
 | `lf-lqueue` | the affinity extends to another session | LOC-6 (no two holders) | [x] |
 | `lf-mqueue` / `-git` / `-shell` | the lock released before the ff | MQ-1 interleaving property | [ ] |
@@ -1426,9 +1426,14 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 
 ### LF10 — The local queue and model facts (design §5.7; gaps 21, 22)
 
-#### LF10.T1 Model facts from the registry (LOC-1) `[ ] todo`
+#### LF10.T1 Model facts from the registry (LOC-1) `[x] done`
 - Files: `core/facts.ts` (new); test `lf-facts` (new).
 - RED: a fake registry with `qwen` (ctx 262144, maxTokens 131072, levels) → those values, not the member copy; the model missing → the member copy.
+- As built: `modelFacts(registry, member) → {source, contextWindow, maxTokens?, reasoning, levels}`, pure; the registry is pi's
+  `ctx.modelRegistry` as a port (`find(provider, id)`, the reference split at its first slash; a throw counts as missing); the
+  levels follow pi 1.4's `getSupportedThinkingLevels` (no reasoning → `off`; `null` hides a level; `xhigh`, `max` opt-in); a
+  registry field without a usable value keeps the member's, field by field. No reader yet: the policy's `contextFit` and the
+  context guard keep the member copy until a consumer (LF12's budget field, X36) reads the facts with a session's registry.
 
 #### LF10.T2 Serving facts (LOC-8, NR-5) `[ ] todo`
 - Files: `core/local/serving.ts` (new); test `lf-serving` (new).
