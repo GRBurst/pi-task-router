@@ -98,3 +98,29 @@ test("LOC-7 m2d: E18 absent: the tools are toolsFor's list and no lean key is se
   assert.deepEqual([p.systemPrompt, p.contextFiles], [undefined, undefined]);
   assert.ok(p.briefAppend!.split("\n").includes("- goal: build the login form"), "the contract stays in briefAppend");
 });
+
+// LF15.T1 (rv-lf13 M1, option b): a package child's spawn line carries its child arms, from the same draw as its placement.
+const spawnArms = (r: Awaited<ReturnType<typeof rig>>, name: string): string[] | undefined => {
+  r.h.a.emit({ type: "spawn", name, by: "main", parent: "main", childSessionId: `s-${name}`, ts: 1 }); // the actor's event: the line is written on it
+  const l = r.h.lines().find((x) => x.event === "spawn" && x.taskId === name) as { arms?: string[] } | undefined;
+  assert.ok(l, `a spawn line of ${name}`);
+  return l.arms;
+};
+
+test("spawn line: a package child's line carries E18 (local and t2 cloud), none when E18 is off", async () => {
+  const r = await rig(LEAN);
+  const local = await spawnCard(r, "loc", "implement");
+  assert.equal(local.model, "llama/qwen3.8", "the local start member");
+  assert.deepEqual(spawnArms(r, "loc"), ["E18=lean"]);
+  const t2 = await spawnCard(r, "cloud", "implement", { t2: ["security"] });
+  assert.notEqual(t2.model, "llama/qwen3.8", "cloud route");
+  assert.deepEqual(spawnArms(r, "cloud"), ["E18=lean"]);
+  // E18 enabled, drawn full: the arm names the draw, the brief stays full
+  const full = await rig({ experiments: { cloudOnlyShare: 0, factors: { E18: { enabled: true, weights: [1, 0] } } } });
+  await spawnCard(full, "f", "implement");
+  assert.deepEqual(spawnArms(full, "f"), ["E18=full"]);
+  // E18 off: no E18= on the line (the session is armed, so the line has an `arms` list, empty)
+  const off = await rig();
+  await spawnCard(off, "o", "implement");
+  assert.deepEqual((spawnArms(off, "o") ?? []).filter((a) => a.startsWith("E18=")), []);
+});

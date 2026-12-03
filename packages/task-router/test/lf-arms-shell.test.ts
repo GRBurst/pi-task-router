@@ -11,6 +11,8 @@ import type { FactorId, FactorUnit } from "../core/strategy/arms.ts";
 import { LF, treeRig } from "./tree-rig.ts";
 import { createArmStore } from "../core/armstore.ts";
 import { APPROVE, REVISE, finding } from "./merge-rig.ts";
+import { rig } from "./pkg-rig.ts";
+import { accepted, card } from "./harness.ts";
 import type { Verdict } from "../core/local/verdict.ts";
 
 const LATER = "9.9.9"; // every factor available, whatever the release
@@ -244,4 +246,46 @@ test("stage 1: a node open after a switch to cloud-first still obeys its E3 draw
   const [review] = a.lines("review") as Record<string, any>[];
   assert.equal(review!.reviewer, "sonnet");
   for (const l of a.h.lines().filter((x) => x.event === "review" || x.event === "merge")) assert.equal("arms" in l, false, JSON.stringify(l));
+});
+
+// LF15.T1 (spec LOC-2, LOC-3, LOC-7, RND-1, RND-6; rv-lf13 M1): E12, E13 and E18 end to end. They are drawn per package child (unit
+// `<session>:<node>`): the child's spawn line carries them, sorted, and its effort follows E12. E13 is drawn only for an `E12=medium`
+// child: an xhigh child's lines never carry it. Without the settings: no such arm, the defaults.
+const stage2 = (factors: Record<string, unknown>, seed?: string) => rig({ experiments: { cloudOnlyShare: 0, ...(seed && { seed }), factors } });
+type Rig = Awaited<ReturnType<typeof rig>>;
+/** The package child `name` as the main spawns it, then the actor's spawn event (which writes the line): the placement and the line. */
+async function spawnPkg(r: Rig, name: string) {
+  const p = accepted(await r.h.a.spawn({ name, task: card({ kind: "implement", files: ["src/form/a.ts"], package: "auth.form" } as never) } as never)) as Record<string, any>;
+  r.h.a.emit({ type: "spawn", name, by: "main", parent: "main", childSessionId: `s-${name}`, ts: 1 });
+  return { placed: p, line: r.h.lines().find((l) => l.event === "spawn" && l.taskId === name) as Record<string, any> };
+}
+
+test("stage 2", async () => {
+  // E12 medium, E13 16k, E18 lean: all three on the spawn line, sorted; the child runs at medium
+  const a = await spawnPkg(await stage2({ E12: { enabled: true, weights: [0, 1] }, E13: { enabled: true, weights: [0, 1, 0] }, E18: { enabled: true, weights: [0, 1] } }), "c1");
+  assert.equal(a.placed.thinkingLevel, "medium");
+  assert.deepEqual(a.line.arms, ["E12=medium", "E13=16k", "E18=lean"]);
+  // E12 xhigh with E13 enabled: E13 has no draw for this child, so no line of it carries E13
+  const rb = await stage2({ E12: { enabled: true, weights: [1, 0] }, E13: { enabled: true, weights: [0, 1, 0] } });
+  const b = await spawnPkg(rb, "c2");
+  assert.equal(b.placed.thinkingLevel, "xhigh");
+  assert.deepEqual(b.line.arms, ["E12=xhigh"]);
+  for (const l of rb.h.lines()) assert.deepEqual((l.arms ?? []).filter((x: string) => x.startsWith("E13=")), [], JSON.stringify(l));
+  // E13 enabled while E12 is off: the child is xhigh and E13 is not drawn
+  const c = await spawnPkg(await stage2({ E13: { enabled: true } }), "c3");
+  assert.equal(c.placed.thinkingLevel, "xhigh");
+  assert.deepEqual(c.line.arms ?? [], []);
+  // over seeds (the draw is the child's, its hash differs): E13 is on the line iff E12 is medium, and both E12 levels occur
+  const seen = new Set<string>();
+  for (let i = 0; i < 12; i++) {
+    const d = await spawnPkg(await stage2({ E12: { enabled: true }, E13: { enabled: true } }, `seed-${i}`), "k");
+    const arms = d.line.arms as string[], e12 = arms.find((x) => x.startsWith("E12="))!;
+    seen.add(e12);
+    assert.equal(arms.some((x) => x.startsWith("E13=")), e12 === "E12=medium", JSON.stringify(arms));
+  }
+  assert.deepEqual([...seen].sort(), ["E12=medium", "E12=xhigh"]);
+  // without the settings: no child arm, the defaults (xhigh)
+  const off = await spawnPkg(await stage2({}), "c4");
+  assert.equal(off.placed.thinkingLevel, "xhigh");
+  assert.deepEqual(off.line.arms ?? [], []);
 });
