@@ -71,10 +71,11 @@ test("CON-11", async () => {
     const m = await s.call("request_merge", { branch: started.details.branch });
     assert.equal(m.details.status, "merged", `${k}: ${m.content[0]!.text}`);
   }
-  const reviews = s.h.lines().filter((l) => l.event === "review");
+  const reviews = s.h.lines().filter((l) => l.event === "review" && l.role === "merge"); // the gate reviews (spot-checks aside)
   assert.equal(reviews.length, 16, "every review ticket issued");
   assert.deepEqual(reviews.filter((l) => l.fallback !== undefined), [], "no fallback: budget");
-  assert.equal(s.h.a.apiSpawns.length, 16);
+  assert.equal(s.h.a.apiSpawns.filter((x) => x.args.name.startsWith("ovs-merge")).length, 16);
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "review" && l.fallback !== undefined), []);
   assert.deepEqual(s.h.router.budget, { opusUsed: 0, steerUsed: 0 }, "nothing charged to the session's Opus budget");
 });
 

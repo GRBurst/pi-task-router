@@ -5,7 +5,7 @@
 // result through unchanged.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { ApiEvent, ChildTool, SubagentsApiV1 } from "../api.ts";
 import type { ForcePort } from "../forceinstall.ts";
 import type { createOutcomeLog } from "../log.ts";
@@ -47,6 +47,7 @@ import { correctedChild, createLadderDrive, handoffStep, LADDER_MESSAGE_TYPE, re
 import { correctiveStep } from "./corrective.ts";
 import { createContacts } from "./contacts.ts";
 import { createBreakers } from "./childtrips.ts";
+import { lastReport, spotCheck, spotInput, type SpotUnit } from "./spot.ts";
 import { api3Of } from "./api3.ts";
 import { STEER_RECORDS, STEER_TYPE, cmdOf, createSteer } from "./steer.ts";
 import type { Budget, Tickets } from "./overseer.ts";
@@ -156,6 +157,14 @@ export function installLocal(pi: Pi, d: LocalDeps) {
   const breakers = ladder && d.nodes && createBreakers({ strategy: d.nodes.strategy, level: () => api3Of(d.api()).level,
     limits: () => ({ ...d.settings.localFirst.breakers, uncached: d.settings.localFirst.context.uncachedBreakerTokens }),
     log: { hint: (taskId, trip, stage, n) => d.log.hint(taskId, trip, stage, n, d.sessionId()) }, enter: (x) => ladder.enter(x) });
+  // CON-8 (LF8.T16): spot-checks run in the background, after a merge or an ungated child's end (`spotting`: those in flight)
+  const spotting = new Set<Promise<unknown>>();
+  const spotPorts = nodes && contacts && { overseer, contacts, share: () => d.settings.localFirst.spotCheckShare, now: d.now };
+  const spot = spotPorts && ((u: SpotUnit): void => {
+    const run = spotCheck(spotPorts, u).catch(() => undefined);
+    spotting.add(run);
+    void run.finally(() => spotting.delete(run));
+  });
   /** CLS-2 (LF6.T7 obligation 4): the policy file's reader, over the runner `createGit` is built on. */
   const policy = d.policyGit ?? policyGit(runner);
   const branches = createBranchStore((type, data) => pi.appendEntry?.(type, data));
@@ -280,6 +289,19 @@ export function installLocal(pi: Pi, d: LocalDeps) {
       if (e.type === "kill") breakers?.forget(e.name);
       else void breakers?.observe(e, node).catch(() => undefined);
     },
+    /** CON-8 (ii), D90 (LF8.T16): an ungated child of a local-first session ended; its last report to the main (as the main's
+     *  session holds it, X44) is a spot unit; a child that never reported is not. Total. */
+    ungatedEnded(name: string, x: { kind: string; cwd: string; brief: string }): void {
+      try {
+        if (!spot || !nodes?.localFirst()) return;
+        const report = lastReport(mainCtx?.sessionManager?.getBranch?.() ?? [], name);
+        if (report === undefined) return;
+        spot({ sample: "ungated", unit: name, of: name, cwd: isAbsolute(x.cwd) ? x.cwd : base ?? process.cwd(),
+          input: async () => spotInput.ungated(name, x.kind, x.brief, report) });
+      } catch { /* the spot-check is an instrument: it never fails the event */ }
+    },
+    /** The spot-checks in flight (a test seam). */
+    spots: async (): Promise<void> => { while (spotting.size) await Promise.all([...spotting]); },
     packageTurn(child: string, node: string): void { if (on("hints")) childSizes?.turn(child, node); },
     /** The git guard for a session in `cwd` (design §3.4.5) while the merge gate is on, else undefined: a routed child's. */
     /** Spawns the fixer (design §3.4.4). */
@@ -361,7 +383,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
       register(requestMergeTool((signal, input) => ({ git, run: d.run ?? runCheck, overseer, branches, approvals, settings: s,
         append: appendRef, tmp: redTmp, fixer: handle.fixer, log: gateLog.merge, policy, ...gated(input),
         exclusive, fixerGone, now: d.now, ...(d.nodes && { nodes: d.nodes }), ...(ladder && { ladder: (x: LadderEntry) => ladder.enter(x) }),
-        ...(breakers && { verify: breakers.verify }),
+        ...(breakers && { verify: breakers.verify }), ...(spot && { spot }),
         ...(signal && { signal }) }), () => ready), gateOn);
     }
     // plan_request and amend_plan (design §3.5.2, §3.5.4) while plans are active (D40); submit_plan is the plan author's child tool.

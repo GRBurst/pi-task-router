@@ -287,7 +287,7 @@ factors with `enabled` by settings.
 | `lf-breakers` | diff-apply counts non-consecutive failures | CON-5 | [x] |
 | `lf-corrective` | the payload carries the full transcript | CON-6 (payload shape) | [x] |
 | `lf-ladder-shell` | steer spawned with E11 ≠ steer | CON-10 | [x] |
-| `lf-spotcheck` | the spot verdict gates the merge | CON-8 | [ ] |
+| `lf-spotcheck` | the spot verdict gates the merge | CON-8 | [x] |
 | `lf-batching` | an elevated leaf batched | CON-9 | [ ] |
 | `lf-quota` / `-shell` | the notice repeats per session | Q-2 | [ ] |
 | `lf-facts` | the member copy wins over the registry | LOC-1 | [x] |
@@ -1421,7 +1421,7 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   unit's sampling does not move with the experiments' seed; the kinds draw independently; a larger share keeps every unit a
   smaller one sampled. `draw` reaches `core/local/` through a re-export in `local-first.ts` (NR-6). Red: the module was missing.
 
-#### LF8.T16 Spot-check tickets (CON-8 b) `[ ] todo`
+#### LF8.T16 Spot-check tickets (CON-8 b) `[x] done`
 - Files: `core/local/spot.ts`, `core/local/merge.ts`; test `lf-spotcheck` "CON-8".
 - RED: a sampled inert merge, a sampled ungated output and a sampled gate review → one bounded Opus ticket each after the merge, `review` line `role: "spot"`, `sample`, `of`; a `revise` never reverts or blocks; cloud-first keeps `core/spotcheck.ts` (`spotcheck` green).
 - Review lf56 m4 (tracked here): REV-10's audit sample of inert merges is this task's. Since LF6.T11 an inert merge has no
@@ -1432,6 +1432,22 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   session received it (the `[message from <child>]` entry; X44 verifies that shape first); a child that ends
   without a report is not sampled. The `review` line: `sample: inert | ungated | shadow` (spec §2.4), `of` =
   the merge's branch, the child's name or the shadowed review id.
+- As built: X44 verified in the actor (`agent-message.ts`, `index.ts`): a child's message to the main reaches the main's session
+  as `session.sendCustomMessage`, entry `{type: "custom_message", customType: "agent-message", content: "[message from <child>]: …",
+  details: {parts: [{from, content}]}}`; readable, so R25 did not materialise. `spot.ts`: `spotCheck(ports, unit)` draws
+  (`spotDue`), reads the unit's input only when sampled, runs role `spot` (now a `RunRole`, `PROMPT.spot`) on the chosen Opus
+  reviewer (`localFirst.reviewers.opus`, fresh, `binding: false`, outside the session cap), `review` line `sample`, `of`, and a
+  node-bound unit is a counted `spot` contact (CON-2). Inputs (`spotInput`): inert = a head line and the merged diff
+  target..commit; shadow = a head line and the gate review's own input; ungated = the brief (the spawn's message) and the report;
+  each artifact cut at `SPOT_CHARS` (60 000). Units: inert `<branch>@<commit>`, shadow the review id, ungated the child's name.
+- As built: `merge.ts` records the unit (`seen.spot`) and `requestMerge` offers it through `MergePorts.spot` after the merge line,
+  only for `merged`; install runs it in the background (`handle.spots()` awaits those in flight). The shadow covers a review this
+  call ran and merged on (an advisory revise included), not a reused approval. Ungated: `ChildBase.ungated = {brief}` when the
+  placement's `meta.ungated`; the shell's `kill` of such a child calls `ungatedEnded`, which takes the child's last message part
+  in the main's branch (`lastReport`); none → not sampled.
+- decision (lf8 T16): an ungated child "ends" at its `kill` (the actor's only end of a child; an idle child that is never killed
+  is not sampled); the spot verdict reaches only the log and the review entry, never the main (it measures). Plant: the spot
+  offered before the merge (red on "the spot-check after the merge").
 
 #### LF8.T17 Batch selection (CON-9 a) `[ ] todo`
 - Files: `core/local/batch.ts` (new); test `lf-batching` (new) "select".

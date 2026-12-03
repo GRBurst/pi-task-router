@@ -16,7 +16,7 @@ export const ROLES = ["merge", "plan-author", "delta", "plan-review", "steer", "
 export type Role = (typeof ROLES)[number];
 /** The roles a ticket runs with a prompt here; `spot`, `fit` and `integration` (LF6.T7) are logged roles of later local-first
  *  stages, which add their prompts (`corrective`: LF8.T10). */
-export type RunRole = Exclude<Role, "spot" | "fit" | "integration">;
+export type RunRole = Exclude<Role, "fit" | "integration">;
 export type TicketRole = Role | "fixer";
 export type Ticket = { role: TicketRole; reviewId: string; member: string; model: string; effort: ThinkingLevel; cwd: string;
   tools?: string[]; childTools: ChildTool[]; toolGuard?: Guard; briefAppend?: string;
@@ -133,6 +133,7 @@ export const PROMPT: Record<RunRole, string> = {
   merge: `${AUDITOR}\nReview the branch below for merging into the main branch. A finding is blocking when the branch must not merge without its fix.\n${start("submit_verdict")}`,
   delta: `${AUDITOR}\nReview the plan amendment below against its trigger and evidence. A finding is blocking when the amendment must not be applied as proposed.\n${start("submit_verdict")}`,
   "plan-review": `${AUDITOR}\nReview the whole plan below with the amendment applied. A finding is blocking when work must not continue on this plan.\n${start("submit_verdict")}`,
+  spot: `${AUDITOR}\nA spot-check: an independent review of work the router already accepted (it measures how often that holds). A finding is blocking when the work as accepted is wrong.\n${start("submit_verdict")}`,
   steer: `${AUDITOR}\nA local model is stuck; the call records below show how. Name the cause and what to do next. Mark a finding blocking only when the current approach cannot work.\n${start("submit_verdict")}`,
   corrective: `A local model could not finish one package of a task tree: its children failed the check or tripped a breaker, and
 a split did not help. Read the goal, the check, the failures and the focal diff below (and the worktree's files by their absolute paths),

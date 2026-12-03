@@ -29,6 +29,7 @@ import { isSplitFile } from "./split.ts";
 import { createContacts, type ContactRecord } from "./contacts.ts";
 import { linesOf, withoutSplits } from "./size.ts";
 import { cutBytes, fileHunks, overCapInput } from "./overcap.ts";
+import { spotInput, type SpotUnit } from "./spot.ts";
 
 export const REASONS = ["main-branch", "dirty", "behind", "fixer-running", "abandoned", "blocked", "size", "scope",
   "check", "main-dirty", "plan-changed", "no-worktree", "review-unavailable", "aborted", "git"] as const;
@@ -185,6 +186,8 @@ export type FixerPort = (x: { worktree: string; reviewId: string; brief: string;
   Promise<{ ok: true; name: string } | { ok: false; reason: string }>;
 
 export type OverseerPort = Pick<ReturnType<typeof createOverseer>, "run" | "ready">;
+/** CON-8 (LF8.T16): a merged local-first unit offered to the spot-check (it draws, runs in the background, never gates). */
+export type SpotPort = (u: SpotUnit) => void;
 export type MergePorts = {
   git: Git; run: Runner; overseer: OverseerPort; branches: BranchStore; approvals: Approvals; settings: RouterSettings;
   /** `pi.appendEntry` (design §3.0.2). */
@@ -215,6 +218,8 @@ export type MergePorts = {
   now?(): number;
   /** CON-5 (LF8.T7): a red check run of a local-first node counts toward its `verify` breaker; the ladder's detail when it trips. */
   verify?(node: string, failure: string): Promise<string | undefined>;
+  /** CON-8 (LF8.T16): after a local-first node's merge, an inert one (no review) or its gate review is offered to the spot-check. */
+  spot?: SpotPort;
 };
 /** What the ladder is entered with (CON-4): the node, why (a breaker's `trip`), and the failure the next step works from. */
 export type LadderEntry = { node: string; reason: LadderReason; failure: string; reviewId?: string; commit?: string; trip?: BreakerTrip };
@@ -232,7 +237,7 @@ export async function targetOf(git: Pick<Git, "sha">, repo: string, tree: Tree |
 }
 /** What the pipeline learned before it returned, for the `merge` line. */
 type Seen = { branch?: string; nLines?: number; nFiles?: number; base?: string; target?: string; repo?: string; repoId?: string }
-  & Pick<MergeInput, "class" | "classBy" | "tier" | "actualTier" | "node">;
+  & Pick<MergeInput, "class" | "classBy" | "tier" | "actualTier" | "node"> & { spot?: SpotUnit };
 /** A repository's id on the merge line (LOG-1): its root commit's first 12 hex, asked once per git port and repository. */
 const roots = new WeakMap<Git, Map<string, string>>();
 async function repoIdOf(git: Git, repo: string): Promise<string | undefined> {
@@ -289,6 +294,8 @@ export async function requestMerge(p: MergePorts, input: Input, cwd: string): Pr
       base: seen.base, target: seen.target, repo: seen.repo, repoId: seen.repoId,
       class: seen.class, classBy: seen.classBy, tier: seen.tier, actualTier: seen.actualTier, node: seen.node });
   } catch { /* the line is best effort */ }
+  // CON-8 (LF8.T16): the spot unit of a merge, offered once its merge line is written
+  if (r.status === "merged" && seen.spot) try { p.spot?.(seen.spot); } catch { /* an instrument: never the merge's failure */ }
   return r;
 }
 async function attempt(p: MergePorts, input: Input, cwd: string, seen: Seen): Promise<MergeResult> {
@@ -537,6 +544,7 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   // review lf56 m6: local-first reuses an approval only from a reviewer at least as strong as the current choice
   let reviewId = p.approvals.find(key, choice && strength(choice.reviewer, choice.binding));
   // REV-10 (LF6.T11): an inert change (every file inert, a configured extra check passed) merges without a review
+  let shadowed: { reviewId: string; input: string; paths: string[] } | undefined; // CON-8 (iii): the review this call ran
   if (reviewId === undefined && choice?.reviewer !== "none") {
     // ── 8 review: the merge overseer in the main checkout, the worktree by its absolute path (LD14) ──
     // review lf56 m7: local-first budgets the diff from its own numstat (every file, the split files too), so it is never cut
@@ -623,6 +631,7 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     }
     if (out.ok) {
       reviewId = out.reviewId;
+      shadowed = { reviewId, input: text, paths };
       p.approvals.add(key, reviewId, choice && { reviewer: choice.reviewer, binding: choice.binding }); // never "none" here
     }
   }
@@ -643,6 +652,19 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   if (p.nodes && node && p.nodes.tree.apply({ op: "state", node: node.id, state: "merged" }) === undefined) {
     const now = nodeOf(p.nodes.tree.tree(), node.id);
     if (now) p.nodes.log.node(nodeLine(now, p.nodes.strategy.sessionTier(p.nodes.arms())));
+  }
+  // CON-8 (LF8.T16): after the merge, never before it nor in its way: an inert merge (no review) or this call's gate review is a
+  // spot unit (its draw decides), offered after the merge line (`requestMerge`); the reviewer reads the main checkout
+  if (lf && p.spot && counted) {
+    const at = { cwd: p.branches.facts.mainCheckout.get(repo) ?? repo, node: { id: self!.id, ...counted }, ...(line && { line }), commit, branch };
+    if (shadowed) {
+      const sh = shadowed;
+      seen.spot = ({ ...at, sample: "shadow", unit: sh.reviewId, of: sh.reviewId, targets: new Set(sh.paths), input: async () => spotInput.shadow(sh.reviewId, sh.input) });
+    } else if (reviewId === undefined && choice?.reviewer === "none") {
+      const from = target.sha;
+      seen.spot = ({ ...at, sample: "inert", unit: `${branch}@${commit}`, of: branch, targets: new Set(st.map((f) => f.path)),
+        input: async () => spotInput.inert(branch, target.name, commit, await git.diff(repo, from, commit, Number.MAX_SAFE_INTEGER)) });
+    }
   }
   // A branch the router made becomes `merged` and is cleaned up; one made by hand (D40, with or without a hand-made record of its
   // rejections) is left as it is (review F8).

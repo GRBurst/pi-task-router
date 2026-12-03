@@ -46,6 +46,8 @@ export type ChildBase = {
   arms?: string[];
   /** E0 v2 (D103): the card files' estimate (`verifyT0`'s `tokens`, rounded), for the spawn line. */
   estTokens?: number;
+  /** CON-8 (ii), D90 (LF8.T16): a child placed local by its kind (`meta.ungated`) and its brief, a spot unit when it ends. */
+  ungated?: { brief: string };
 };
 /** `member`/`model`: the member it runs on (its slot, counter, window); `route`: that member's log label; `reservedUntil`: its
  *  slot is held until then, listed or not (mi11); `failover`: the leg's candidate names, the targets of a move (spec §4.8);
@@ -352,6 +354,7 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
       ...(v.unresolved ? { unresolved: true as const } : {}), ...(sp.value.esc ? { esc: sp.value.esc } : {}),
       ...(e0Arm ? { arms: [`E0b=${e0Arm}`] } : {}),
       estTokens,
+      ...(place?.meta.ungated === true && { ungated: { brief: args.message } }),
     };
     // Local mode (design §3.1.3, plan D19): the child's tripwires observe every call first and never block; then the local guards
     // (git §3.4.5 while the merge gate is on, plan §3.5.6 while plans are, in the child's own cwd), then toolsFor's guard; with neither, toolsFor's result stays.
