@@ -1710,6 +1710,36 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   E14b arm is the one-line swap `uncached: d.nodes.strategy.context(d.nodes.arms()).uncached`, with a RED in `lf-context` (a session with
   `E14b = 32k`: a child `usage` of 33k trips, of 31k does not).
 
+- **rv-lf12 fixes** (review ACCEPT, no Major; owner: red first, one commit per finding):
+  - M1 (T7, supersedes "no running-child lookup" above): the boundary is raised only when no listed agent is `running` with a placement
+    `policyMeta.node` that is an `active` node (siblings run in parallel; a fold would queue their requests behind a re-prefill).
+    Test `lf-context` "a merge while a sibling package's child is working" (`pkg-rig` `second`: a sibling package `auth.list`).
+  - M2 (T3): `withBudget` leaves 1024 tokens of `max_tokens ?? max_completion_tokens` for the answer like pi's
+    `clampThinkingBudgetToAnswerRoom` (no field when nothing is left).
+  - M3 (T8): `core/local/uncachedhint.ts` (pure): one hint per stretch (a request below E14b re-arms), none for the session's first
+    request (`session_start` resets), a request whose prompt (`input + cacheRead + cacheWrite`) is smaller than the last one's (a fold) or
+    the first local request after one on another model. The text ends "fold only where the router names the point" (consistent with
+    `context-fold`). Consumers: PE-3 (no new key or value; the `uncached` hint line is rarer).
+  - M4 (T3): a medium child whose E13 budget did not go out has one `hint` line per child, trip `budget-unsupported` (taskId the child,
+    stage `hint`, count 1): an unsupported or unverified server, no room for an answer under it, or no request hook at API 2 (at the
+    spawn). decision (lf12, the smallest way: a value of an existing event): `TRIPS` is appended; Consumers: PE-3 (log-contract renders
+    `TRIPS`; the `hint` template covers it); `docs/outcome-log.md` lists it. `createServing` does not keep a read with no answer (status 0:
+    the next request reads again); the note is `BUDGET_UNVERIFIED` ("could not verify") when the build was not read, else
+    `BUDGET_UNSUPPORTED`; each once per session.
+  - M5: `NodeDeps.childArms` is required (typecheck-task-router was red on the two rigs that omit it).
+  - M6: `nodeEffort` (`core/local/package.ts`): a node's stored `medium` stands only while E12 still draws `medium` for it (`LocalFirstView.childArms`);
+    a node saved before LF12 (`medium` was dead data) runs xhigh with E12 off; a ladder-raised node (xhigh) stays xhigh. The rule is
+    applied at the placement, not at the tree replay: the arm snapshot is restored after the tree.
+  - M7: a boundary at exactly the soft value is spent at that reading.
+  - Nits: N2 (outcome-log: what `count` is for the new trips), N3 (the `message_end` hook registers for `d.nodes?.localFirst()`), N5
+    (`ContextBase` from the settings type), N8 (`childSoftText`: a package child is told to wrap up, not to hand off with a task card) done.
+    N4 recorded: in the legacy local mode `kLabel` renders a `hints.contextSoftTokens` that is a whole multiple of 1024 in KiB (65536 →
+    "64k", was "66k"; X37). N6 rejected: E13 is bound to the node's E12 draw (`child(arms).budget` exists only within `medium`), so a forced
+    `medium` spawn gets what the unforced child of that draw would; a `budget` on the node would need a Node field and a tree op (hot files).
+    N7 rejected: the `/props` read is bounded (5 s) and kept once answered; a server too slow to answer is the one the stream belongs to.
+    N1 open (owner: X36 "llama.cpp's field once the server is verified as llama.cpp", ignoring the compat value, or pi's alias
+    `compat.supportsThinkingTokenBudget` → `thinking_token_budget`).
+
 #### LF12.T10 Local-first leaves the experimental gate (PRO-9 b, D81) `[ ] todo`
 - Files: `core/settings.ts`, `core/profile.ts`; test `lf-settings` "PRO-9", `lf-profile` "PRO-9".
 - Depends: LF8, LF10, LF11 complete (the ladder, the local queue, the merge queue).
