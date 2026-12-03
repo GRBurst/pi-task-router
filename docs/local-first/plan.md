@@ -1756,6 +1756,7 @@ stays cloud-only. In R3, after R3A, before LF15. Factors stay OFF; E0 v1 stays f
 #### LF20.T10 Arm-invariance property (MEAS-9) `[x] done`
 - Files: test `lf-e0v2` only (guard; plant §11).
 - RED (planted) → GREEN: ∀ 300 cards × {up, down, blocked} × {none, force, explicit}: `{planned, localUp, triggered, estTokens, kind, importance, ability}` equal at s = 0 and 1; lines of non-triggered spawns without a cloud-only ancestor equal.
+- As built (review I2): a second case, "MEAS-9 randomized legs", runs with `randomize` on and every fifth card a re-spawn: the router's rng stream and every line outside a cloud-only chain are equal at s = 0 and 1 (D97); its fresh-rng plant seen red.
 - As built: "blocked" is a `dailyCap: 0` local member (`memberState`'s `up` treats blocked and capped alike; the `blocks` map is not reachable from the harness). 300 cards × 3 × 3 at s = 0 and 1: 73 triggered, 2 082 untriggered lines compared whole (but `arms`), 545 explicit spawns refused alike in both arms.
 
 #### LF20.T11 Docs `[x] done`

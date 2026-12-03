@@ -689,3 +689,33 @@ test("MEAS-9 arm-invariance: planned, localUp, triggered, estTokens, kind, impor
   // (an explicit model below the card's level is refused in both arms alike: about half of the explicit spawns)
   assert.ok(triggered > 50 && compared > 1500, `triggered ${triggered}, compared ${compared}, rejected ${rejected}`);
 });
+
+// LF20 review I2 (D97): with randomized legs (`randomize` on), the cloud-only arm's plans replay the as-used plan's draws, so the
+// router's random stream and every line outside a cloud-only chain are the same at s = 0 and s = 1 (re-spawns included). The
+// reviewer's case: seen red against a fresh-rng plant (the run plan drawing from `base.rng` instead of replaying).
+test("MEAS-9 randomized legs: the router's rng stream and untriggered lines are arm-invariant (D97)", async () => {
+  const cards = rootCards(300, 4242);
+  const run = async (s: number) => {
+    const r = seeded(99); let calls = 0;
+    const rng = () => { calls++; return r(1_000_000) / 1_000_000; };
+    const b = v2("s-rz", s, { randomize: { enabled: true, share: 0.5 } }, { extra: { rng } });
+    const lines: (Record<string, any> | undefined)[] = [];
+    for (const [i, c] of cards.entries()) {
+      const t = i % 5 === 4 ? card({ ...c, attemptOf: `p${i - 1}` }) : c; // every fifth a re-spawn
+      lines.push((await place(b, `p${i}`, t)).line);
+      b.h.clock.t += 61_000;
+    }
+    return { lines, calls };
+  };
+  const [z, o] = [await run(0), await run(1)];
+  assert.equal(o.calls, z.calls, "the router's rng stream");
+  let cmp = 0, trig = 0; const cloud = new Set<number>();
+  for (let i = 0; i < cards.length; i++) {
+    const a = z.lines[i], b = o.lines[i]; if (!a || !b) continue;
+    if (b.arms?.includes("E0b=cloud-only")) { trig++; cloud.add(i); continue; }
+    if (i % 5 === 4 && cloud.has(i - 1)) continue; // a cloud-only ancestor
+    const { arms: _x, ...ra } = a, { arms: _y, ...rb } = b;
+    assert.deepEqual(rb, ra, `p${i}`); cmp++;
+  }
+  assert.ok(trig > 20 && cmp > 150, `${trig} ${cmp}`);
+});
