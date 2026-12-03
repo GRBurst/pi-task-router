@@ -44,8 +44,9 @@ export const errorReply = (reason: string): ToolReply => ({ content: [{ type: "t
  *  the strategy (D60, the composition the shell built) and the session's arms (S33). */
 export type NodeDeps = { tree: TreeStore; localFirst(): boolean; caps(): Caps; strategy: Strategy; arms(): Arms;
   /** LF12.T1 (LOC-2): the arms of the package child of node `node` (E12, E13, E18: the factors whose unit is a child), as drawn from
-   *  the session's snapshot; absent = none (a rig without them: every child at xhigh). */
-  childArms?(node: string): Arms;
+   *  the session's snapshot. Required (rv-lf12 M5, like `reviewArms`): a composition that forgot it would silently run every child at
+   *  xhigh and draw no E12, so it fails to typecheck; a rig without those factors passes `() => ({})`. */
+  childArms(node: string): Arms;
   /** The arms of one review (LF14.T1, S33): the enabled factors whose unit is a review (E3) at their drawn level, for `unit`, the
    *  reviewing node's id and the reviewed commit (`<node>:<commit>`: a parent's review of its last child's commit is another
    *  review). Required (review lf14 L4): a composition that forgot it would silently run no E3 (the m9 bug class), so it fails to
@@ -114,7 +115,7 @@ export async function startNode(d: StartDeps, n: NodeDeps, input: unknown, cwd: 
   if (!nodeOf(tree, id)) {
     const node: Node = { id, ...(parent && { parent: parent.id }), depth: parent ? parent.depth + 1 : 0, kind: estimate.kind === "plan" ? "plan" : "leaf",
       branch: res.value.branch, worktree: res.value.worktree, base: res.value.base, profile: "local-first", estimate, state: "active",
-      started: [], merged: [], contacts: {}, ladder: [], effort: n.strategy.child(n.childArms?.(id) ?? {}).effort };
+      started: [], merged: [], contacts: {}, ladder: [], effort: n.strategy.child(n.childArms(id)).effort };
     n.tree.apply({ op: "add", node });
     n.log.node(nodeLine(node, n.strategy.sessionTier(n.arms())));
   }
