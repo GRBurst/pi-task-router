@@ -86,12 +86,14 @@ export type Git = {
    *  Optional: without it a merge line has no `repoId`. */
   rootCommit?(repo: string): Promise<string | undefined>;
   // ── the merge queue (local-first MQ-2, MQ-3) ──
-  /** `git rebase onto` in the worktree `dir`: its branch's own commits replayed on `onto`. A failure leaves the rebase stopped;
-   *  `conflicts` = the unmerged paths ([] for another failure); the caller aborts it (`rebaseAbort`). Optional: without it a
-   *  node behind its target is refused (`behind`). */
-  rebase?(dir: string, onto: string): Promise<{ ok: true } | { ok: false; err: string; conflicts: string[] }>;
-  /** `git rebase --abort` in `dir`. */
-  rebaseAbort?(dir: string): Promise<Res>;
+  /** The rebase, one optional pair (rv-lf11 M1: a port that rebases also aborts). `run`: `git rebase onto` in the worktree `dir`, its
+   *  branch's own commits replayed on `onto`; a failure leaves the rebase stopped, `conflicts` = the unmerged paths ([] for another
+   *  failure), and the caller aborts it (`abort`: `git rebase --abort` in `dir`). Absent: a node behind its target is refused
+   *  (`behind`). */
+  rebase?: {
+    run(dir: string, onto: string): Promise<{ ok: true } | { ok: false; err: string; conflicts: string[] }>;
+    abort(dir: string): Promise<Res>;
+  };
 };
 /** A command that either gave its stdout or failed with the tail of its stderr (2048 characters). */
 export type Res = { ok: true; out: string } | { ok: false; err: string };
@@ -178,13 +180,15 @@ export function createGit(run: GitRun): Git {
     async worktreeAddDetached(repo, dir, commit) { return res(await run(["worktree", "add", "-q", "--detach", dir, commit], repo, ADD_MS)); },
     async ffMerge(dir, commit) { return res(await run(["merge", "--ff-only", "-q", commit], dir, ADD_MS)); },
     async updateRef(repo, ref, next, prev) { return res(await run(["update-ref", ref, next, prev], repo, SHORT_MS)); },
-    async rebase(dir, onto) {
-      const r = await run(["rebase", "-q", onto], dir, ADD_MS);
-      if (r.exit === 0) return { ok: true };
-      const u = await run(["diff", "--name-only", "--diff-filter=U", "-z"], dir, SHORT_MS), why = res(r);
-      return { ok: false, err: why.ok ? "" : why.err, conflicts: u.exit === 0 ? u.out.split("\0").filter((p) => p !== "") : [] };
+    rebase: {
+      async run(dir, onto) {
+        const r = await run(["rebase", "-q", onto], dir, ADD_MS);
+        if (r.exit === 0) return { ok: true };
+        const u = await run(["diff", "--name-only", "--diff-filter=U", "-z"], dir, SHORT_MS), why = res(r);
+        return { ok: false, err: why.ok ? "" : why.err, conflicts: u.exit === 0 ? u.out.split("\0").filter((p) => p !== "") : [] };
+      },
+      async abort(dir) { return res(await run(["rebase", "--abort"], dir, ADD_MS)); },
     },
-    async rebaseAbort(dir) { return res(await run(["rebase", "--abort"], dir, ADD_MS)); },
     async push(repo, remote, branch) { return res(await run(["push", "-q", remote, branch], repo, ADD_MS)); },
     async grepWord(repo, word, files) {
       if (!files.length) return [];

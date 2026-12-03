@@ -1867,6 +1867,11 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   there for a node behind its parent; "Contacts" names the integration review and the fit check. `docs/outcome-log.md`'s
   `ladder` row says what `check`, `conflict` and `fit` mean now.
 
+#### LF11 review rv-lf11 (ACCEPT; the minors fixed before the merge)
+- M1: `Git.rebase` is one optional pair `{run, abort}`; an abort that fails is a `git` error (no new reason) naming the
+  worktree, the conflicts and the abort's error, and asking for `git rebase --abort` there; no MQ-3 fix is spawned on it. Test
+  `lf-mqueue-git` "MQ-2: a failed rebase --abort is a git error naming the worktree".
+
 ### LF12 — Thinking budget per request; context values (design §5.7; gaps 19, 20)
 
 #### LF12.T1 Child effort (LOC-2) `[x] done`

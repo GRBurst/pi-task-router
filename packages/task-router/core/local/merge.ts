@@ -542,9 +542,14 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   // approval is keyed by both). A conflict is aborted and refused (`conflict`).
   let rebased = false;
   if (rebase) {
-    const rb = await git.rebase!(wt.dir, target.sha);
+    const rb = await git.rebase!.run(wt.dir, target.sha);
     if (!rb.ok) {
-      await git.rebaseAbort?.(wt.dir);
+      // rv-lf11 M1: an abort that fails leaves the worktree mid-rebase (HEAD detached): said so, no fix spawned on it
+      const ab = await git.rebase!.abort(wt.dir);
+      if (!ab.ok) {
+        return gitError(`rebasing ${branch} onto ${target.name} stopped${rb.conflicts.length ? ` with conflicts in ${rb.conflicts.join(", ")}` : ""} `
+          + `and its abort failed (${ab.err}): a rebase is in progress in ${wt.dir}; run \`git rebase --abort\` there, then request the merge again`, commit);
+      }
       if (!rb.conflicts.length) return gitError(`cannot rebase ${branch} onto ${target.name}: ${rb.err}`, commit);
       const no = refuse("conflict", { ...x, paths: rb.conflicts.join(", ") }, commit);
       if (self) seen.fix = { node: self.id, target: target.name, kind: "conflict", failure: no.detail }; // MQ-3

@@ -161,3 +161,22 @@ test("split files", async () => {
   assert.equal(x.reviews.length, before + 1, "no re-review after the approval");
   assert.deepEqual(files("main").filter((f) => f.includes("split/")), []);
 });
+
+// rv-lf11 M1: the rebase and its abort are one port; an abort that fails leaves the worktree mid-rebase, and the answer says so
+test("MQ-2: a failed rebase --abort is a git error naming the worktree", async () => {
+  const x = nodeRig();
+  const { root, child } = await x.shape();
+  x.r.commit("form.ts", "the parent\n", "the parent moves", root.worktree);
+  const real = x.ports.git.rebase!;
+  let aborts = 0;
+  x.ports.git = { ...x.ports.git, rebase: { run: real.run, abort: async () => { aborts++; return { ok: false, err: "index.lock exists" }; } } };
+  const r = await x.merge({ branch: child.branch });
+  assert.deepEqual([r.status, r.reason], ["error", "git"], r.detail);
+  assert.equal(aborts, 1);
+  assert.ok(r.detail.includes(child.worktree) && r.detail.includes("git rebase --abort") && r.detail.includes("index.lock exists"), r.detail);
+  assert.ok(!r.detail.includes("the rebase was aborted"), r.detail);
+  assert.equal(x.reviews.length, 0);
+  // the worktree is mid-rebase as reported; an abort there restores the branch
+  x.r.git(["rebase", "--abort"], child.worktree);
+  assert.equal(x.r.git(["status", "--porcelain"], child.worktree), "");
+});
