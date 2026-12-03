@@ -157,9 +157,9 @@ test("LOC-6 property over random interleavings: never two holders, FIFO, the aff
 type Placed = Extract<PolicyResult, { model: string }>;
 const QWEN = "llama/qwen3.8";
 const SONNET = "anthropic/claude-sonnet-5";
-function session(raw: Record<string, unknown> = {}) {
+function session(raw: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
   const h = harness({ apiExt: true, policyApi: 3, extra: { settings: parseSettings({ experiments: { cloudOnlyShare: 0 }, profile: "local-first",
-    localFirst: { experimental: true }, models: { "qwen-local": { slots: 4 } }, ...raw }, "0.4.0").settings, argv: ["--model"] } as never });
+    localFirst: { experimental: true }, models: { "qwen-local": { slots: 4 } }, ...raw }, "0.4.0").settings, argv: ["--model"], ...extra } as never });
   const c = { hasUI: true, ui: { notify: () => {}, setStatus: () => {} }, sessionManager: { getSessionId: () => "s-x", getBranch: () => [] } };
   h.f.fire("session_start", { reason: "startup" }, c);
   const scout = async (name: string) => accepted(await h.a.spawn({ name, task: card({ kind: "scout" }) } as never)) as Placed;
@@ -242,4 +242,93 @@ test("XR-3 a hold past hookTimeoutMs ends with timeout and the request proceeds"
   await tick();
   assert.equal((await s.h.a.request("c2", p2, {})).outcome, "sent");
   assert.equal(s.lq().length, 1);
+});
+
+// LF10.T5 (LOC-6 b, X45; plan S51): the main on a local model waits in pi's `before_provider_request` (pi awaits it) while another
+// session holds the stream; its assistant `message_end` ends its request. `ctx.signal` aborted (Esc) → it leaves, `aborted`;
+// without a signal its wait is bounded by `mainHoldSec`, then `timeout` and the request proceeds. A cloud main never waits. Here
+// the timers are manual: the shell's sleep resolves when the test moves the clock past its time.
+function manual() {
+  const due: { at: number; r: () => void }[] = [];
+  let s!: ReturnType<typeof session>;
+  const sleep = (ms: number) => new Promise<void>((r) => void due.push({ at: s.h.clock.t + ms, r }));
+  const advance = async (ms: number) => {
+    s.h.clock.t += ms;
+    for (const d of due.filter((x) => x.at <= s.h.clock.t)) { due.splice(due.indexOf(d), 1); d.r(); }
+    await tick();
+  };
+  s = session({}, { sleep });
+  return { ...s, advance };
+}
+const mainCtx = (model: string, signal?: AbortSignal) => {
+  const [provider, ...id] = model.split("/");
+  return { hasUI: true, ui: { notify: () => {}, setStatus: () => {} }, sessionManager: { getSessionId: () => "s-x" },
+    model: { provider, id: id.join("/") }, ...(signal ? { signal } : {}) };
+};
+/** The main's request: the handlers' results (pi awaits each), and whether they all settled. */
+const mainRequest = (s: ReturnType<typeof session>, ctx: unknown) => {
+  const rs = s.h.f.fire("before_provider_request", { type: "before_provider_request", payload: { m: 1 } }, ctx);
+  const st = { done: false, results: [] as unknown[] };
+  void Promise.all(rs).then((x) => { st.done = true; st.results = x; });
+  return st;
+};
+const OPUS = "anthropic/claude-opus-5-5";
+
+test("LOC-6 b the main on a local model waits behind a child until its end and the affinity", async () => {
+  const s = manual();
+  assert.ok(s.h.f.hookNames().includes("before_provider_request"), "a local-first session registers the main's hold");
+  const p1 = await s.scout("c1");
+  await s.h.a.request("c1", p1, {});
+  // a cloud main never waits
+  const cloud = mainRequest(s, mainCtx(OPUS, new AbortController().signal));
+  await tick();
+  assert.ok(cloud.done, "the cloud main passes");
+  assert.ok(cloud.results.every((x) => x === undefined), "the payload unchanged");
+  const m = mainRequest(s, mainCtx(QWEN, new AbortController().signal));
+  await s.advance(3000);
+  assert.equal(m.done, false, "the main waits while c1 holds");
+  s.h.a.usage("c1", "r1");
+  await s.advance(9999);
+  assert.equal(m.done, false, "c1 keeps the stream within its affinity");
+  await s.advance(1);
+  assert.ok(m.done, "granted at the affinity's end");
+  assert.ok(m.results.every((x) => x === undefined), "the payload unchanged");
+  assert.deepEqual(s.lq(), [line("main", "main", "child", 13_000, "granted")]);
+  // the main holds: c1 waits until the main's assistant message ends its request and the affinity passes
+  const w = s.h.a.request("c1", p1, {});
+  await tick();
+  assert.deepEqual(s.h.a.held(), ["r2"]);
+  s.h.f.fire("message_end", { message: { role: "user" } }, mainCtx(QWEN));
+  await s.advance(20_000);
+  assert.deepEqual(s.h.a.held(), ["r2"], "a user message ends nothing");
+  s.h.f.fire("message_end", { message: { role: "assistant" } }, mainCtx(QWEN));
+  await s.advance(10_000);
+  assert.equal((await w).outcome, "sent");
+  assert.deepEqual(s.lq().at(-1), line("c1", "child", "main", 30_000, "granted"));
+});
+
+test("LOC-6 b Esc while the main waits: it leaves (aborted); without a signal mainHoldSec bounds it (timeout)", async () => {
+  const s = manual();
+  const p1 = await s.scout("c1");
+  await s.h.a.request("c1", p1, {});
+  const esc = new AbortController(), m = mainRequest(s, mainCtx(QWEN, esc.signal));
+  await s.advance(700);
+  esc.abort();
+  await tick();
+  assert.ok(m.done, "Esc ends the wait");
+  assert.deepEqual(s.lq(), [line("main", "main", "child", 700, "aborted")]);
+  const bare = mainRequest(s, mainCtx(QWEN));
+  await s.advance(599_999);
+  assert.equal(bare.done, false);
+  await s.advance(1);
+  assert.ok(bare.done, "mainHoldSec (600 s) passed: the request proceeds");
+  assert.ok(bare.results.every((x) => x === undefined));
+  assert.deepEqual(s.lq().at(-1), line("main", "main", "child", 600_000, "timeout"));
+  // the main left the queue: c1's end and affinity free the stream; the main's next request is granted at once
+  s.h.a.usage("c1", "r1");
+  await s.advance(10_000);
+  const next = mainRequest(s, mainCtx(QWEN, new AbortController().signal));
+  await tick();
+  assert.ok(next.done);
+  assert.equal(s.lq().length, 2);
 });

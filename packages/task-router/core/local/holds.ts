@@ -23,6 +23,7 @@ export interface HoldsDeps {
 export type HoldResult = "held" | "aborted" | "timeout";
 type Wait = { readonly since: number; done(r: HoldResult): void };
 
+export type Holds = ReturnType<typeof createHolds>;
 export function createHolds(d: HoldsDeps) {
   let q: LQueue = EMPTY_LQUEUE;
   const waits = new Map<string, Wait[]>();
@@ -96,5 +97,27 @@ export function createHolds(d: HoldsDeps) {
       } else if (e.type === "kill" || e.type === "error") drop(e.name);
       else if (e.type === "pause") for (const n of e.names) drop(n);
     },
+  };
+}
+
+type OnPi = { on(name: string, h: (e: any, ctx: any) => unknown): void };
+/** LF10.T5 (LOC-6 b, X45): the main's requests. pi awaits `before_provider_request`, so the main on a local model waits there;
+ *  `ctx.signal` (Esc) ends the wait, and without a signal `boundMs` (`mainHoldSec`) does; the payload is never changed. Its
+ *  assistant `message_end` ends its request (`agent_end` too, a missed end's backstop; an end of a main that holds nothing is
+ *  ignored). Returns `attach`: it registers the handlers once (a cloud-first session has none until it turns local-first, PRO-7). */
+export function mainHold(pi: OnPi, h: Holds, o: { on(ctx: any): boolean; queued(model: string): boolean; boundMs(): number }): () => void {
+  let attached = false;
+  return () => {
+    if (attached) return;
+    attached = true;
+    pi.on("before_provider_request", async (_e, ctx) => {
+      const m = ctx?.model;
+      if (!o.on(ctx) || typeof m?.provider !== "string" || typeof m?.id !== "string" || !o.queued(`${m.provider}/${m.id}`)) return undefined;
+      const signal: AbortSignal | undefined = typeof ctx?.signal?.addEventListener === "function" ? ctx.signal : undefined;
+      await h.hold("main", signal, signal ? undefined : o.boundMs());
+      return undefined;
+    });
+    pi.on("message_end", (e) => { if (e?.message?.role === "assistant") h.end("main"); });
+    pi.on("agent_end", () => { h.end("main"); });
   };
 }

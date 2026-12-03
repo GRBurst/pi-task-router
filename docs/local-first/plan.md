@@ -1460,7 +1460,7 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   += `lqueue.waiter`, `lqueue.holder` (both `main | child | review`) and `lqueue.outcome`. Consumers: PE-3 (pi-economics'
   `log-contract` renders `EVENTS_V2`/`ENUMS_V2`; a `LINE` template for `lqueue` there).
 
-#### LF10.T5 The main in the queue (LOC-6 b) `[ ] todo`
+#### LF10.T5 The main in the queue (LOC-6 b) `[x] done`
 - Files: `core/shell.ts`; test `lf-lqueue` "main".
 - Depends: LF1.T0 (`pi-hooks` proved X33: pi awaits `before_provider_request` on the openai-completions
   transport) and X45 (whether the hook sees `ctx.signal`).
@@ -1468,6 +1468,12 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   Esc (`ctx.signal` aborted) while held → the waiter leaves, `outcome: "aborted"`; if X45 found no signal
   → the hold ends after `mainHoldSec` (600 s, fake clock) with `outcome: "timeout"` and the request proceeds.
 - GREEN: S51 for the main.
+- As built (after T6): `mainHold` (`core/local/holds.ts`) registers `before_provider_request`, `message_end` and `agent_end`
+  once, at the first local-first start or switch (PRO-7: a cloud-first default has none, `local-default`'s inventory). The main
+  waits when the session is local-first, it is no child, the queue is on and `ctx.model` is a local member's; `ctx.signal`
+  (X45) ends the wait (`aborted`, or `timeout` for a `"timeout"` reason); only without a signal does `mainHoldSec` bound it
+  (spec LOC-6). The handler returns `undefined` (the payload unchanged). Its assistant `message_end` (and `agent_end`) ends the
+  main's request; an end of a main that holds nothing is ignored by the pure queue. RED: lf-lqueue "LOC-6 b" with manual timers.
 
 #### LF10.T6 Children and qwen reviews in the queue (LOC-6 c) `[x] done`
 - Files: `core/local/package.ts`, `core/local/overseer.ts` (local-member tickets); test `lf-lqueue` "children".

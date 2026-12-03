@@ -33,7 +33,7 @@ import { createTreeStore } from "./local/treestore.ts";
 import { createChildTrips } from "./local/childtrips.ts";
 import { createTickets, hasSpawnApi, NO_SPAWN_API } from "./local/overseer.ts";
 import { api3Of, requestHooks, requireApi3 } from "./local/api3.ts";
-import { createHolds } from "./local/holds.ts";
+import { createHolds, mainHold } from "./local/holds.ts";
 import type { LocalDeps } from "./local/install.ts";
 import type { Trip } from "./local/tripwires.ts";
 import { byModel, enabled } from "./members.ts";
@@ -432,8 +432,11 @@ export function install(pi: PiLike, deps: Deps) {
   // local-first); the tools whose component the profile turns off leave the active set (pi cannot unregister a tool) and come
   // back with it. Nothing changes while the set stays (the legacy local mode, a cloud-first session).
   let idle: string[] = [];
+  const attachMainHold = mainHold(pi, holds, { on: (ctx) => profile.current() === "local-first" && !isChild(ctx),
+    queued: (model) => lqs.enabled && byModel(settings.models, model)?.route === "local", boundMs: () => lqs.mainHoldSec * 1000 });
   const ensureLocalTools = (): void => {
     if (profile.current() !== "cloud-first") lm.attach();
+    if (profile.current() === "local-first") attachMainHold(); // LOC-6 b (LF10.T5)
     const ts = lm.tools(), out = ts.filter((t) => !t.on).map((t) => t.name);
     if (out.join() === idle.join()) return;
     idle = out;
