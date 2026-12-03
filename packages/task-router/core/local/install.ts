@@ -14,12 +14,12 @@ import { BRANCH_TYPE, createBranchStore } from "./branches.ts";
 import type { BranchRecord } from "./branches.ts";
 import { startBranchTool } from "./branchtool.ts";
 import { closeInterrupted, policyClass, setLiveSplit, SPLIT_MESSAGE_TYPE, splitTool, submitSplitTool } from "./splittool.ts";
-import { nodeOf, nodeOfBranch, openIn, openParents } from "./tree.ts";
+import { contractOf, nodeOf, nodeOfBranch, openIn, openParents } from "./tree.ts";
 import type { Node } from "./tree.ts";
 import type { NodeDeps, RouterTool } from "./branchtool.ts";
 import { createGit, gitRunner } from "./git.ts";
 import { type PolicyGit, policyGit } from "./policyfile.ts";
-import type { Git } from "./git.ts";
+import type { Git, Stat } from "./git.ts";
 import { block, createHintEngine, foldText, mainSoftText, uncachedText } from "./hints.ts";
 import { byModel } from "../members.ts";
 import { contextFold, EMPTY_FOLD } from "./foldhint.ts";
@@ -45,6 +45,8 @@ import { tmpdir } from "node:os";
 import type { FixerPort, LadderEntry } from "./merge.ts";
 import { correctedChild, createLadderDrive, handoffStep, LADDER_MESSAGE_TYPE, retryStep, splitStep, stopStep } from "./ladderdrive.ts";
 import { mqFix } from "./mqfix.ts";
+import { FIT_MESSAGE_TYPE, fitCheckRun } from "./fit.ts";
+import { isSplitFile } from "./split.ts";
 import { correctiveStep } from "./corrective.ts";
 import { createContacts } from "./contacts.ts";
 import type { ContactGate } from "./contacts.ts";
@@ -181,6 +183,16 @@ export function installLocal(pi: Pi, d: LocalDeps) {
   /** CLS-2 (LF6.T7 obligation 4): the policy file's reader, over the runner `createGit` is built on. */
   const policy = d.policyGit ?? policyGit(runner);
   const branches = createBranchStore((type, data) => pi.appendEntry?.(type, data));
+  // TREE-9 (LF11.T9, D126): the advisory fit check of a node whose split's last child merged, in the background (with the spot-checks)
+  const fit = nodes && contacts && ((ports) => (node: string): void => {
+    const run = fitCheckRun(ports, node).catch(() => undefined);
+    spotting.add(run);
+    void run.finally(() => spotting.delete(run));
+  })({ overseer, contacts, tree: nodes.tree, git, strategy: nodes.strategy, arms: nodes.arms, now: d.now,
+    classify: (files: Stat) => policyClass(d.settings, nodes.strategy, files), cwd: () => base ?? process.cwd(),
+    unit: (n: Node) => contractOf(nodes.tree.tree(), n) ?? branches.all().find((r) => r.branch === n.branch) ?? {},
+    skip: (path: string) => isSplitFile(d.settings.plans.dir, path),
+    tell: (content: string) => pi.sendMessage?.({ customType: FIT_MESSAGE_TYPE, content, display: true }, { deliverAs: "steer", triggerTurn: true }) });
   /** Merge approvals (design §3.4.3), rebuilt from the session at `start`. */
   const approvals = createApprovals((type, data) => pi.appendEntry?.(type, data));
   /** The last known main tips (design §3.4.6), rebuilt at `start`; a merge's record reaches them through the merge's append. */
@@ -401,6 +413,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
         exclusive, fixerGone, now: d.now, ...(d.nodes && { nodes: d.nodes }), ...(ladder && { ladder: (x: LadderEntry) => ladder.enter(x) }),
         ...(breakers && { verify: breakers.verify }), ...(spot && { spot }),
         ...(pkg && { mqfix: mqFix(pkg) }), // MQ-3 (LF11.T6)
+        ...(fit && { fit }), // TREE-9 (LF11.T9)
         ...(signal && { signal }) }), () => ready), gateOn);
     }
     // plan_request and amend_plan (design §3.5.2, §3.5.4) while plans are active (D40); submit_plan is the plan author's child tool.

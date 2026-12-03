@@ -119,7 +119,9 @@ export async function startNode(d: StartDeps, n: NodeDeps, input: unknown, cwd: 
     estimate: undefined }, cwd, { name: id, ...(parent && { from: parent.branch }), ...(pkg && { unit: { goal: pkg.goal, check: pkg.check } }) });
   if (!res.ok) return res;
   if (!nodeOf(tree, id)) {
-    const node: Node = { id, ...(parent && { parent: parent.id }), depth: parent ? parent.depth + 1 : 0, kind: estimate.kind === "plan" ? "plan" : "leaf",
+    // TREE-9 (LF11.T9): the fix package a fit check's miss added is a node of kind `fix`
+    const kind = pkg !== undefined && parent?.fitFix === pkg.slug ? "fix" : estimate.kind === "plan" ? "plan" : "leaf";
+    const node: Node = { id, ...(parent && { parent: parent.id }), depth: parent ? parent.depth + 1 : 0, kind,
       branch: res.value.branch, worktree: res.value.worktree, base: res.value.base, profile: "local-first", estimate, state: "active",
       started: [], merged: [], contacts: {}, ladder: [], effort: n.strategy.child(n.childArms(id)).effort };
     n.tree.apply({ op: "add", node });

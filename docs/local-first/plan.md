@@ -117,6 +117,7 @@ Shape of the diff:
 | D123 | `kind: "fallback"` (LF9.T7; owner): one `quota` line per contact the fallback rule does not let `go`, with `outcome: queue \| deny \| wait \| downgrade` (`ENUMS_V2["quota.outcome"]`, appended), `window` and `utilization` of the deciding reading (5h for `deny`, the exhausted one for `wait`, `downgrade`; none for `queue`); T7's "`fallback` recorded" is this line, no new `FALLBACKS` value; a downgraded review keeps its E3 arm, its `reviewer` is the one that ran | without `outcome`, `wait` and `downgrade` are told apart only by a join | `FALLBACKS` += `quota` |
 | D124 | The quota fallback's reach (LF9.T7; owner, Q4): it gates every overseer attempt on a cloud member (`route` ≠ `local`) of a local-first session (leaf and integration reviews, plan reviews, spot-checks, correctives, steers; `ask.open` false), in flight from the attempt's start to its end, queued first come first served; the ladder's hand-off, the open-ended contact, only at its start (`deny` → its step fails and the ladder's next step, `stop`, tells the main; `queue` → it waits for a slot), never counted in flight; a `downgrade` is one tier of `localFirst.reviewers` (Opus → Sonnet → Haiku; none below: `go`, no line); an elevated review's `wait` re-checks the view every 60 s (an Esc ends it); a `fallback` line's `taskId` is the contact's id (the attempt's review id, the hand-off's name) | spec Q-4 counts every cloud contact, but a hand-off lives until it is killed: counted, an idle one would hold a slot and queue every review | count the hand-off until its kill; leave the hand-off ungated (`deny` would never fire) |
 | D125 | A reviewer child that quota-wait holds (review rv-lf9 M1; owner): while quota-wait's `waits()` lists an overseer child's session (pi-setup's `quotaWait.enable` loads quota-wait in children too: a failed turn is held until the reset, the child does not err), the attempt's clock (`overseer.timeoutSec`) stands and no reminder is sent; at the `end` it runs again. A local-first session only (the shell's `waiting`, LF9.T5) | REV-9 forbids a closed gate for a quota episode, and T8 covers only a child that errs (no quota-wait in it): a held child timed out at 900 s, step 2 timed out on the same member, the merge was refused | treat such a `timeout` like T8's error (the child is killed and respawned after the episode: its held turn is lost) |
+| D126 | The fit check (LF11.T9, TREE-9): it runs in the background (never awaited by `request_merge`) after the merge line of the child whose merge makes every child of its parent's split merged, once per node (a node with a `fit` contact or a fix package gets no second check; the fix package's own merge starts none); no factor gates it. One overseer ticket, role `fit`, on `localFirst.reviewers.local`, advisory (`binding: false`), read-only, cwd the main checkout, worktree the node's; input: the node's goal and check, its split, the combined numstat and diff `base..tip` (60k characters); `submit_fit` `{verdict: fit \| miss, reasons ≤ 5 × ≤ 200}` (a miss names ≥ 1); its `review` line role `fit`, one counted `fit` contact (`fit` → approve, `miss` → revise). A miss adds one split child (slug `fix`, `fix-2`, …; goal from the reasons; files = the combined change's paths, ≤ 30; estimate the session tier's budget, `code`; check the node's), started as a node of kind `fix`, and one steer message to the main; a miss on a node no longer open is its contact only. The fix node is an ordinary node (MQ-3, then its ladder from S40's first step); its ladder lines carry reason `fit` (the trip kept) | owner, LF11 F1–F4 | a check awaited by the merge (design: advisory); the failure's own reason on a fix node's ladder (`fit` would stay unwritten) |
 
 D94–D111 are the E0 v2 decisions (owner, 2026-11-28; milestone LF20). C1, C2, I1–I9 and M1–M9 cite the findings of
 its plan review (e0v2-r2), kept with the plan; "changelog M1" is its minor M1 (`level` is the running plan's, so not
@@ -304,7 +305,7 @@ factors with `enabled` by settings.
 | `lf-lqueue` | the affinity extends to another session | LOC-6 (no two holders) | [x] |
 | `lf-mqueue` / `-git` / `-shell` | the lock released before the ff | MQ-1 interleaving property | [x] |
 | `lf-integration` | only the parent's check runs | TREE-8 | [x] |
-| `lf-fit` | a `miss` refuses the merge | TREE-9 | [ ] |
+| `lf-fit` | a `miss` refuses the merge | TREE-9 | [x] |
 | `lf-thinking` | the field set without the build check | LOC-3 | [x] |
 | `lf-context` | the fold hint inside a package | LOC-5 | [x] |
 | `lf-lean` | the lean brief drops the forbidden list | LOC-7 property | [ ] |
@@ -1841,9 +1842,23 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   for an integration); the §11 rows of lf-mqueue (the lock released at once: "MQ-1 ff" fails, "MQ-3 red" times out),
   TREE-8, CON-14 and over-cap are ticked.
 
-#### LF11.T9 The fit check (TREE-9) `[ ] todo`
+#### LF11.T9 The fit check (TREE-9) `[x] done`
 - Files: `core/local/fit.ts` (new), `core/local/install.ts`; test `lf-fit` (new).
 - RED: the last child merges → one fresh local child with the fit brief and `submit_fit`; `miss` → op `fit` (a `fix` child added), one message to the main, the merge stands; `fit` → nothing; a failed fix package → the ladder's first step.
+- As built (D126): `core/local/fit.ts` holds `submit_fit` (`FIT_SCHEMA`, `fitCheck`: a miss needs a reason, no blank one;
+  `fit` is the review line's `approve`, `miss` its `revise`), `fitDue(node)` (open, split, every split child in `merged`, no `fit`
+  contact, no fix package yet), `fixChild` (slug `fix`, `fix-2`, …; goal from the reasons ≤ 400; the combined numstat's paths
+  without the split files, ≤ 30, else the children's files; estimate the session tier's budget, `code`; the node's check),
+  `fitInput` (goal, check, split, numstat, diff cut at 60k characters) and `fitCheckRun`: one overseer ticket, role `fit`
+  (`PROMPT.fit`; `RunRole` is every role now), the local reviewer (`choice` qwen, `binding: false`), cwd the main checkout,
+  worktree the node's, `retryTransient`; one counted `fit` contact (the session tier, the numstat's class); a miss on a node
+  still open applies op `fit` (the tree marks `node.fitFix`) and sends one `task-router/fit` message (steer, wakes the main).
+  `merge.ts` sets `seen.fit` when a local-first merge completes its parent's split and calls the new port `MergePorts.fit` after
+  the merge line (like the spot unit); `install.ts` runs it in the background with the spot-checks. `start_branch` gives the
+  package `parent.fitFix` names kind `fix`; the ladder driver writes reason `fit` on a `fix` node's ladder lines. decision
+  (lf11): the trigger is a merge only, so a split whose last child is abandoned instead of merged gets no fit check. Test
+  `lf-fit` (6; red: no `fit.ts`; the §11 row's planted violation, the fit awaited and a miss refusing, failed "TREE-9");
+  `local-overseer` "review F3" knows `submit_fit`.
 
 #### LF11.T10 Docs `[ ] todo`
 - Files: `docs/task-router.md` (the merge queue, per-level checks, the fit check).

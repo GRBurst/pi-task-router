@@ -49,7 +49,8 @@ export function createLadderDrive(d: LadderDriveDeps): LadderDrive {
       let r: StepResult;
       try { r = act ? await act(nodeOf(d.tree.tree(), n.id)!, e, failures) : { ok: false, detail: `no action for ${step}` }; }
       catch (err) { r = { ok: false, detail: (err as Error).message }; }
-      d.log.ladder({ node: n.id, step, reason: e.reason, ...(e.trip !== undefined && { trip: e.trip }), outcome: !r.ok ? "error" : step === "stop" ? "done" : "started" });
+      // TREE-9 (D126): a fix package's ladder is the fit check's: its lines say reason `fit` (the trip kept)
+      d.log.ladder({ node: n.id, step, reason: n.kind === "fix" ? "fit" : e.reason, ...(e.trip !== undefined && { trip: e.trip }), outcome: !r.ok ? "error" : step === "stop" ? "done" : "started" });
       if (r.ok || step === "stop") return { step, detail: r.detail };
     }
   };

@@ -16,9 +16,8 @@ import { approve, inconsistent, VERDICT_SCHEMA, validateVerdict, type Verdict } 
 /** The overseer roles; token-meter's contract keeps a copy (`ROLES`), compared by the log-contract check. */
 export const ROLES = ["merge", "plan-author", "delta", "plan-review", "steer", "spot", "fit", "corrective", "integration"] as const;
 export type Role = (typeof ROLES)[number];
-/** The roles a ticket runs with a prompt here; `fit` (LF6.T7) is a logged role of a later local-first stage, which adds its
- *  prompt (`corrective`: LF8.T10; `integration`: LF11.T8b). */
-export type RunRole = Exclude<Role, "fit">;
+/** The roles a ticket runs with a prompt here (`corrective`: LF8.T10; `integration`: LF11.T8b; `fit`: LF11.T9). */
+export type RunRole = Role;
 export type TicketRole = Role | "fixer";
 export type Ticket = { role: TicketRole; reviewId: string; member: string; model: string; effort: ThinkingLevel; cwd: string;
   tools?: string[]; childTools: ChildTool[]; toolGuard?: Guard; briefAppend?: string;
@@ -76,7 +75,7 @@ export const ticketPolicy = (t: Ticket): PolicyResult => ({
 // ── Running an overseer (plan S20, design §3.2.2) ──
 /** `resubmits`: the attempt's resubmits for invalid input, if not `overseer.resubmits` (`submit_plan`: `plans.rounds`, L7).
  *  `check` gets the attempt's number (1, the fallback 2): a spec that counts submissions counts them per attempt (review L7 F3). */
-export type SubmitSpec<T> = { name: "submit_verdict" | "submit_plan" | "submit_plan_review" | "submit_correction"; description: string; parameters: Schema; resubmits?: number;
+export type SubmitSpec<T> = { name: "submit_verdict" | "submit_plan" | "submit_plan_review" | "submit_correction" | "submit_fit"; description: string; parameters: Schema; resubmits?: number;
   check(input: unknown, attempt?: number): Promise<{ ok: true; value: T } | { ok: false; reasons: string[] }>;
   /** The review line's outcome of a submitted value that is no `Verdict` (CON-12: an amendment is `revise`); absent: `approve`. */
   outcome?(value: T): "approve" | "revise" };
@@ -132,7 +131,7 @@ export type OverseerDeps = {
 };
 /** Q-4 b (LF9.T7): a role's contact kind for the quota fallback (S43's reviews: a leaf's or an integration's, a plan's, a spot-check). */
 const CONTACT_KIND: Record<RunRole, ContactKind> = { merge: "review", delta: "plan-review", "plan-review": "plan-review", spot: "spot",
-  corrective: "corrective", steer: "worker", "plan-author": "worker", integration: "integration" };
+  corrective: "corrective", steer: "worker", "plan-author": "worker", integration: "integration", fit: "fit" };
 /** D123: a review a tier down by `localFirst.reviewers` (Opus → Sonnet → Haiku); none below Haiku or for another member. */
 const tierDown = (s: RouterSettings, member: string): Exclude<ReviewerName, "qwen" | "opus"> | undefined =>
   member === s.localFirst.reviewers.opus ? "sonnet" : member === s.localFirst.reviewers.sonnet ? "haiku" : undefined;
@@ -156,6 +155,9 @@ a split did not help. Read the goal, the check, the failures and the focal diff 
 name the root cause, and write a revised card for a fresh local child: the package's own slug, files inside its contract, the contract's
 check, and a goal and an estimate a small model can do. Write no code. You cannot edit files or run commands.\n${start("submit_correction")}`,
   integration: `${AUDITOR}\nReview the integration below for merging into its target branch: a task-tree node's combined changes, its own and those of the children merged into it. A file named as batch-reviewed was read with its batch; it is in the numstat, not in the diff. A finding is blocking when the node must not merge without its fix.\n${start("submit_verdict")}`,
+  fit: `A fit check (advisory: it blocks no merge): every package of a task-tree node has merged into the node's branch. Compare the
+combined result below (and the worktree's files by their absolute paths) with the node's goal: does it meet the goal as a whole? Answer
+fit, or miss with up to 5 short reasons, each naming what is missing. Write no code. You cannot edit files or run commands.\n${start("submit_fit")}`,
   "plan-author": `You are the planner. Write the plan skeleton for the request below and submit it with submit_plan.
 Each task is small: few files, and one check command that fails before the task and passes after it. Write no code.\n${start("submit_plan")}`,
 };

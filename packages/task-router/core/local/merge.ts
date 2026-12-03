@@ -27,6 +27,7 @@ import type { NodeDeps, RouterTool } from "./branchtool.ts";
 import { contractOf, nodeLine, nodeOf, nodeOfBranch, openChildren, parentOf, refFormatOk, type Node, type Tree } from "./tree.ts";
 import { dropSplitFiles, isSplitFile } from "./split.ts";
 import type { MqFixPort } from "./mqfix.ts";
+import { fitDue } from "./fit.ts";
 import { checksFor } from "./levelchecks.ts";
 import { batchOnly, integrationReviewer, withoutFiles } from "./integration.ts";
 import { createContacts, type ContactRecord } from "./contacts.ts";
@@ -236,6 +237,8 @@ export type MergePorts = {
   /** MQ-3 (LF11.T6): a local-first node's one bounded fix after a conflict or a red check (a fresh local child), spawned once the
    *  lock is released; a later one enters the ladder. Absent: neither (today's refusal). */
   mqfix?: MqFixPort;
+  /** TREE-9 (LF11.T9): a node whose split's last child merged gets its advisory fit check (in the background, never gating). */
+  fit?(node: string): void;
 };
 /** What the ladder is entered with (CON-4): the node, why (a breaker's `trip`), and the failure the next step works from. */
 export type LadderEntry = { node: string; reason: LadderReason; failure: string; reviewId?: string; commit?: string; trip?: BreakerTrip };
@@ -257,7 +260,9 @@ type Seen = { branch?: string; nLines?: number; nFiles?: number; base?: string; 
   /** MQ-5: a check of this call ran red; its review was a re-review (the `mqueue` line). */
   red?: boolean; rereview?: boolean;
   /** MQ-3: the conflict or red check a local-first node's fix (or its ladder) follows up, after the lock's release. */
-  fix?: { node: string; target: string; kind: "conflict" | "red"; failure: string } };
+  fix?: { node: string; target: string; kind: "conflict" | "red"; failure: string };
+  /** TREE-9: the parent node whose split this merge completed (its fit check is due). */
+  fit?: string };
 /** A repository's id on the merge line (LOG-1): its root commit's first 12 hex, asked once per git port and repository. */
 const roots = new WeakMap<Git, Map<string, string>>();
 async function repoIdOf(git: Git, repo: string): Promise<string | undefined> {
@@ -329,6 +334,8 @@ export async function requestMerge(p: MergePorts, input: Input, cwd: string): Pr
   if (seen.fix && p.mqfix) try { return await fixOrLadder(p, r, seen.fix, p.mqfix); } catch { /* the refusal stands */ }
   // CON-8 (LF8.T16): the spot unit of a merge, offered once its merge line is written
   if (r.status === "merged" && seen.spot) try { p.spot?.(seen.spot); } catch { /* an instrument: never the merge's failure */ }
+  // TREE-9 (LF11.T9): after the merge line, never in the merge's way
+  if (r.status === "merged" && seen.fit !== undefined) try { p.fit?.(seen.fit); } catch { /* advisory: never the merge's failure */ }
   return r;
 }
 /** A queued request (MQ-1 b): its node, the target branch's name (the lock), how long it waited; `ok: false`: it left the queue
@@ -814,6 +821,8 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   if (p.nodes && node && p.nodes.tree.apply({ op: "state", node: node.id, state: "merged" }) === undefined) {
     const now = nodeOf(p.nodes.tree.tree(), node.id);
     if (now) p.nodes.log.node(nodeLine(now, p.nodes.strategy.sessionTier(p.nodes.arms())));
+    const up = target.parent && nodeOf(p.nodes.tree.tree(), target.parent.id);
+    if (lf && up && fitDue(up)) seen.fit = up.id;
   }
   // CON-8 (LF8.T16): after the merge, never before it nor in its way: an inert merge (no review) or this call's gate review is a
   // spot unit (its draw decides), offered after the merge line (`requestMerge`); the reviewer reads the main checkout

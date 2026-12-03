@@ -25,6 +25,8 @@ export interface Node {
   batches?: Batch[];
   /** MQ-3 (LF11.T6): its one bounded fix after a merge-queue conflict or red check was spawned (a later one enters the ladder). */
   mqfix?: true;
+  /** TREE-9 (LF11.T9, D126): the slug of the fix package its fit check's miss added (op `fit`); started, a node of kind `fix`. */
+  fitFix?: string;
 }
 export type TreeOp =
   | { op: "add"; node: Node } | { op: "state"; node: string; state: NodeState }
@@ -83,7 +85,7 @@ export function step(t: Tree, o: TreeOp): { tree: Tree; problem?: string } {
     case "ladder": return { tree: put(t, { ...n, ladder: [...n.ladder, o.step], ...(o.step === "retry-xhigh" && { effort: "xhigh" as const }) }) };
     case "fit": {
       if (!n.split) return keep(`tree: node ${n.id} has no split to add ${o.child.slug} to`);
-      return { tree: put(t, { ...n, split: { ...n.split, children: [...n.split.children, structuredClone(o.child)] } }) };
+      return { tree: put(t, { ...n, split: { ...n.split, children: [...n.split.children, structuredClone(o.child)] }, fitFix: o.child.slug }) };
     }
     // CON-9 (LF8.T18): a leaf merged into `node` (E4 on), batched or closing the open batch (`select`, the cap the op carries)
     case "batch": {
