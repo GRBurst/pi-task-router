@@ -246,3 +246,20 @@ test("checks only property: a ticket iff points(...).integrationReview, over (li
     assert.equal(line.class, risky ? "elevated" : "standard");
   }
 });
+
+test("over-cap: 900 combined lines → the over-cap input with the level checks' output, the over row's reviewer, counted", async () => {
+  const x = nodeRig();
+  const root = await level(x, "true", [{ slug: "form", check: "echo form-check-ran", text: body(450) }, { slug: "docs", check: "true", text: body(449) }]);
+  const tickets = x.reviews.length, contacts = x.contactLines.length;
+  const r = await x.merge({ branch: root.branch });
+  assert.equal(r.status, "merged", r.detail);
+  assert.equal(x.reviews.length, tickets + 1);
+  const t = x.reviews.at(-1)!, s = x.nodes.strategy, input = String(t.input);
+  assert.equal(t.role, "integration");
+  assert.equal(t.overCap, true);
+  assert.deepEqual(t.choice, s.reviewer({ cls: "standard", actual: "over", inertLike: false, review: {} }));
+  assert.equal(t.choice?.reviewer, "opus");
+  assert.ok(input.includes("Over-cap review:") && input.includes("form-check-ran"), input.slice(0, 400));
+  assert.ok(Buffer.byteLength(input) <= x.settings.localFirst.overCapBytes);
+  assert.deepEqual(x.contactLines.slice(contacts).map((c) => [c.kind, c.outcome]), [["integration", "approve"]]);
+});

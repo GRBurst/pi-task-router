@@ -302,8 +302,8 @@ factors with `enabled` by settings.
 | `lf-facts` | the member copy wins over the registry | LOC-1 | [x] |
 | `lf-serving` | a global `fetch` used | NR-5 | [x] |
 | `lf-lqueue` | the affinity extends to another session | LOC-6 (no two holders) | [x] |
-| `lf-mqueue` / `-git` / `-shell` | the lock released before the ff | MQ-1 interleaving property | [ ] |
-| `lf-integration` | only the parent's check runs | TREE-8 | [ ] |
+| `lf-mqueue` / `-git` / `-shell` | the lock released before the ff | MQ-1 interleaving property | [x] |
+| `lf-integration` | only the parent's check runs | TREE-8 | [x] |
 | `lf-fit` | a `miss` refuses the merge | TREE-9 | [ ] |
 | `lf-thinking` | the field set without the build check | LOC-3 | [x] |
 | `lf-context` | the fold hint inside a package | LOC-5 | [x] |
@@ -320,8 +320,8 @@ factors with `enabled` by settings.
 | `lf-planreview` CON-12 | children start before the verdict | "ticket" (no child before the verdict) | [x] |
 | `lf-planreview` amend | the amendment replaces started children | the started-slug case and the TREE-3 property | [x] |
 | `lf-integration` CON-13 | the integration reviewer from the leaf's drawn tier, not the combined diff's actual size | the reviewer property | [x] |
-| `lf-integration` CON-14 | a ticket for every node merge | the "ticket iff `integrationReview`" property | [ ] |
-| `lf-integration` over-cap | the full diff sent, no `overCap` | input ≤ `overCapBytes`, `overCap: true` | [ ] |
+| `lf-integration` CON-14 | a ticket for every node merge | the "ticket iff `integrationReview`" property | [x] |
+| `lf-integration` over-cap | the full diff sent, no `overCap` | input ≤ `overCapBytes`, `overCap: true` | [x] |
 | `lf-spotcheck` REV-11 | the E17 shadow drawn with `spotCheckShare` | the 0.5 frequency per arm | [ ] |
 | `lf-api3` XR-3 | the fake ignores `signal` | the aborted hold settles | [ ] |
 | `lf-lqueue` XR-3 (LF10.T6) | an aborted waiter stays queued | the next waiter is granted at once | [x] |
@@ -1829,12 +1829,17 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   needed a parent's own review (lf-reviewer-gate and lf-arms-shell "… two draws", lf-mqueue-git "split files") give
   the child 160 lines; lf-batching's E4-off, revise and resume cases lose the parent's review (30 lines).
 
-#### LF11.T8d Over-cap integrations (CON-13 c, SIZE-8) `[ ] todo`
+#### LF11.T8d Over-cap integrations (CON-13 c, SIZE-8) `[x] done`
 - Files: `core/local/integration.ts`; test `lf-integration` "over-cap".
 - RED: a combined diff of 900 lines → the review input = numstat + the level checks' output + the riskiest
   hunks within `overCapBytes` (design O3), `review.overCap = true`, the reviewer = the `over` row (Opus); the
   contact is counted (`node.contacts.integration` +1, one `contact` line); never the `diffBudget` refusal.
 - GREEN: reuse `overCapInput` (LF5.T10) with the level checks' output.
+- As built: no code of its own: T8b's integration is step 8, whose SIZE-8 path (`overCapReview`: the facts, the
+  numstat, step 5's checks with their output, the riskiest hunks within `overCapBytes`) and `overCap: true` apply as for
+  a leaf; `integration.ts` is unchanged. The test was red before T8b and against the planted violation (`overCap` off
+  for an integration); the §11 rows of lf-mqueue (the lock released at once: "MQ-1 ff" fails, "MQ-3 red" times out),
+  TREE-8, CON-14 and over-cap are ticked.
 
 #### LF11.T9 The fit check (TREE-9) `[ ] todo`
 - Files: `core/local/fit.ts` (new), `core/local/install.ts`; test `lf-fit` (new).
