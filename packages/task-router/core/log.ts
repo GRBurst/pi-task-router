@@ -14,8 +14,13 @@ export function createOutcomeLog(d: OutcomeLogDeps) {
   const known = new Set<string>();
   /** S33: the session's arms and the line's unit's (`unit`: a review's E3), sorted, on an armed session's lines. */
   const w = (e: OutcomeEvent, unit: readonly string[] = []) => d.append(d.armed?.() ? { ...e, arms: [...new Set([...(d.arms?.() ?? []), ...unit])].sort() } : e);
+  /** `w`, but a unit's own arms are written in an unarmed session too. */
+  const wa = (e: OutcomeEvent, unit: readonly string[] = []) => (d.armed?.() || !unit.length ? w(e, unit) : d.append({ ...e, arms: [...unit].sort() }));
   return {
-    spawn(i: Omit<Parameters<typeof spawnEvent>[0], "now">) { known.add(i.taskId); open.add(i.taskId); w(spawnEvent({ ...i, now: d.now() })); },
+    // E0 v2 (D98): `arms` (E0b's, a cloud-first spawn's) are written whatever `armed()` (a local-first session's)
+    spawn(i: Omit<Parameters<typeof spawnEvent>[0], "now">, arms?: readonly string[]) {
+      known.add(i.taskId); open.add(i.taskId); wa(spawnEvent({ ...i, now: d.now() }), arms);
+    },
     reroute(taskId: string, from: string, to: string, reason: string, fromModel?: string, toModel?: string) {
       w(rerouteEvent({ now: d.now(), taskId, from, to, reason, fromModel, toModel }));
     },

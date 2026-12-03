@@ -213,7 +213,7 @@ test("MEAS-7 a triggered spawn drawn cloud-only runs on a cloud member and fails
   assert.ok(triggered > 30, `the cards trigger (${triggered})`);
 });
 
-test("NR-1 as-used: at s = 0.5 a spawn drawn as-used, or not triggered, places and logs as the same card at s = 0", async () => {
+test("NR-1 as-used: at s = 0.5 a spawn drawn as-used, or not triggered, places and logs as the same card at s = 0 but for its arm", async () => {
   let asUsed = 0, untriggered = 0, cloudOnly = 0;
   for (const [i, c] of rootCards(100, 808).entries()) {
     for (const health of [200, 0]) { // the local server up, then down (planned local, not up: not triggered)
@@ -229,7 +229,10 @@ test("NR-1 as-used: at s = 0.5 a spawn drawn as-used, or not triggered, places a
           continue;
         }
         assert.deepEqual(norm(got.r), norm(zero.r), `${name} (${drawn}, health ${health}): the same answer`);
-        assert.deepEqual(got.line, zero.line, `${name} (${drawn}, health ${health}): the same spawn line`);
+        // the same line but for `arms` (MEAS-6: at s = 0 there is no arm; at 0.5 a triggered spawn drawn as-used carries its level)
+        const { arms, ...rest } = got.line ?? {};
+        assert.deepEqual(rest, zero.line ?? {}, `${name} (${drawn}, health ${health}): the same spawn line`);
+        assert.deepEqual(arms, got.line?.triggered === true ? ["E0b=as-used"] : undefined, `${name}: its arm`);
         if (drawn === "as-used" && got.line?.triggered === true) asUsed++;
         if (drawn === "cloud-only" && got.line?.planned === "qwen-local") untriggered++;
       }
@@ -238,4 +241,36 @@ test("NR-1 as-used: at s = 0.5 a spawn drawn as-used, or not triggered, places a
   assert.ok(asUsed > 15, `triggered spawns drawn as-used (${asUsed})`);
   assert.ok(untriggered > 15, `spawns drawn cloud-only, planned local and not triggered (${untriggered})`);
   assert.ok(cloudOnly > 15, `the share splits: triggered spawns drawn cloud-only ran on the cloud (${cloudOnly})`);
+});
+
+// ---- T6b: the arm on the spawn line (MEAS-6) ----
+test("MEAS-6 a triggered spawn carries arms [E0b=<its unit's level>]; an untriggered one, or one outside a v2 session, carries none", async () => {
+  const b = v2("s-m6", 0.5), x = b.h.router.arms.snapshot()!;
+  const seen = { "as-used": 0, "cloud-only": 0 };
+  for (let i = 0; i < 200; i++) {
+    const { line } = await place(b, `m${i}`, card());
+    b.h.clock.t += 61_000;
+    assert.equal(line?.triggered, true, `m${i}`);
+    const level = assign(x, "E0b", `s-m6:m${i}`) as E0bLevel;
+    assert.deepEqual(line?.arms, [`E0b=${level}`], `m${i}`);
+    seen[level]++;
+  }
+  assert.ok(seen["as-used"] > 70 && seen["cloud-only"] > 70, JSON.stringify(seen));
+  // not triggered: planned on a cloud member, or the local member down
+  const cloudCard = await place(b, "k1", card({ kind: "scout" }));
+  assert.deepEqual([cloudCard.line?.triggered, "arms" in cloudCard.line!], [false, false]);
+  b.h.health.health = 0;
+  b.h.clock.t += 61_000;
+  for (let i = 0; i < 20; i++) {
+    const { line } = await place(b, `d${i}`, card());
+    b.h.clock.t += 61_000;
+    assert.deepEqual([line?.planned, line?.localUp, line?.triggered, "arms" in line!], ["qwen-local", false, false, false], `d${i}`);
+  }
+  // a v1 session (its arm is on its session line) and an off session (share 0): no arm on a spawn line
+  for (const [name, o] of [["v1", { settings: share(0.5), routerVersion: "0.4.0" }], ["off", { settings: share(0), routerVersion: V2 }]] as const) {
+    const s = begin(`s-${name}`, o);
+    provideSkills(s.h, SKILLS);
+    const { line } = await place(s, "m0", card());
+    assert.deepEqual([line?.triggered, "arms" in line!], [true, false], name);
+  }
 });

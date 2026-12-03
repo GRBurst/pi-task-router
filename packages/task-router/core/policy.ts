@@ -42,6 +42,8 @@ export type ChildBase = {
   forced?: Forced;
   /** R3A.T3: the as-used plan's counterfactual, for the spawn line. */
   cf?: Counterfactual;
+  /** E0 v2 (MEAS-6, D98): `["E0b=<level>"]` when its unit's level applies to the spawn, for the spawn line. */
+  arms?: string[];
 };
 /** `member`/`model`: the member it runs on (its slot, counter, window); `route`: that member's log label; `reservedUntil`: its
  *  slot is held until then, listed or not (mi11); `failover`: the leg's candidate names, the targets of a move (spec §4.8);
@@ -243,7 +245,8 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     const e0 = base.e0, ch = e0?.mode() === "v2" && f === undefined && args.model === undefined && e0.cloudFirst() ? e0.chain(args.name, card.attemptOf) : undefined;
     const ownKey = (m: AttemptState, src: AttemptState) => { const a = src.get(args.name); if (a) m.set(args.name, a); }; // D111: the spawn's own key
     const record = (e0b: E0bLevel | undefined) => ch && e0!.record({ v: 1, taskId: args.name, root: ch.root, ...(e0b ? { e0b } : {}) });
-    let sp: Result<SpawnPlan>, cfIn: Promise<Counterfactual> | undefined, onCf: ((cf: Counterfactual) => void) | undefined;
+    let sp: Result<SpawnPlan>, cfIn: Promise<Counterfactual> | undefined, onCf: ((cf: Counterfactual, c?: ChildBase) => void) | undefined;
+    let e0Arm: E0bLevel | undefined; // the level applied before the selection (path C): the entry's arm
     let blocks: ReturnType<typeof skilled>;
     if (ch && ch.prior !== "cloud-only" && ch.level === "cloud-only") {
       // Path C: the only spawn that awaits the probe before its selection (D111). The as-used plan draws from the router's rng (recorded);
@@ -259,7 +262,7 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
       if (cf.triggered) {
         ownKey(base.attempts, run.attempts); ownKey(shadow, asUsed.attempts); record("cloud-only");
         if (!run.plan.ok) return reject(offErrors(run.plan.errors, E0B_OFF));
-        sp = run.plan; d = cloud; s = cloud.settings;
+        sp = run.plan; d = cloud; s = cloud.settings; e0Arm = "cloud-only";
       } else {
         ownKey(base.attempts, asUsed.attempts); ownKey(shadow, cfDry.attempts); record(ch.prior);
         sp = asUsed.plan;
@@ -286,7 +289,11 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
         : Promise.resolve({ triggered: false });
       // Path A (E0 v2): a spawn whose unit is drawn as-used, or that has no chain: R3A's path; the level applies when the spawn is triggered,
       // and its chain entry carries it (or the level its chain drew before, D109)
-      if (ch) onCf = (cf) => record(cf.triggered && ch.level === "as-used" ? "as-used" : ch.prior);
+      if (ch) onCf = (cf, c) => {
+        const applied = cf.triggered && ch.level === "as-used";
+        if (applied && c) c.arms = ["E0b=as-used"]; // MEAS-6: the unit's arm on the spawn line
+        record(applied ? "as-used" : ch.prior);
+      };
     }
     // The selection runs on the plan's candidates (D12); a pinned start (an explicit model) runs on its member alone.
     // A pinned start (an explicit model, D14) runs on its member alone, whose window never rejects (OD17: a reason instead),
@@ -301,7 +308,7 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     const withCf = async () => {
       const cf = await cfP, c = d.children.get(args.name);
       if (c) c.cf = cf;
-      onCf?.(cf);
+      onCf?.(cf, c);
       // R3A review L2: a down local member made the as-used attempt fall back as the real selection did: the as-used lineage (the shadow
       // of a cloud-only session) ran where the real one ran, so a re-spawn's counterfactual escalates from there (`respawn`, `fromRan`)
       const sh = shadow.get(args.name);
@@ -310,6 +317,7 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     const entry: ChildBase = {
       parent: caller.name, parentSession: caller.sessionId, card, plan, cwd, importance,
       ...(v.unresolved ? { unresolved: true as const } : {}), ...(sp.value.esc ? { esc: sp.value.esc } : {}),
+      ...(e0Arm ? { arms: [`E0b=${e0Arm}`] } : {}),
     };
     // Local mode (design §3.1.3, plan D19): the child's tripwires observe every call first and never block; then the local guards
     // (git §3.4.5 while the merge gate is on, plan §3.5.6 while plans are, in the child's own cwd), then toolsFor's guard; with neither, toolsFor's result stays.
