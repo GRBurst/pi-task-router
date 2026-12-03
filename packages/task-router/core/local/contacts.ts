@@ -60,11 +60,14 @@ const until = (p: Promise<unknown>, signal?: AbortSignal): Promise<unknown> => {
 };
 const NOTHING = (): void => undefined;
 
-/** S43 at a cloud contact's start: `queue` waits for a contact in flight to leave (first come first served), `wait` re-checks every
- *  `QUOTA_RECHECK_MS`, `deny` and `downgrade` return; one `quota` line per contact and outcome the rule does not let go. Off: `go`. */
+/** S43 at a cloud contact's start: `queue` waits in one ordered queue (first come first served, rv-lf9 M3), `wait` re-checks every
+ *  `QUOTA_RECHECK_MS`, `deny` and `downgrade` return; one `quota` line per contact and outcome the rule does not let go. Off: `go`.
+ *  The rule sees the waiters ahead of a contact as in flight (an arrival queues behind them); a freed slot wakes the queue's head
+ *  only, and a waiter that leaves the queue without a slot (admitted, `wait`, Esc) wakes the next. */
 export function createContactGate(p: GatePorts): ContactGate {
-  let inFlight = 0, waiters: (() => void)[] = [];
-  const wake = (): void => { const w = waiters; waiters = []; for (const f of w) f(); };
+  let inFlight = 0;
+  const queue: { wake(): void }[] = [];
+  const head = (): void => queue[0]?.wake();
   return {
     inFlight: () => inFlight,
     async enter(x) {
@@ -72,12 +75,21 @@ export function createContactGate(p: GatePorts): ContactGate {
       const tell = (o: QuotaOutcome, q: QuotaView): void => {
         if (!told.has(o)) { told.add(o); p.log({ name: x.name, provider: x.provider, outcome: o, ...deciding(o, q) }); }
       };
+      const me = { wake: NOTHING };
+      const out = (): void => { const i = queue.indexOf(me); if (i >= 0) { queue.splice(i, 1); if (i === 0) head(); } };
       for (;;) {
-        if (x.signal?.aborted) return { decision: "aborted", leave: NOTHING };
-        if (!p.on()) return { decision: "go", leave: NOTHING };
-        const q: QuotaView = { ...p.view(x.provider), cloudInFlight: inFlight };
+        if (x.signal?.aborted) { out(); return { decision: "aborted", leave: NOTHING }; }
+        if (!p.on()) { out(); return { decision: "go", leave: NOTHING }; }
+        const at = queue.indexOf(me), q: QuotaView = { ...p.view(x.provider), cloudInFlight: inFlight + (at >= 0 ? at : queue.length) };
         let d = p.rule(q, x.ask);
-        if (d === "queue") { tell(d, q); await until(new Promise<void>((res) => waiters.push(res)), x.signal); continue; }
+        if (d === "queue") {
+          tell(d, q);
+          const woken = new Promise<void>((res) => { me.wake = res; });
+          if (at < 0) queue.push(me);
+          await until(woken, x.signal);
+          continue;
+        }
+        out();
         if (d === "wait") { tell(d, q); await until(p.sleep(QUOTA_RECHECK_MS), x.signal); continue; }
         if (d === "deny") { tell(d, q); return { decision: d, leave: NOTHING }; }
         if (d === "downgrade" && !x.canDrop) d = "go";
@@ -85,7 +97,7 @@ export function createContactGate(p: GatePorts): ContactGate {
         if (!x.hold) return { decision: d, leave: NOTHING };
         inFlight += 1;
         let left = false;
-        return { decision: d, leave: () => { if (!left) { left = true; inFlight -= 1; wake(); } } };
+        return { decision: d, leave: () => { if (!left) { left = true; inFlight -= 1; head(); } } };
       }
     },
   };

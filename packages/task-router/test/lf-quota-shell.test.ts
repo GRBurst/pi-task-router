@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import type { PolicyResult } from "../core/api.ts";
 import { parseSettings } from "../core/settings.ts";
 import { verdictSubmit } from "../core/local/overseer.ts";
+import { createContactGate } from "../core/local/contacts.ts";
 import { accepted, card, harness, provideSkills } from "./harness.ts";
 import { LF, treeRig } from "./tree-rig.ts";
 
@@ -367,4 +368,45 @@ test("Q-4 the hand-off at q5h ≥ q5hOpenEnded: denied, the ladder stops; a t2 c
   assert.equal(y.r.step, "handoff", y.r.detail);
   assert.equal(y.handoffs.length, 1);
   assert.deepEqual(y.fallback, []);
+});
+
+// review rv-lf9 M3 (D124): one ordered queue: a freed slot goes to the earliest waiter, with an abort signal or without; an
+// arrival while others wait queues behind them; a waiter that an Esc ends leaves its place and holds no slot.
+function gate1(rule: (q: { cloudInFlight: number }) => "go" | "queue" = (q) => (q.cloudInFlight >= 1 ? "queue" : "go")) {
+  const told: string[] = [], order: string[] = [];
+  const g = createContactGate({ on: () => true, view: () => ({ active: [], util: new Map(), cloudInFlight: 0, quotaWait: false }), rule, sleep: async () => {},
+    log: (i) => void told.push(`${i.name} ${i.outcome}`) });
+  const ask = { kind: "review", open: false, cls: "standard", t2: false } as const;
+  const enter = (name: string, signal?: AbortSignal, hold = true) => g.enter({ name, provider: "anthropic", ask, hold, canDrop: false, ...(signal && { signal }) })
+    .then((x) => { order.push(`${name} ${x.decision}`); return x; });
+  return { g, told, order, enter };
+}
+const flush = async (): Promise<void> => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+
+test("Q-4 the queue is first come, first served: mixed signals, a late arrival behind, an Esc leaves its place (rv-lf9 M3)", async () => {
+  const x = gate1();
+  const h = await x.enter("h");
+  const a = x.enter("a", new AbortController().signal), b = x.enter("b");
+  const esc = new AbortController(), c = x.enter("c", esc.signal), e = x.enter("e");
+  await flush();
+  assert.deepEqual(x.order, ["h go"]);
+  h.leave();
+  const late = x.enter("late"); // arrives while the slot is handed on: behind the queue
+  await flush();
+  assert.deepEqual(x.order, ["h go", "a go"]);
+  esc.abort();
+  await flush();
+  assert.deepEqual(x.order, ["h go", "a go", "c aborted"]);
+  (await a).leave();
+  await flush();
+  assert.deepEqual(x.order, ["h go", "a go", "c aborted", "b go"]);
+  (await b).leave();
+  await flush();
+  (await e).leave();
+  await flush();
+  (await late).leave();
+  assert.deepEqual(x.order, ["h go", "a go", "c aborted", "b go", "e go", "late go"]);
+  assert.equal(x.g.inFlight(), 0);
+  assert.deepEqual(x.told, ["a queue", "b queue", "c queue", "e queue", "late queue"]);
+  void c;
 });
