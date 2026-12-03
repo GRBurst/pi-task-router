@@ -9,6 +9,7 @@ import type { Node, SplitPlan } from "../core/local/tree.ts";
 import { renderSplit, splitFile } from "../core/local/split.ts";
 import { localFirst } from "../core/strategy/local-first.ts";
 import { parseSettings } from "../core/settings.ts";
+import { FACTORS } from "../core/strategy/arms.ts";
 import { card, provideSkills } from "./harness.ts";
 import { LF, treeRig } from "./tree-rig.ts";
 
@@ -228,4 +229,40 @@ test("CON-7", async () => {
   const m = await s.call("request_merge", { branch: t.nodes["auth.form"]!.branch } as never);
   assert.match(m.content[0]!.text, /the ladder stopped/);
   assert.equal(s.contacts().length, handoff);
+});
+
+// LF8.T13 (spec CON-10, design §5.5): an Opus steer into a local-first session is an experiment arm only. A persistent trip in a
+// local-first main session gets the escalation block, no steer overseer, unless the session's E11 is `steer` (E11's `ladder`
+// unit is drawn by LF18.T1; here a registry with a `session` unit stands in for it). Legacy local mode: `local-steer`.
+test("CON-10", async () => {
+  const LATER = "9.9.9";
+  const session = (factors?: Record<string, unknown>) => {
+    const raw = { ...LF, ...(factors && { experiments: { cloudOnlyShare: 0, factors: { E11: { enabled: true, weights: [0, 0, 1] } } } }) };
+    const s = treeRig(raw, undefined, { apiExt: true, extra: { settings: parseSettings(raw, LATER).settings, ...(factors && { factors }) } });
+    let n = 0;
+    const pair = () => {
+      const id = `tc${++n}`, input = { path: "a.ts" }, ctx = { ...s.ctx, getContextUsage: () => ({ tokens: 1000, percent: 10 }) };
+      s.h.f.fire("tool_call", { toolName: "read", toolCallId: id, input }, ctx);
+      return s.h.f.fire("tool_result", { toolName: "read", toolCallId: id, input, content: [{ type: "text", text: `r ${id}` }], isError: false }, ctx)
+        .find((r) => r !== undefined) as { content: { text: string }[] } | undefined;
+    };
+    const settle = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
+    return { s, pair, settle, steers: () => s.h.a.apiSpawns.filter((x) => x.args.name.startsWith("ovs-steer")) };
+  };
+  // the default (E11 off, or another level): five identical reads → the escalation block, no steer spawned
+  const off = session();
+  for (let i = 0; i < 4; i++) off.pair();
+  const block = off.pair();
+  await off.settle();
+  assert.deepEqual(off.steers(), []);
+  assert.ok(block?.content.some((c) => c.text.includes("identical-call")), JSON.stringify(block));
+  assert.equal(off.s.h.router.budget.steerUsed, 0);
+  // E11 = steer: the steer overseer runs, as in legacy local mode
+  const factors = { ...FACTORS, E11: { ...FACTORS.E11, unit: "session" } };
+  const on = session(factors);
+  assert.deepEqual(on.s.h.router.arms.armsFor("session", "s-main").filter((a) => a.startsWith("E11")), ["E11=steer"]);
+  for (let i = 0; i < 4; i++) on.pair();
+  assert.equal(on.pair(), undefined, "no escalation block: the steer stands in");
+  await on.settle();
+  assert.equal(on.steers().length, 1);
 });

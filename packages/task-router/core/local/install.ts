@@ -450,8 +450,9 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     });
   };
   // The hint engine (design §3.1): its state is built here; `attach` registers its hooks while the component is on.
-  // A persistent trip runs a steer overseer instead of the escalation block while one can run (design §3.1.2, AC-H4).
-  const steer = createSteer({ settings: s, overseer, git,
+  // A persistent trip runs a steer overseer instead of the escalation block while one can run (design §3.1.2, AC-H4); in a
+  // local-first session only as the experiment arm E11 = `steer` (CON-10; the arms the ladder reads).
+  const steer = createSteer({ settings: s, overseer, git, allowed: () => !nodes?.localFirst() || nodes.arms().E11 === "steer",
     branch: () => { const a = branches.active(); return a && { worktree: a.worktree, base: a.base, goal: a.goal, check: a.check }; },
     send: (content) => pi.sendMessage?.({ customType: STEER_TYPE, content, display: true }, { deliverAs: "steer" }) });
   const hash = d.hash ?? fileHash, detect = d.detect ?? callTrips;

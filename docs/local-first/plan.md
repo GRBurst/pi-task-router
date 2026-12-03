@@ -286,7 +286,7 @@ factors with `enabled` by settings.
 | `lf-ladder` | split offered after a child merged | TREE-10 | [x] |
 | `lf-breakers` | diff-apply counts non-consecutive failures | CON-5 | [x] |
 | `lf-corrective` | the payload carries the full transcript | CON-6 (payload shape) | [x] |
-| `lf-ladder-shell` | steer spawned with E11 ≠ steer | CON-10 | [ ] |
+| `lf-ladder-shell` | steer spawned with E11 ≠ steer | CON-10 | [x] |
 | `lf-spotcheck` | the spot verdict gates the merge | CON-8 | [ ] |
 | `lf-batching` | an elevated leaf batched | CON-9 | [ ] |
 | `lf-quota` / `-shell` | the notice repeats per session | Q-2 | [ ] |
@@ -1393,9 +1393,16 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - As built: `stopStep` is the ladder's `stop` action: the tree op `state: blocked` and its `node` line, the node's package children killed, one message to the main (`LADDER_MESSAGE_TYPE` `task-router/ladder`, `triggerTurn`): `task-router: node <id> is blocked: the ladder stopped (CON-7); …`, `Steps taken: …`, `Last failure: …` (≤ 2000 characters), what stays (branch, worktree). The ladder line is `stop … done`.
 - As built: "no further contact" holds in three places: the driver takes no step for a stopped node (LF8.T8), the tree op `contact` is refused for a node whose ladder holds `stop` (`tree.ts`; so `Contacts.record` writes no line), and `request_merge` of a stopped node is refused `blocked` before its checks and review (`merge.ts`).
 
-#### LF8.T13 Steer only as an arm (CON-10) `[ ] todo`
+#### LF8.T13 Steer only as an arm (CON-10) `[x] done`
 - Files: `core/local/steer.ts`; test `lf-ladder-shell` "CON-10".
 - RED: a local-first session with persistent trips → no steer spawn unless E11 = `steer`; legacy local mode unchanged (`local-steer` green).
+- As built: `SteerDeps.allowed?()` (absent → yes) joins `available()`; the shell passes `!nodes.localFirst() || nodes.arms().E11 === "steer"`,
+  so a local-first main session's persistent trip gets the escalation block and spends no steer budget. E11's unit is `ladder` and
+  nothing draws it yet: the check reads the arms map the ladder driver reads (the session's), so LF18.T1's draw reaches both;
+  until then E11 = `steer` never holds and a local-first session never steers. The test stands a registry with E11's unit
+  `session` (the shell's `factors` seam) in for that draw.
+- decision (lf8 T13): the ladder's own `steer` step (E11 = `steer` in place of corrective/hand-off) has no action yet: it is an
+  `error` step and the ladder climbs to `stop` (LF18.T1 "E11": a steer contact; its contact kind is not in spec §2.4's list).
 
 #### LF8.T14 No session cap (CON-11) `[ ] todo`
 - Files: `core/local/overseer.ts`; test `lf-contacts-shell` "CON-11".

@@ -47,16 +47,18 @@ export type SteerDeps = {
    *  reads its worktree by absolute path (LD14: its cwd stays the main session's). */
   branch?(): { worktree: string; base: string; goal?: string; check?: string } | undefined;
   git?: Git;
+  /** CON-10: whether the session may steer at all (a local-first session only with the arm E11 = `steer`); absent → yes. */
+  allowed?(): boolean;
   /** The steer message to the main session (`pi.sendMessage`, deliverAs "steer"). */
   send(content: string): void;
 };
 export function createSteer(d: SteerDeps) {
   let running = false;
   return {
-    /** `hints.steer` on, the overseer ready (the spawn API and the router's policy, review F1), the steer budget with room, and
-     *  no steer running. */
+    /** `hints.steer` on, the session allowed (CON-10), the overseer ready (the spawn API and the router's policy, review F1), the
+     *  steer budget with room, and no steer running. */
     available(): boolean {
-      return d.settings.hints.steer === "on" && !running && d.overseer.ready() && pickMember(d.settings, "steer", d.overseer.budget()) !== "skip";
+      return d.settings.hints.steer === "on" && (d.allowed?.() ?? true) && !running && d.overseer.ready() && pickMember(d.settings, "steer", d.overseer.budget()) !== "skip";
     },
     /** Runs in the background; the escalation stands in for a failed run (D31). `rel` shows a path as the input and its targets
      *  name it. */
