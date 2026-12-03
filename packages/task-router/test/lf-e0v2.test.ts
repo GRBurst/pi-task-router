@@ -388,8 +388,16 @@ test("MEAS-12 a sticky re-spawn at a level only a local member reaches is refuse
   b.h.clock.t += 61_000;
   const r2 = await place(b, "r2", card({ attemptOf: "r1", importance: "critical" }));
   assert.ok("reject" in r2.r && /E0b/.test(String(r2.r.reject)), JSON.stringify(r2.r));
-  assert.deepEqual(refuses(b).map((l) => [l.taskId, l.attemptOf, l.reason, l.planned, l.arms]), [["r2", "r1", "no-plan", "qwen-local", ["E0b=cloud-only"]]]);
+  // the refused spawn has no cloud plan, so it is not triggered (review I1: `triggered` ⇒ a cloud plan), as at s = 0 (MEAS-9)
+  assert.deepEqual(refuses(b).map((l) => [l.taskId, l.attemptOf, l.reason, l.planned, l.triggered, l.arms]),
+    [["r2", "r1", "no-plan", "qwen-local", false, ["E0b=cloud-only"]]]);
   assert.equal(lineOf(b, "r2"), undefined);
+  const z = v2("s-12c", 0, top);
+  await place(z, "r1", card());
+  z.h.clock.t += 61_000;
+  const z2 = await place(z, "r2", card({ attemptOf: "r1", importance: "critical" }));
+  const inv = (l: Record<string, unknown> | undefined) => [l?.planned, l?.localUp, l?.triggered];
+  assert.deepEqual(inv(refuses(b)[0]), inv(z2.line), "the counterfactual of the refused spawn equals its s = 0 line's");
 });
 
 test("MEAS-12 a forced or explicit-model re-spawn of a sticky chain takes the chosen path (no arm); the chain stays sticky after it", async () => {

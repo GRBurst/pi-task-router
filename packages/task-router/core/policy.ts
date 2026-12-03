@@ -266,12 +266,13 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     if (drawn?.prior === "cloud-only") {
       // Path S (D107 c): a chain drawn cloud-only routes every later unchosen spawn on the cloud table from the real attempt state, as
       // R3A's v1 cloud-only session does (planSpawn commits its own key at once; a re-spawn draws no rng); the counterfactual's as-used
-      // plan runs on `shadow` (the as-used lineage), the real draws replayed, its cloud plan taken as given.
+      // plan runs on `shadow` (the as-used lineage), the real draws replayed; its cloud plan is the one that runs (`sp`, the chain's cloud
+      // lineage: review I1, a spawn whose cloud plan fails is not triggered).
       const draws: number[] = [];
       sp = planSpawn({ ...cloud, rng: () => { const u = cloud.rng(); draws.push(u); return u; } }, spIn);
       const dry = dryPlan({ settings: base.settings, attempts: shadow }, spIn, draws);
       ownKey(shadow, dry.attempts);
-      cfIn = dry.plan.ok ? counterfactual(base, { planned: dry.plan.value.start.member, forced: false, explicit: false, cloudPlanOk: true })
+      cfIn = dry.plan.ok ? counterfactual(base, { planned: dry.plan.value.start.member, forced: false, explicit: false, cloudPlanOk: sp.ok })
         : Promise.resolve({ triggered: false });
       record("cloud-only");
       if (!sp.ok) { refuse(await cfIn, "cloud-only", "no-plan"); return reject(offErrors(sp.errors, E0B_OFF)); }
