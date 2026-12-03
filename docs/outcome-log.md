@@ -119,7 +119,13 @@ fields must also take the optional `arms` (on `session` lines from 0.3.0).
   by `sessionId` (it has no child). The unit's arm is the first line of the
   chain that carries `E0b=…`; every later line of a chain drawn cloud-only
   carries `E0b=cloud-only` (the router persists the root and the level, so a
-  reload or resume keeps them).
+  reload or resume keeps them). Accepted limit (plan D109): only
+  `attemptOf` links a spawn to its chain. A retry without it, also under
+  the name of a refused spawn, starts no link and is not held cloud-only;
+  its unit id is `<main>:<its own name>`, so under a reused name it hashes
+  to the same level when triggered, and a reader keyed by (session, root)
+  keeps the unit's first line's arm, the `refuse` line's included (intention
+  to treat).
 
 ## Events
 
