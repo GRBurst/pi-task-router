@@ -622,3 +622,41 @@ test("D103 estTokens: every routed spawn line and every refuse line carry round(
   assert.equal(lines.length, 2);
   assert.deepEqual(lines.filter((l) => "estTokens" in l), []);
 });
+
+// ---- MEAS-9: the counterfactual is arm-invariant; an untriggered root spawn's whole line is (P1) ----
+test("MEAS-9 arm-invariance: planned, localUp, triggered, estTokens, kind, importance, ability equal at s = 0 and 1; untriggered lines equal", async () => {
+  const INV = ["planned", "localUp", "triggered", "estTokens", "kind", "importance", "ability"];
+  const pick = (l: Record<string, any> | undefined) => Object.fromEntries(INV.filter((k) => l && k in l).map((k) => [k, l![k]]));
+  const cards = rootCards(300, 1009);
+  const HEALTH = { up: [200, {}], down: [0, {}], capped: [200, { models: { "qwen-local": { dailyCap: 0 } } }] } as const;
+  let triggered = 0, compared = 0, rejected = 0;
+  for (const [state, [health, more]] of Object.entries(HEALTH)) {
+    for (const chosen of ["none", "force", "explicit"] as const) {
+      const run = async (s: number) => {
+        const b = v2(`s-9-${state}-${chosen}`, s, more, { health: { health, slots: 200 } });
+        if (chosen === "force") await b.h.f.commands.get("force")!.handler("sonnet session", b.c);
+        const lines: { r: Record<string, unknown>; line?: Record<string, any> }[] = [];
+        for (const [i, c] of cards.entries()) {
+          const extra = chosen === "explicit" ? { model: i % 2 ? QWEN : "anthropic/claude-sonnet-5-5" } : {};
+          lines.push(await place(b, `p${i}`, c, extra));
+          b.h.clock.t += 61_000;
+        }
+        return lines;
+      };
+      const [zero, one] = [await run(0), await run(1)];
+      for (const [i, { r: r0, line: l0 }] of zero.entries()) {
+        const { r: r1, line: l1 } = one[i]!, tag = `${state}/${chosen}/p${i}`;
+        if ("reject" in r0) { assert.deepEqual(r1, r0, `${tag}: refused alike (the explicit model's own check)`); rejected++; continue; }
+        assert.ok(l0 && l1, `${tag}: both spawned`);
+        assert.deepEqual(pick(l1), pick(l0), `${tag}: the counterfactual`);
+        if (l0.triggered === true) { triggered++; continue; }
+        const { arms: _a, ...rest1 } = l1!, { arms: _b, ...rest0 } = l0;
+        assert.deepEqual(rest1, rest0, `${tag}: an untriggered line`);
+        assert.equal(levelOf(l1), undefined, `${tag}: no arm`);
+        compared++;
+      }
+    }
+  }
+  // (an explicit model below the card's level is refused in both arms alike: about half of the explicit spawns)
+  assert.ok(triggered > 50 && compared > 1500, `triggered ${triggered}, compared ${compared}, rejected ${rejected}`);
+});
