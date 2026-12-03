@@ -101,7 +101,7 @@ async function killKids(p: PackagePorts, a: SubagentsApiV1, n: Node): Promise<st
 /** Kills the node's package children and spawns a fresh one on its package (the policy places it: its worktree, brief and
  *  effort), with `ask` in its message; not ok when the API cannot spawn or the spawn is refused. `revised`: the corrective's card
  *  (CON-6), the child's package instead of the contract's. */
-export async function respawn(p: PackagePorts, n: Node, e: LadderEntry, step: LadderStep, ask: string, revised?: SplitChild): Promise<StepResult> {
+export async function respawn(p: PackagePorts, n: Node, e: LadderEntry, step: LadderStep | "mqfix", ask: string, revised?: SplitChild): Promise<StepResult> {
   const a = p.api();
   if (!a?.spawn) return { ok: false, detail: "the actor's spawn API is not available" };
   const kids = p.children(n.id), contract = contractOf(p.tree.tree(), n), c = revised ?? contract, old = await killKids(p, a, n);

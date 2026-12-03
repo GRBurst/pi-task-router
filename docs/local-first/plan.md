@@ -1738,13 +1738,18 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   `rereview` when its review was one). The cheap refusals run inside the lock (D119 counts them). A waiter's abort is an
   `aborted` error without a line until T7. Rig: `merge-rig`'s review hook may return a promise (the test's deferred).
 
-#### LF11.T5a Split files leave the root before its review (D85; owner, Q26) `[ ] todo`
+#### LF11.T5a Split files leave the root before its review (D85; owner, Q26) `[x] done`
 - Files: `core/local/merge.ts`; test `lf-mqueue-git` "split files".
 - RED: real git: a root whose tree holds `<plans.dir>/split/root.json` and a child's split file → after the
   rebase step, one commit on the root branch removes `<plans.dir>/split/**`; the review diff and the approval
   key (`commit`, `tree`) are those after the removal (no re-review after the approval); the main branch's
   tree after the merge has no `split/` path; a node→parent merge keeps its split files.
 - GREEN: `dropSplitFiles(worktree)` between the rebase and the checks, for a target that is a main branch.
+- As built: `dropSplitFiles(git, worktree, plansDir, branch)` in `core/local/split.ts` (beside `commitSplit`): it deletes
+  `<plans.dir>/split/` in the root's clean worktree and commits the path alone (`commitPath`, hooks run; message
+  `task-router: the split plans leave <branch> (D85)`); no split file: no commit (so a retry keeps its commit and its
+  approval); a refused commit restores the files and is the merge's `git` error. The gate calls it for a local-first
+  node whose target is the main branch, after T4's rebase and before the plan, size, scope and check steps.
 
 #### LF11.T6 Conflict or red → a bounded local fix (MQ-3) `[ ] todo`
 - Files: `core/local/mqfix.ts` (new), `core/local/merge.ts`; test `lf-mqueue` "MQ-3".

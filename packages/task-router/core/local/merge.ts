@@ -26,6 +26,7 @@ import { mergedUnits, type PlanStore } from "./plans.ts";
 import type { NodeDeps, RouterTool } from "./branchtool.ts";
 import { contractOf, nodeLine, nodeOf, nodeOfBranch, openChildren, parentOf, refFormatOk, type Node, type Tree } from "./tree.ts";
 import { dropSplitFiles, isSplitFile } from "./split.ts";
+import type { MqFixPort } from "./mqfix.ts";
 import { createContacts, type ContactRecord } from "./contacts.ts";
 import { linesOf, withoutSplits } from "./size.ts";
 import { cutBytes, fileHunks, overCapInput } from "./overcap.ts";
@@ -225,6 +226,9 @@ export type MergePorts = {
   verify?(node: string, failure: string): Promise<string | undefined>;
   /** CON-8 (LF8.T16): after a local-first node's merge, an inert one (no review) or its gate review is offered to the spot-check. */
   spot?: SpotPort;
+  /** MQ-3 (LF11.T6): a local-first node's one bounded fix after a conflict or a red check (a fresh local child), spawned once the
+   *  lock is released; a later one enters the ladder. Absent: neither (today's refusal). */
+  mqfix?: MqFixPort;
 };
 /** What the ladder is entered with (CON-4): the node, why (a breaker's `trip`), and the failure the next step works from. */
 export type LadderEntry = { node: string; reason: LadderReason; failure: string; reviewId?: string; commit?: string; trip?: BreakerTrip };
@@ -244,7 +248,9 @@ export async function targetOf(git: Pick<Git, "sha">, repo: string, tree: Tree |
 type Seen = { branch?: string; nLines?: number; nFiles?: number; base?: string; target?: string; repo?: string; repoId?: string }
   & Pick<MergeInput, "class" | "classBy" | "tier" | "actualTier" | "node"> & { spot?: SpotUnit;
   /** MQ-5: a check of this call ran red; its review was a re-review (the `mqueue` line). */
-  red?: boolean; rereview?: boolean };
+  red?: boolean; rereview?: boolean;
+  /** MQ-3: the conflict or red check a local-first node's fix (or its ladder) follows up, after the lock's release. */
+  fix?: { node: string; target: string; kind: "conflict" | "red"; failure: string } };
 /** A repository's id on the merge line (LOG-1): its root commit's first 12 hex, asked once per git port and repository. */
 const roots = new WeakMap<Git, Map<string, string>>();
 async function repoIdOf(git: Git, repo: string): Promise<string | undefined> {
@@ -310,6 +316,7 @@ export async function requestMerge(p: MergePorts, input: Input, cwd: string): Pr
     } catch { /* best effort */ }
     q.release(); // the next waiter holds the lock before this returns
   }
+  if (seen.fix && p.mqfix) try { return await fixOrLadder(p, r, seen.fix, p.mqfix); } catch { /* the refusal stands */ }
   // CON-8 (LF8.T16): the spot unit of a merge, offered once its merge line is written
   if (r.status === "merged" && seen.spot) try { p.spot?.(seen.spot); } catch { /* an instrument: never the merge's failure */ }
   return r;
@@ -335,6 +342,23 @@ async function enqueue(p: MergePorts, input: Input, cwd: string): Promise<Queued
   const clock = p.now ?? Date.now, t0 = clock();
   const got = await queue.acquire(target, node.id, p.signal);
   return got.ok ? { ok: true, node: node.id, branch, target, waitMs: Math.max(0, clock() - t0), release: got.release } : { ok: false };
+}
+/** MQ-3 (LF11.T6): after a conflict or a red check, with the lock released: the node's one bounded fix by a fresh local child
+ *  (recorded by the tree op `mqfix` before it spawns), else (the fix used, or it could not start) the ladder; the refusal's detail
+ *  says which. */
+async function fixOrLadder(p: MergePorts, r: MergeResult, f: NonNullable<Seen["fix"]>, spawn: MqFixPort): Promise<MergeResult> {
+  const tree = p.nodes!.tree, n = nodeOf(tree.tree(), f.node);
+  if (!n) return r;
+  let why = "";
+  if (!n.mqfix) {
+    tree.apply({ op: "mqfix", node: n.id });
+    const x = await spawn({ node: n, target: f.target, kind: f.kind, failure: f.failure });
+    if (x.ok) return { ...r, detail: `${r.detail}; ${x.detail}: one bounded fix (MQ-3); request the merge again when it ends` };
+    why = `; the fix could not start: ${x.detail}`;
+  }
+  if (!p.ladder) return { ...r, detail: r.detail + why };
+  const l = await p.ladder({ node: n.id, reason: f.kind === "conflict" ? "conflict" : "check", failure: f.failure, ...(r.commit !== undefined && { commit: r.commit }) });
+  return { ...r, detail: `${r.detail}${why}; ${l.detail}` };
 }
 /** How a queued request's turn ended (MQ-5, D119): its `mqueue` line's outcome. */
 const mqueueOutcome = (r: MergeResult, seen: Seen): MQueueOutcome =>
@@ -497,8 +521,10 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     const rb = await git.rebase!(wt.dir, target.sha);
     if (!rb.ok) {
       await git.rebaseAbort?.(wt.dir);
-      return rb.conflicts.length ? refuse("conflict", { ...x, paths: rb.conflicts.join(", ") }, commit)
-        : gitError(`cannot rebase ${branch} onto ${target.name}: ${rb.err}`, commit);
+      if (!rb.conflicts.length) return gitError(`cannot rebase ${branch} onto ${target.name}: ${rb.err}`, commit);
+      const no = refuse("conflict", { ...x, paths: rb.conflicts.join(", ") }, commit);
+      if (self) seen.fix = { node: self.id, target: target.name, kind: "conflict", failure: no.detail }; // MQ-3
+      return no;
     }
     const now = await git.sha(wt.dir, "HEAD");
     if (now === undefined) return gitError(`cannot read HEAD of ${wt.dir}`);
@@ -578,6 +604,7 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     const no = refuse("check", { cmd: c.cmd, exit: String(r.exit), tail: tailOf(r.output) }, commit);
     const tripped = lf && self && p.verify ? await p.verify(self.id, `\`${c.cmd}\` exit ${r.exit}\n${tailOf(r.output)}`) : undefined;
     if (tripped !== undefined) return { ...no, detail: `${no.detail}; ${tripped}` };
+    if (lf && self) seen.fix = { node: self.id, target: target.name, kind: "red", failure: reasonText("check", { cmd: c.cmd, exit: String(r.exit), tail: tailOf(r.output) }) }; // MQ-3
     return "of" in c && bound ? { ...no, detail: `${no.detail}\n(a regression of ${c.of}; trigger ${trigger(bound, "regression")} is open)` } : no;
   }
   // ── 6 red run (a branch without a plan; its own check only). A plan unit's ran at plan time (§3.5.2): `vacuousCheck` ──

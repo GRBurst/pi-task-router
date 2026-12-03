@@ -44,6 +44,7 @@ import type { Runner } from "../gate.ts";
 import { tmpdir } from "node:os";
 import type { FixerPort, LadderEntry } from "./merge.ts";
 import { correctedChild, createLadderDrive, handoffStep, LADDER_MESSAGE_TYPE, retryStep, splitStep, stopStep } from "./ladderdrive.ts";
+import { mqFix } from "./mqfix.ts";
 import { correctiveStep } from "./corrective.ts";
 import { createContacts } from "./contacts.ts";
 import type { ContactGate } from "./contacts.ts";
@@ -399,6 +400,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
         append: appendRef, tmp: redTmp, fixer: handle.fixer, log: gateLog.merge, policy, ...gated(input),
         exclusive, fixerGone, now: d.now, ...(d.nodes && { nodes: d.nodes }), ...(ladder && { ladder: (x: LadderEntry) => ladder.enter(x) }),
         ...(breakers && { verify: breakers.verify }), ...(spot && { spot }),
+        ...(pkg && { mqfix: mqFix(pkg) }), // MQ-3 (LF11.T6)
         ...(signal && { signal }) }), () => ready), gateOn);
     }
     // plan_request and amend_plan (design §3.5.2, §3.5.4) while plans are active (D40); submit_plan is the plan author's child tool.

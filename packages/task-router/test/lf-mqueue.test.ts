@@ -4,6 +4,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { type Acquired, createMergeQueue } from "../core/local/mqueue.ts";
 import { seeded } from "./rand.ts";
+import { nodeRig } from "./node-rig.ts";
+import { APPROVE } from "./merge-rig.ts";
+import { provideSkills } from "./harness.ts";
+import { LF, treeRig } from "./tree-rig.ts";
 
 const settle = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
 const held = (a: Acquired) => { assert.equal(a.ok, true); return a.ok ? a.release : () => {}; };
@@ -198,4 +202,94 @@ test("MQ-4 shell: a lock held at shutdown → released at session_start, one mqu
   const rmq = (resumed.router as unknown as { mqueue: ReturnType<typeof createMergeQueue> }).mqueue;
   assert.deepEqual(rmq.snapshot(), { "lm/root": { waiters: [], dormant: ["root.b"] } });
   assert.deepEqual((resumed.f.entries.at(-1)?.data as { op?: string }).op, "release");
+});
+
+// ── MQ-3 (LF11.T6; design §5.2, §12.14; plan D70): a conflict or a red check releases the lock; one bounded fix by a fresh local
+// child on the node's branch (no cloud contact); its failure enters the ladder at its first step ──
+
+const TWO = { summary: "two packages", children: [
+  { slug: "form", goal: "build the login form", files: ["lib/shared.ts", "lib/form/**"], estimate: { lines: 2, kind: "code" }, check: "true" },
+  { slug: "docs", goal: "document the form", files: ["lib/shared.ts", "lib/docs/**"], estimate: { lines: 2, kind: "code" }, check: "true" }] };
+
+test("MQ-3", async () => {
+  const s = treeRig(LF, undefined, { apiExt: true });
+  provideSkills(s.h, ["tdd-implementation-planner", "code-reviewer"]);
+  let answered = 0; // every review ticket approves
+  s.h.hooks.onSleep = () => {
+    while (s.h.a.apiSpawns.length > answered) {
+      const sp = s.h.a.apiSpawns[answered++]!, submit = (sp.policy as { childTools?: { execute(v: unknown): unknown }[] } | undefined)?.childTools?.[0];
+      if (sp.result.ok && submit && sp.args.name.startsWith("ovs-")) void submit.execute(APPROVE);
+    }
+  };
+  assert.equal((await s.start({ slug: "auth", goal: "add a login form", check: "true", estimate: { kind: "plan", lines: 0 } })).isError, undefined);
+  assert.equal((await s.call("split", TWO as never)).isError, undefined);
+  const form = await s.start({ parent: "auth", child: "form" }), docs = await s.start({ parent: "auth", child: "docs" });
+  s.r.commit("lib/shared.ts", "form\n", "form", form.details.worktree);
+  s.r.commit("lib/shared.ts", "docs\n", "docs", docs.details.worktree);
+  const docsTip = s.r.git(["rev-parse", "HEAD"], docs.details.worktree);
+  assert.equal((await s.call("request_merge", { branch: form.details.branch })).details.status, "merged");
+  const spawns = s.h.a.apiSpawns.length, reviews = s.h.lines().filter((l) => l.event === "review").length;
+  // docs is behind its parent: the rebase conflicts, is aborted, the merge refused; the lock is free again
+  const m = await s.call("request_merge", { branch: docs.details.branch });
+  assert.deepEqual([m.details.status, m.details.reason], ["refused", "conflict"], m.content[0]!.text);
+  assert.ok(m.content[0]!.text.includes("lib/shared.ts"), m.content[0]!.text);
+  assert.equal(s.r.git(["rev-parse", "HEAD"], docs.details.worktree), docsTip, "the rebase was aborted");
+  assert.equal(s.r.git(["status", "--porcelain"], docs.details.worktree), "");
+  assert.deepEqual(s.h.router.mqueue.snapshot(), {});
+  // one fresh local child on the node's package, in its worktree; no cloud contact (no ticket, no review)
+  const fresh = s.h.a.apiSpawns.slice(spawns);
+  assert.deepEqual(fresh.map((x) => x.args.name.replace(/-[0-9a-f]+$/, "")), ["docs-mqfix"]);
+  const fix = fresh[0]!, policy = fix.policy as { model?: string; cwd?: string };
+  assert.equal(fix.result.ok, true, JSON.stringify(fix.result));
+  assert.equal((fix.args.task as { package?: string }).package, "auth.docs");
+  assert.equal(policy.cwd, docs.details.worktree);
+  assert.equal(policy.model, s.h.router.settings.models["qwen-local"]!.model);
+  assert.ok(fix.args.message.includes("conflicts") && fix.args.message.includes("lib/shared.ts"), fix.args.message);
+  assert.ok(m.content[0]!.text.includes(fix.args.name), m.content[0]!.text);
+  assert.equal(s.h.lines().filter((l) => l.event === "review").length, reviews);
+  assert.equal(s.h.router.tree.tree().nodes["auth.docs"]!.mqfix, true);
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "mqueue").map((l) => [l.taskId, l.outcome]), [["auth.form", "merged"], ["auth.docs", "conflict"]]);
+  // the fix fails (the branch conflicts again): the ladder at its first step, no second fix
+  const again = await s.call("request_merge", { branch: docs.details.branch });
+  assert.deepEqual([again.details.status, again.details.reason], ["refused", "conflict"], again.content[0]!.text);
+  const ladder = s.h.lines().filter((l) => l.event === "ladder");
+  assert.deepEqual(ladder.map((l) => [l.node, l.step, l.reason]), [["auth.docs", s.h.router.tree.tree().nodes["auth.docs"]!.ladder[0], "conflict"]]);
+  assert.equal(s.h.a.apiSpawns.slice(spawns).filter((x) => x.args.name.startsWith("docs-mqfix")).length, 1);
+  assert.deepEqual(s.h.router.mqueue.snapshot(), {});
+});
+
+test("MQ-3 red: the lock is released, the next waiter proceeds; the second red enters the ladder", async () => {
+  const x = nodeRig();
+  const root = await x.node({ slug: "auth", estimate: { kind: "plan", lines: 0 } });
+  x.r.commit("docs/auth.md", "one\n", "plan", root.worktree);
+  const red = await x.node({ parent: "auth", slug: "red", estimate: { kind: "code", lines: 1 }, check: "false" });
+  x.r.commit("red.ts", "a\n", "red", red.worktree);
+  const ok = await x.node({ parent: "auth", slug: "ok", estimate: { kind: "code", lines: 1 } });
+  x.r.commit("ok.ts", "a\n", "ok", ok.worktree);
+  const fixes: Array<{ node: string; target: string; kind: string; failure: string }> = [], entered: Array<{ node: string; reason: string }> = [];
+  x.ports.mqfix = async (f) => { fixes.push({ node: f.node.id, target: f.target, kind: f.kind, failure: f.failure }); return { ok: true, detail: "red-mqfix-0a works on auth.red" }; };
+  x.ports.ladder = async (e) => { entered.push({ node: e.node, reason: e.reason }); return { detail: "the ladder took retry-xhigh" }; };
+  // red's checks wait for the test; ok asks meanwhile and waits for the lock
+  let open!: () => void;
+  const gate = new Promise<void>((resolve) => { open = resolve; });
+  const run = x.ports.run;
+  x.ports.run = async (cmd, cwd, ms, sig) => { if (cmd === "false") await gate; return run(cmd, cwd, ms, sig); };
+  const a = x.merge({ branch: red.branch });
+  while (!x.entries.some((e) => e.type === "task-router/mqueue" && e.data.op === "acquire")) await new Promise<void>((r) => setImmediate(r));
+  const b = x.merge({ branch: ok.branch });
+  while (!x.entries.some((e) => e.type === "task-router/mqueue" && e.data.op === "enqueue")) await new Promise<void>((r) => setImmediate(r));
+  open();
+  const [ra, rb] = await Promise.all([a, b]);
+  assert.deepEqual([ra.status, ra.reason], ["refused", "check"], ra.detail);
+  assert.equal(rb.status, "merged", rb.detail);
+  assert.deepEqual(fixes, [{ node: "auth.red", target: root.branch, kind: "red", failure: "`false` exit 1" }]);
+  assert.ok(ra.detail.includes("red-mqfix-0a works on auth.red"), ra.detail);
+  assert.deepEqual(x.mqueueLines.map((l) => [l.node, l.outcome]), [["auth.red", "red"], ["auth.ok", "merged"]]);
+  // the fix did not help: the second red run enters the ladder (its first step), no second fix
+  x.r.git(["rebase", "-q", root.branch], red.worktree);
+  const again = await x.merge({ branch: red.branch });
+  assert.deepEqual([again.status, again.reason], ["refused", "check"], again.detail);
+  assert.equal(fixes.length, 1);
+  assert.deepEqual(entered, [{ node: "auth.red", reason: "check" }]);
+  assert.ok(again.detail.endsWith("; the ladder took retry-xhigh"), again.detail);
 });

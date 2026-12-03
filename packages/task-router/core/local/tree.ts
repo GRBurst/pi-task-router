@@ -23,12 +23,15 @@ export interface Node {
   estimate: Estimate; state: NodeState; split?: SplitPlan; started: string[]; merged: string[];
   contacts: Partial<Record<ContactKind, number>>; ladder: LadderStep[]; effort: "xhigh" | "medium"; reviewed?: string; pendingPlanReview?: true;
   batches?: Batch[];
+  /** MQ-3 (LF11.T6): its one bounded fix after a merge-queue conflict or red check was spawned (a later one enters the ladder). */
+  mqfix?: true;
 }
 export type TreeOp =
   | { op: "add"; node: Node } | { op: "state"; node: string; state: NodeState }
   | { op: "split"; node: string; plan: SplitPlan; review?: true; amend?: true } | { op: "contact"; node: string; kind: ContactKind; commit?: string }
   | { op: "ladder"; node: string; step: LadderStep } | { op: "fit"; node: string; child: SplitChild }
-  | { op: "batch"; node: string; leaf: BatchLeaf; cap: number } | { op: "batch-review"; node: string; head: string; outcome: "approve" | "revise" };
+  | { op: "batch"; node: string; leaf: BatchLeaf; cap: number } | { op: "batch-review"; node: string; head: string; outcome: "approve" | "revise" }
+  | { op: "mqfix"; node: string };
 export type Tree = { readonly nodes: Readonly<Record<string, Node>> };
 export const EMPTY_TREE: Tree = { nodes: {} };
 
@@ -93,6 +96,8 @@ export function step(t: Tree, o: TreeOp): { tree: Tree; problem?: string } {
       const b = n.batches![i]!, next: Batch = o.outcome === "approve" ? { ...b, closed: true, reviewed: true } : { ...b, closed: true, revised: true };
       return { tree: put(t, { ...n, batches: n.batches!.map((x, k) => (k === i ? next : x)) }) };
     }
+    // MQ-3 (LF11.T6): the node's one bounded fix is used
+    case "mqfix": return { tree: put(t, { ...n, mqfix: true }) };
     default: { const _: never = o; return keep(`tree: unknown op ${JSON.stringify(_)}`); }
   }
 }
