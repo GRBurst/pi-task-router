@@ -17,6 +17,8 @@ export { budgetLine } from "./brief.ts";
 export { strength } from "./reviewer.ts";
 /** S42's counting (the breaker's input), re-exported for the same reason: the child's trips (LF8.T7) count its events here. */
 export { count, countAll, EMPTY_COUNTS, type BreakerCounts, type BreakerEvent } from "./breakers.ts";
+/** D79: the deterministic draw, re-exported for the same reason: spot-check sampling (LF8.T15) draws per unit with it. */
+export { draw } from "./draw.ts";
 
 export const localFirst = (settings: RouterSettings): Strategy => {
   const tiers = createTiers(settings.localFirst.tiers);

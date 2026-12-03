@@ -1413,9 +1413,13 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   budget always has room and nothing is charged (no `task-router/budget` entry, so no `opus N left` status) — for every pick of
   a local-first session, a plan-bound (legacy) branch's review in it included. The overseer exposes `capped()` for the steer's pick.
 
-#### LF8.T15 Spot-check sampling (CON-8 a) `[ ] todo`
+#### LF8.T15 Spot-check sampling (CON-8 a) `[x] done`
 - Files: `core/local/spot.ts` (new); test `lf-spotcheck` (new) "sample".
 - RED: `spotDue(kind, unit, share)` deterministic (D79); frequencies over 20 000 units within ±2 % of `share` for each sample kind.
+- As built: `SAMPLE_KINDS` = spec §2.4's `review.sample` levels (the test compares them with `ENUMS_V2`); `spotDue` =
+  `draw("task-router/spot", "spot:<kind>", unit) < share`: a fixed seed, not the experiments seed (D79: not a factor), so a
+  unit's sampling does not move with the experiments' seed; the kinds draw independently; a larger share keeps every unit a
+  smaller one sampled. `draw` reaches `core/local/` through a re-export in `local-first.ts` (NR-6). Red: the module was missing.
 
 #### LF8.T16 Spot-check tickets (CON-8 b) `[ ] todo`
 - Files: `core/local/spot.ts`, `core/local/merge.ts`; test `lf-spotcheck` "CON-8".
