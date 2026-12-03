@@ -3,6 +3,7 @@
 import { startNode, type NodeDeps } from "../core/local/branchtool.ts";
 import type { MergeInput } from "../core/outcome.ts";
 import { createTreeStore } from "../core/local/treestore.ts";
+import { createMergeQueue } from "../core/local/mqueue.ts";
 import { localFirst } from "../core/strategy/local-first.ts";
 import { mergeRig } from "./merge-rig.ts";
 import { gitRunner } from "../core/local/git.ts";
@@ -12,9 +13,12 @@ import { policyGit } from "../core/local/policyfile.ts";
 export function nodeRig(settings: Record<string, unknown> = {}) {
   const m = mergeRig({ settings });
   const tree = createTreeStore((type, data) => { m.entries.push({ type, data: structuredClone(data) }); });
-  const nodeLines: Array<Record<string, unknown>> = [], contactLines: Array<Record<string, unknown>> = [];
+  const nodeLines: Array<Record<string, unknown>> = [], contactLines: Array<Record<string, unknown>> = [], mqueueLines: Array<Record<string, unknown>> = [];
+  // MQ-1 (LF11.T5): the merge queue, its entries with the rig's
+  const mqueue = createMergeQueue({ append: (type, data) => { m.entries.push({ type, data: structuredClone(data) }); } });
   const nodes: NodeDeps = { tree, localFirst: () => true, caps: () => ({ maxDepth: 3, maxChildren: 5, planLines: 150 }),
-    strategy: localFirst(m.settings), arms: () => ({}), reviewArms: () => ({}), childArms: () => ({}), log: { node(i) { nodeLines.push(i); }, split() {}, contact(i) { contactLines.push(i); }, ladder() {} } };
+    strategy: localFirst(m.settings), arms: () => ({}), reviewArms: () => ({}), childArms: () => ({}), mqueue,
+    log: { node(i) { nodeLines.push(i); }, split() {}, contact(i) { contactLines.push(i); }, ladder() {}, mqueue(i) { mqueueLines.push(i); } } };
   const lines: MergeInput[] = [];
   m.ports.nodes = nodes;
   m.ports.policy = policyGit(gitRunner("git", m.r.env)); // CLS-2: the policy file at main's tip
@@ -33,6 +37,6 @@ export function nodeRig(settings: Record<string, unknown> = {}) {
     m.r.commit("form.ts", "a\nb\n", "form", child.worktree);
     return { root, child };
   };
-  return { ...m, tree, nodes, nodeLines, contactLines, lines, node, shape };
+  return { ...m, tree, nodes, nodeLines, contactLines, mqueueLines, lines, node, shape };
 }
 

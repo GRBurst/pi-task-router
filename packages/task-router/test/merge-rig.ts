@@ -56,12 +56,12 @@ export function mergeRig(o: { settings?: Record<string, unknown> } = {}) {
   const verdicts: Array<Verdict | "fail"> = [];
   const reviews: RunArgs<unknown>[] = [];
   /** `review`: runs inside each review (a test changes the worktree meanwhile). */
-  const hooks: { review?: (a: RunArgs<unknown>) => void } = {};
+  const hooks: { review?: (a: RunArgs<unknown>) => void | Promise<void> } = {};
   const overseer = {
     ready: () => true,
     async run<T>(a: RunArgs<T>): Promise<RunResult<T>> {
       reviews.push(a as RunArgs<unknown>);
-      hooks.review?.(a as RunArgs<unknown>);
+      await hooks.review?.(a as RunArgs<unknown>);
       const v = verdicts.shift() ?? APPROVE;
       a.onAttempt?.({ member: "opus", model: "anthropic/claude-opus-5-5" });
       return v === "fail" ? { ok: false, outcome: "error" } : { ok: true, value: v as T, reviewId: `rv-${reviews.length}`, member: "opus", model: "anthropic/claude-opus-5-5" };

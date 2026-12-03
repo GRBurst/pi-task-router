@@ -1720,7 +1720,7 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   without `rebase`, then the sibling is rebased and merged. The parent moves in the test while the first review runs
   (as a sibling's merge would before T5's lock), so the approval stands and the ff fails.
 
-#### LF11.T5 The queue in `request_merge` (MQ-1 b) `[ ] todo`
+#### LF11.T5 The queue in `request_merge` (MQ-1 b) `[x] done`
 - Files: `core/local/merge.ts`; test `lf-mqueue-git` "MQ-1 ff".
 - RED: real git: sibling A's `request_merge` holds the lock, its review blocked on a deferred the test owns;
   sibling B's `request_merge` is started and the test awaits B's `mqueue` entry `op: "enqueue"` (a barrier, no
@@ -1728,6 +1728,15 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   of each = its reviewed tree (fake overseer records the reviewed tree id); the order is asserted on the
   `mqueue` lines.
 - GREEN: acquire → S45's steps → release in `requestMerge`, in local-first only.
+- As built: the queue reaches the gate through the node deps (`NodeDeps.mqueue`, `NodeDeps.log.mqueue`; required, like
+  `reviewArms`: the shell passes its restored queue, the rigs their own), so `install.ts` is unchanged. `requestMerge`
+  resolves the branch as step 1 does, and a local-first node's request acquires the lock of its target's name (the parent
+  node's branch, else the first main branch) before the pipeline reads any tip, so a waiter reads its target after the
+  holder's merge (then T4's rebase); the lock is held across §3.4.3's "moved" retry and released after the `merge` line
+  and the request's `mqueue` line (D119's outcome map: `merged`, `conflict`, `red` when a check ran red, `aborted`,
+  `revise` for revise and fixer, `refused`, `error`; `waitMs` from the acquire call to the grant by the gate's clock;
+  `rereview` when its review was one). The cheap refusals run inside the lock (D119 counts them). A waiter's abort is an
+  `aborted` error without a line until T7. Rig: `merge-rig`'s review hook may return a promise (the test's deferred).
 
 #### LF11.T5a Split files leave the root before its review (D85; owner, Q26) `[ ] todo`
 - Files: `core/local/merge.ts`; test `lf-mqueue-git` "split files".

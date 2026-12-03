@@ -4,7 +4,7 @@
 import { basename } from "node:path";
 import type { Runner } from "../gate.ts";
 import type { Card, RouterSettings } from "../types.ts";
-import type { LadderReason, MergeInput, ReviewFields } from "../outcome.ts";
+import type { LadderReason, MergeInput, MQueueOutcome, ReviewFields } from "../outcome.ts";
 import type { Arms, Classification, ReviewerChoice, ReviewerName } from "../strategy/types.ts";
 import { armsToLines } from "../strategy/arms.ts";
 import { strength } from "../strategy/local-first.ts";
@@ -213,7 +213,7 @@ export type MergePorts = {
   /** The approved plans while plans are active (L7); absent: a branch is merged as one without a plan. */
   plans?: PlanStore;
   /** The work tree (local-first, TREE-7): a node merges into its parent node's branch; absent: every branch into the main branch. */
-  nodes?: Pick<NodeDeps, "tree" | "log" | "strategy" | "arms" | "reviewArms">;
+  nodes?: Pick<NodeDeps, "tree" | "log" | "strategy" | "arms" | "reviewArms" | "mqueue">;
   /** The policy file's reader (local-first, CLS-2): `policyGit` over the runner `git` is built on; absent: the class fails closed. */
   policy?: PolicyGit;
   /** CON-1, CON-4 (LF8.T3): a local-first node whose review rounds are used up enters the escalation ladder; its `detail` is the
@@ -242,7 +242,9 @@ export async function targetOf(git: Pick<Git, "sha">, repo: string, tree: Tree |
 }
 /** What the pipeline learned before it returned, for the `merge` line. */
 type Seen = { branch?: string; nLines?: number; nFiles?: number; base?: string; target?: string; repo?: string; repoId?: string }
-  & Pick<MergeInput, "class" | "classBy" | "tier" | "actualTier" | "node"> & { spot?: SpotUnit };
+  & Pick<MergeInput, "class" | "classBy" | "tier" | "actualTier" | "node"> & { spot?: SpotUnit;
+  /** MQ-5: a check of this call ran red; its review was a re-review (the `mqueue` line). */
+  red?: boolean; rereview?: boolean };
 /** A repository's id on the merge line (LOG-1): its root commit's first 12 hex, asked once per git port and repository. */
 const roots = new WeakMap<Git, Map<string, string>>();
 async function repoIdOf(git: Git, repo: string): Promise<string | undefined> {
@@ -291,7 +293,10 @@ export const branchName = refFormatOk;
 /** `request_merge` (design §3.4.2). Total: an unexpected exception is a `git` error, and nothing after it runs. */
 export async function requestMerge(p: MergePorts, input: Input, cwd: string): Promise<MergeResult> {
   const seen: Seen = {};
-  const r = await attempt(p, input, cwd, seen);
+  // MQ-1 b (LF11.T5; S45): a local-first node holds its target's lock from before the rebase until its lines are written
+  let q: Queued | undefined;
+  try { q = await enqueue(p, input, cwd); } catch { q = undefined; } // no lock: the pipeline reports what it cannot resolve
+  const r = q?.ok === false ? done("error", "aborted", reasonText("aborted", {})) : await attempt(p, input, cwd, seen);
   try {
     const named = seen.branch ?? (typeof input.branch === "string" ? input.branch : "");
     p.log?.({ branch: branchName(named) ? named : "", outcome: r.status === "error" ? "failed" : r.status,
@@ -299,10 +304,42 @@ export async function requestMerge(p: MergePorts, input: Input, cwd: string): Pr
       base: seen.base, target: seen.target, repo: seen.repo, repoId: seen.repoId,
       class: seen.class, classBy: seen.classBy, tier: seen.tier, actualTier: seen.actualTier, node: seen.node });
   } catch { /* the line is best effort */ }
+  if (q?.ok) {
+    try {
+      p.nodes!.log.mqueue({ node: q.node, target: q.target, branch: q.branch, waitMs: q.waitMs, outcome: mqueueOutcome(r, seen), ...(seen.rereview && { rereview: true }) });
+    } catch { /* best effort */ }
+    q.release(); // the next waiter holds the lock before this returns
+  }
   // CON-8 (LF8.T16): the spot unit of a merge, offered once its merge line is written
   if (r.status === "merged" && seen.spot) try { p.spot?.(seen.spot); } catch { /* an instrument: never the merge's failure */ }
   return r;
 }
+/** A queued request (MQ-1 b): its node, the target branch's name (the lock), how long it waited; `ok: false`: it left the queue. */
+type Queued = { ok: true; node: string; branch: string; target: string; waitMs: number; release(): void } | { ok: false };
+/** The lock of a local-first node's request (S45): the branch resolved as step 1 does (given, else the active one), its node, the
+ *  target's name (the parent node's branch, else the first main branch that exists); acquired before the pipeline reads any tip,
+ *  so a waiter reads its target after the holder's merge. undefined: no lock (no queue, no local-first node, no target). */
+async function enqueue(p: MergePorts, input: Input, cwd: string): Promise<Queued | undefined> {
+  const queue = p.nodes?.mqueue;
+  if (!queue) return undefined;
+  const active = p.branches.active() ?? p.branches.latest(["fixer", "blocked"]);
+  const named = typeof input.branch === "string" && input.branch !== "";
+  const branch = named ? input.branch!.replace(/^refs\/heads\//, "") : active?.branch;
+  const repo = named ? await p.git.root(cwd) : active?.repo;
+  if (branch === undefined || repo === undefined) return undefined;
+  const tree = p.nodes!.tree.tree(), node = nodeOfBranch(tree, branch);
+  if (node?.profile !== "local-first") return undefined;
+  let target = parentOf(tree, branch)?.branch;
+  for (const name of p.settings.mergeGate.mainBranches) if (target === undefined && await p.git.sha(repo, name) !== undefined) target = name;
+  if (target === undefined) return undefined;
+  const clock = p.now ?? Date.now, t0 = clock();
+  const got = await queue.acquire(target, node.id, p.signal);
+  return got.ok ? { ok: true, node: node.id, branch, target, waitMs: Math.max(0, clock() - t0), release: got.release } : { ok: false };
+}
+/** How a queued request's turn ended (MQ-5, D119): its `mqueue` line's outcome. */
+const mqueueOutcome = (r: MergeResult, seen: Seen): MQueueOutcome =>
+  r.status === "merged" ? "merged" : r.reason === "conflict" ? "conflict" : seen.red ? "red" : r.reason === "aborted" ? "aborted"
+  : r.status === "revise" || r.status === "fixer" ? "revise" : r.status === "refused" ? "refused" : "error";
 async function attempt(p: MergePorts, input: Input, cwd: string, seen: Seen): Promise<MergeResult> {
   try {
     // §3.4.3: a worktree whose HEAD moved after the approval is reviewed again from the start, once; a second move is an error.
@@ -530,6 +567,7 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     if (p.signal?.aborted) return aborted(commit);
     checks.push({ cmd: c.cmd, exit: r.exit, output: tailOf(r.output) });
     if (r.exit === 0) continue;
+    seen.red = true;
     const no = refuse("check", { cmd: c.cmd, exit: String(r.exit), tail: tailOf(r.output) }, commit);
     const tripped = lf && self && p.verify ? await p.verify(self.id, `\`${c.cmd}\` exit ${r.exit}\n${tailOf(r.output)}`) : undefined;
     if (tripped !== undefined) return { ...no, detail: `${no.detail}; ${tripped}` };
@@ -611,11 +649,13 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
       ...(since !== undefined && { round }) };
     const text = overCap ? overCapReview(facts, s.localFirst.overCapBytes, risk) : reviewInput({ ...facts, maxLines: budget });
     const clock = p.now ?? Date.now, t0 = clock();
+    const rereview = since !== undefined || (rebased && last !== undefined); // CON-1, MQ-2
+    if (rereview) seen.rereview = true;
     let tried: { member: string; model: string } | undefined; // the last attempt that ran (a failed review's contact)
     const out = await p.overseer.run({ role: "merge", input: text, onAttempt: (a) => { tried = a; }, cwd: p.branches.facts.mainCheckout.get(repo) ?? repo, worktree: wt.dir,
       submit: verdictSubmit(new Set(paths)), commit, branch, signal: p.signal, ...(overCap && { overCap }),
       ...(Object.keys(drawn).length > 0 && { arms: armsToLines(drawn) }), ...(lf && { retryTransient: true }), ...(choice && { choice }),
-      ...(line && { line: since === undefined && !(rebased && last !== undefined) ? line : { ...line, rereview: true } }) });
+      ...(line && { line: rereview ? { ...line, rereview: true } : line }) });
     // CON-2 (LF8.T3): a local-first review is a counted contact on its node; a verdict carries the reviewed commit into the tree
     if (counted && (out.ok || tried !== undefined)) {
       createContacts(p.nodes!.tree, p.nodes!.log).record({ node: self!.id, kind: "review", shape: "bounded", ...counted, round,
