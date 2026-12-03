@@ -1,9 +1,11 @@
 // Local-first plan LF9.T1 (spec Q-1 a; design §5.6; plan S43, D73): the quota header reader, pure. Anthropic's unified 5h and
 // 7d utilization and reset headers become readings `{window, utilization, resetAt}`; another provider, missing or malformed
-// headers give none.
+// headers give none. LF9.T6 (spec Q-4 a; plan S43): the fallback rule without quota-wait, pure.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseQuota } from "../core/quota.ts";
+import { createQuotaRule } from "../core/strategy/quota-rule.ts";
+import type { ContactAsk, ContactKind, QuotaView, QuotaWindow, RiskClass } from "../core/strategy/types.ts";
 import { seeded } from "./rand.ts";
 
 /** A rejecting 429 as pi's `after_provider_response` hands it over (lowercase keys; quota-wait design §3 F2): resets in Unix
@@ -70,4 +72,61 @@ test("Q-1 property: every reading of random header values is well-formed", () =>
       assert.equal(new Date(r.resetAt).toISOString(), r.resetAt, JSON.stringify(h));
     }
   }
+});
+
+// LF9.T6: the fallback rule (S43), only while quota-wait is absent.
+
+const rule = createQuotaRule({ maxCloud: 2, q5hOpenEnded: 0.8 });
+const view = (over: { inFlight?: number; q5h?: number; q7d?: number; quotaWait?: boolean } = {}): QuotaView => ({
+  active: [], cloudInFlight: over.inFlight ?? 0, quotaWait: over.quotaWait ?? false,
+  util: new Map<QuotaWindow, number>([...(over.q5h === undefined ? [] : [["5h", over.q5h] as const]), ...(over.q7d === undefined ? [] : [["7d", over.q7d] as const])]),
+});
+const ask = (kind: ContactKind, cls: RiskClass = "standard", over: Partial<ContactAsk> = {}): ContactAsk =>
+  ({ kind, open: kind === "handoff", cls, t2: false, ...over });
+
+test("Q-4 S43's table", () => {
+  // no readings, nothing in flight: go
+  assert.equal(rule(view(), ask("review")), "go");
+  assert.equal(rule(view(), ask("handoff")), "go");
+  // in-flight at maxCloud → queue, whatever the ask
+  assert.equal(rule(view({ inFlight: 1 }), ask("review")), "go");
+  assert.equal(rule(view({ inFlight: 2 }), ask("review")), "queue");
+  assert.equal(rule(view({ inFlight: 3 }), ask("review", "elevated")), "queue");
+  assert.equal(rule(view({ inFlight: 2 }), ask("handoff", "standard", { t2: true })), "queue");
+  // q5h at or above q5hOpenEnded: no open-ended contact, except an elevated review and a t2 card
+  assert.equal(rule(view({ q5h: 0.85 }), ask("handoff")), "deny");
+  assert.equal(rule(view({ q5h: 0.8 }), ask("handoff")), "deny");
+  assert.equal(rule(view({ q5h: 0.79 }), ask("handoff")), "go");
+  assert.equal(rule(view({ q5h: 0.85 }), ask("handoff", "elevated")), "deny");
+  assert.equal(rule(view({ q5h: 0.85 }), ask("handoff", "standard", { t2: true })), "go");
+  assert.equal(rule(view({ q5h: 0.85 }), ask("review", "elevated", { open: true })), "go");
+  assert.equal(rule(view({ q5h: 0.85 }), ask("review", "standard", { open: true })), "deny");
+  // the 7d window does not gate open-ended contacts; bounded contacts go
+  assert.equal(rule(view({ q7d: 0.95 }), ask("handoff")), "go");
+  assert.equal(rule(view({ q5h: 0.95 }), ask("review")), "go");
+  assert.equal(rule(view({ q5h: 0.95 }), ask("corrective")), "go");
+  // exhausted (a window at 1): an elevated review waits, a standard review drops a tier
+  for (const w of [{ q5h: 1 }, { q7d: 1 }, { q5h: 1.2, q7d: 0.3 }]) {
+    assert.equal(rule(view(w), ask("review", "elevated")), "wait", JSON.stringify(w));
+    assert.equal(rule(view(w), ask("review")), "downgrade", JSON.stringify(w));
+    assert.equal(rule(view(w), ask("integration", "elevated")), "wait", JSON.stringify(w));
+    assert.equal(rule(view(w), ask("plan-review")), "downgrade", JSON.stringify(w));
+  }
+  assert.equal(rule(view({ q5h: 0.99 }), ask("review", "elevated")), "go");
+});
+
+test("Q-4 quota-wait present → always go", () => {
+  for (const v of [view({ inFlight: 5 }), view({ q5h: 0.9 }), view({ q5h: 1, q7d: 1, inFlight: 9 })]) {
+    const w = { ...v, quotaWait: true };
+    for (const a of [ask("review"), ask("review", "elevated"), ask("handoff"), ask("plan-review"), ask("corrective", "elevated")]) {
+      assert.equal(rule(w, a), "go", JSON.stringify([[...w.util], w.cloudInFlight, a]));
+    }
+  }
+});
+
+test("Q-4 the limits are the composition's (localFirst.quotaFallback)", () => {
+  const strict = createQuotaRule({ maxCloud: 1, q5hOpenEnded: 0.5 });
+  assert.equal(strict(view({ inFlight: 1 }), ask("review")), "queue");
+  assert.equal(strict(view({ q5h: 0.6 }), ask("handoff")), "deny");
+  assert.equal(rule(view({ q5h: 0.6 }), ask("handoff")), "go");
 });
