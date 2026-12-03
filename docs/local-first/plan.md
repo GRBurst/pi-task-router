@@ -1774,10 +1774,15 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   sibling in its checks through the shell's `run` seam and checks the four lines: a revise, the left waiter, the
   holder's merge and the re-reviewed (rebased) merge.
 
-#### LF11.T8 Checks per level (TREE-8) `[ ] todo`
+#### LF11.T8 Checks per level (TREE-8) `[x] done`
 - Files: `core/local/levelchecks.ts` (new), `core/local/merge.ts`; test `lf-integration` (new).
 - RED: a parent with two merged children → the queue's checks step runs the parent's and both children's checks (deduplicated) on the rebased tree; a red child check → the ladder; property: no merge refused for size.
 - GREEN: D76.
+- As built: `checksFor(node, own)` (pure) = the node's checks, then the `check` of each child of its split in `node.merged`
+  (split order; direct children only), each command once; step 5 runs them for a local-first node in its worktree after
+  the rebase (and the root's split-file commit), each vetted as the branch check is. A red child check is step 5's red:
+  MQ-3's one bounded fix, then the ladder (`reason: check`). The size property (three seeded levels of up to 2100
+  lines under a 20-line `maxDiffLines`) holds since SIZE-8 (LF5): it is a guard, green from the start.
 
 #### LF11.T8a The integration's reviewer (CON-13 a) `[x] done`
 - Files: `core/local/integration.ts` (new); test `lf-integration` "reviewer".

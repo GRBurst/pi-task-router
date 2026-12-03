@@ -27,6 +27,7 @@ import type { NodeDeps, RouterTool } from "./branchtool.ts";
 import { contractOf, nodeLine, nodeOf, nodeOfBranch, openChildren, parentOf, refFormatOk, type Node, type Tree } from "./tree.ts";
 import { dropSplitFiles, isSplitFile } from "./split.ts";
 import type { MqFixPort } from "./mqfix.ts";
+import { checksFor } from "./levelchecks.ts";
 import { createContacts, type ContactRecord } from "./contacts.ts";
 import { linesOf, withoutSplits } from "./size.ts";
 import { cutBytes, fileHunks, overCapInput } from "./overcap.ts";
@@ -590,7 +591,9 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   // ── 5 checks: the branch check (a plan unit's from the plan), then mergeGate.extraChecks, then the merged tasks' checks per
   //    plans.regression, in the worktree; the first failure refuses ──
   const checks: CheckRun[] = [];
-  const own = bound ? bound.tasks.map((x) => x.check) : rec?.check ? [rec.check] : [];
+  // TREE-8 (LF11.T8, D76): a local-first node's merge up runs its merged children's checks too, on the rebased tree
+  const mine = bound ? bound.tasks.map((x) => x.check) : rec?.check ? [rec.check] : [];
+  const own = lf && self ? checksFor(self, mine) : mine;
   const earlier = bound && s.plans.regression !== "off" ? regressionTasks(s, bound, p.branches.all()) : [];
   // review F7: the branch check (a plan unit's checks and its regression checks too) is the model's text; the git classifier
   // reads each before the router runs any
