@@ -3,6 +3,7 @@
 // b10964 on, and applies it only when the chat template yields a thinking end tag (a specialised template ignores it silently):
 // the router sends the field only to a server whose `/props` say both. The server's facts come from `serving.ts` (the injected
 // `fetch`, NR-5).
+import type { PolicyResult, RequestInfo } from "../api.ts";
 import type { ServingFacts } from "./serving.ts";
 
 /** The first llama-server build that reads the budget from the request (b10964, b29c606; design §5.7). */
@@ -49,3 +50,12 @@ export function createThinking(d: ThinkingDeps) {
     reset(): void { told = false; },
   };
 }
+
+type Hook = NonNullable<Extract<PolicyResult, { model: string }>["beforeRequest"]>;
+/** LOC-3 c (plan LF12.T4, S51): `hold` first (the local queue), then `rewrite` the payload it let through; a hold that ended without
+ *  the stream (its `signal` aborted: kill, pause, Esc, the actor's timeout) answers the payload as it came. */
+export const afterHold = (hold: Hook, rewrite: (payload: unknown, info: RequestInfo) => Promise<unknown>): Hook =>
+  async (payload, info) => {
+    const held = await hold(payload, info);
+    return info.signal.aborted ? held : rewrite(held, info);
+  };

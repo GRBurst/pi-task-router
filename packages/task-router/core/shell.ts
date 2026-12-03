@@ -40,6 +40,11 @@ import { byModel, enabled } from "./members.ts";
 import { createPolicy } from "./policy.ts";
 import { armsToMap, assign } from "./strategy/arms.ts";
 import { budgetLine, localFirst } from "./strategy/local-first.ts";
+import { budgetField } from "./facts.ts";
+import type { RegistryLike } from "./facts.ts";
+import { createServing } from "./local/serving.ts";
+import type { Serving, ServingFetch } from "./local/serving.ts";
+import { afterHold, createThinking } from "./local/thinking.ts";
 import { spotCheckDue, spotCheckText } from "./spotcheck.ts";
 import type { Child, PolicyDeps } from "./policy.ts";
 import { createRoutingProfile, profileCommand, startModel, userChoseModel } from "./profile.ts";
@@ -91,6 +96,9 @@ export type Deps = {
   routerVersion?: string;
   /** pi's command line, read for a model flag (PRO-4, X43); default `process.argv`. */
   argv?: readonly string[];
+  /** The fetch llama-server's `/props` are read through (LOC-3 a, LOC-8, NR-5); absent = nothing is read and a medium child's thinking budget is
+   *  unsupported. `index.ts` injects the global one. */
+  servingFetch?: ServingFetch;
 };
 
 const VERDICTS = ["accepted", "partial", "rejected"] as const;
@@ -193,11 +201,28 @@ export function install(pi: PiLike, deps: Deps) {
   const holds = createHolds({ now: nowMs, sleep: pd.sleep, affinityMs: () => lqs.affinitySec * 1000, queued: localQueued,
     roleOf: (sid) => (sid === "main" ? "main" : (tickets.owner(sid)?.role ?? "fixer") === "fixer" ? "child" : "review"),
     log: (i) => log.lqueue({ ...i, sessionId }) });
+  // LOC-3 (LF12.T3, T4): a package child at medium has E13's budget set in the payload of each request it sends to a local model, after its
+  // wait for the stream. The model's budget field is the registry's (X36: the main session's ctx); the server's facts, per member URL, are
+  // read through the injected fetch once per session (LOC-8).
+  let registry: RegistryLike | undefined;
+  const servings = new Map<string, Serving>();
+  const servingOf = (model: string): Serving | undefined => {
+    const url = byModel(settings.models, model)?.health;
+    if (url === undefined || deps.servingFetch === undefined) return undefined;
+    if (!servings.has(url)) servings.set(url, createServing({ fetch: deps.servingFetch, url }));
+    return servings.get(url);
+  };
+  const thinking = createThinking({ local: (model) => byModel(settings.models, model)?.route === "local",
+    facts: async (model) => (await servingOf(model)?.facts()) ?? "unknown", field: (model) => budgetField(registry, model),
+    note: (text) => { try { ui?.notify?.(text, "warning"); } catch { /* a note is advisory */ } } });
   const policy: SpawnPolicy = async (args, caller) => {
     const r = await routed(args, caller);
     if ("reject" in r) return r;
     placed.add(args.name);
-    return hooked(r.model) ? { ...r, ...requestHooks(settings, holds.beforeRequest) } : r;
+    if (!hooked(r.model)) return r;
+    const node = (r.meta as { node?: unknown } | undefined)?.node;
+    const budget = r.thinkingLevel === "medium" && typeof node === "string" ? strategy.child(childArms(node)).budget : undefined;
+    return { ...r, ...requestHooks(settings, afterHold(holds.beforeRequest, (p, info) => thinking.rewrite(p, info.model, budget))) };
   };
   const failover = createFailover({ ...pd, log });
   const guards = createGuards(pd);
@@ -327,6 +352,7 @@ export function install(pi: PiLike, deps: Deps) {
   let pending: Promise<unknown> | undefined;
   const begin = (e: any, ctx: any): void => {
     track(ctx);
+    if (!isChild(ctx)) { registry = ctx?.modelRegistry ?? registry; servings.clear(); thinking.reset(); } // LOC-3: a session's own facts and note
     const sid = sessionId && !isChild(ctx) ? sessionId : undefined;
     let branch: unknown[] = [];
     try { branch = ctx?.sessionManager?.getBranch?.() ?? []; } catch { branch = []; }

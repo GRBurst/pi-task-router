@@ -167,3 +167,75 @@ test("LOC-3 payload: an unsupported server → the payload unchanged and one bud
     assert.deepEqual(x.notes, [BUDGET_UNSUPPORTED, BUDGET_UNSUPPORTED], "once per session");
   }
 });
+
+// LF12.T4 (LOC-3 c; plan S51, XR PS-1): the shell's request hook of a package child at medium: wait for the local stream (LF10.T6),
+// then set the budget. A real package node over real git, the actor's fake at API 3, a fake server behind the injected `servingFetch`.
+const SERVER = { models: { "qwen-local": { health: URL0, slots: 4 } } };
+const E13 = (level: "unbounded" | "16k" | "32k") => medium([+(level === "unbounded"), +(level === "16k"), +(level === "32k")]);
+const request = (h: Awaited<ReturnType<typeof rig>>["h"], name: string, p: Placed, payload: unknown, model?: string) =>
+  h.a.request(name, p, payload, model === undefined ? {} : { model });
+const tick = () => new Promise((r) => setImmediate(r));
+
+test("LOC-3 a medium child's every request carries its E13 budget; unbounded, an xhigh child and a cloud-retuned child carry none", async () => {
+  for (const [level, tokens] of [["16k", 16384], ["32k", 32768]] as const) {
+    const s = await rig({ ...SERVER, ...E13(level) }, { servingFetch: served(GOOD) });
+    const p1 = await s.pkg("p1");
+    assert.equal(p1.thinkingLevel, "medium");
+    for (const n of [1, 2, 3]) {
+      const r = await request(s.h, "p1", p1, { n });
+      assert.deepEqual(r.payload, { n, thinking_budget_tokens: tokens }, `${level}: request ${n}`);
+      s.h.a.usage("p1", r.requestId);
+    }
+    assert.deepEqual(s.notes, []);
+  }
+  const un = await rig({ ...SERVER, ...E13("unbounded") }, { servingFetch: served(GOOD) });
+  assert.deepEqual((await request(un.h, "p1", await un.pkg("p1"), { n: 1 })).payload, { n: 1 }, "unbounded: no field");
+  const x = await rig({ ...SERVER, experiments: { cloudOnlyShare: 0, factors: { E13: { enabled: true, weights: [0, 1, 0] } } } }, { servingFetch: served(GOOD) });
+  const px = await x.pkg("p1");
+  assert.equal(px.thinkingLevel, "xhigh");
+  assert.deepEqual((await request(x.h, "p1", px, { n: 1 })).payload, { n: 1 }, "an xhigh child: no field, whatever E13 is");
+  const m = await rig({ ...SERVER, ...E13("16k") }, { servingFetch: served(GOOD) });
+  const pm = await m.pkg("p1");
+  assert.deepEqual((await request(m.h, "p1", pm, { n: 1 }, "anthropic/claude-sonnet-5")).payload, { n: 1 }, "retuned to the cloud: none");
+  assert.deepEqual(m.notes, [], "and no note");
+});
+
+test("LOC-3 the field is the registry's compat field; an unsupported server or no injected fetch → no field, one note", async () => {
+  const reg = { find: (p: string, id: string) => (p === "llama" && id === "qwen3.8" ? { reasoning: true, compat: { thinkingTokenBudgetField: "thinking_budget" } } : undefined) };
+  const s = await rig({ ...SERVER, ...E13("16k") }, { servingFetch: served(GOOD), registry: reg });
+  const r = await request(s.h, "p1", await s.pkg("p1"), { n: 1 });
+  assert.deepEqual(r.payload, { n: 1, thinking_budget: 16384 });
+  for (const [why, fetch] of [["an old build", served({ build_info: "b10963-0000000", chat_template: TEMPLATE })], ["no thinking end tag", served({ build_info: "b10964-b29c606", chat_template: "x" })],
+    ["no injected fetch (NR-5)", undefined]] as const) {
+    const u = await rig({ ...SERVER, ...E13("16k") }, { servingFetch: fetch });
+    const p = await u.pkg("p1");
+    for (const n of [1, 2]) {
+      const q = await request(u.h, "p1", p, { n });
+      assert.deepEqual(q.payload, { n }, `${why}: unchanged`);
+      u.h.a.usage("p1", q.requestId);
+    }
+    assert.deepEqual(u.notes, [BUDGET_UNSUPPORTED], `${why}: one note`);
+  }
+});
+
+test("LOC-3 the hook composes with the queue: wait first, then rewrite; an aborted hold returns the payload unchanged (S51)", async () => {
+  const s = await rig({ ...SERVER, ...E13("16k") }, { servingFetch: served(GOOD) });
+  const p1 = await s.pkg("p1"), p2 = await s.pkg("p2");
+  const first = await request(s.h, "p1", p1, { n: 1 });
+  assert.deepEqual(first.payload, { n: 1, thinking_budget_tokens: 16384 }, "a free stream: at once");
+  const second = request(s.h, "p2", p2, { n: 2 });
+  await tick();
+  assert.deepEqual(s.h.a.held(), ["r2"], "p2 waits while p1 holds the stream");
+  s.h.a.usage("p1", first.requestId);
+  assert.deepEqual((await second).payload, { n: 2, thinking_budget_tokens: 16384 }, "granted, then rewritten");
+  // a hold that leaves without the stream (kill, pause, Esc, the actor's timeout) answers the payload as it came
+  const third = request(s.h, "p1", p1, { n: 3 });
+  await tick();
+  const ac = new AbortController(), p = { n: 4 };
+  const held = p2.beforeRequest!(p, { name: "p3", model: QWEN, requestId: "rx", signal: ac.signal });
+  await tick();
+  ac.abort("aborted");
+  assert.equal(await held, p, "unchanged: the same object");
+  s.h.a.usage("p2", (await second).requestId);
+  await third;
+});

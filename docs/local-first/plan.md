@@ -1633,11 +1633,21 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   notice (`ui.notify`, as the other `task-router:` notices), not an outcome-log line: no schema change. Plant seen: the support check
   skipped → "LOC-3 payload: an unsupported server …" fails.
 
-#### LF12.T4 Wiring into `beforeRequest` (LOC-3 c) `[ ] todo`
+#### LF12.T4 Wiring into `beforeRequest` (LOC-3 c) `[x] done`
 - Files: `core/local/package.ts`; test `lf-thinking` "LOC-3".
 - Depends: LF10.T6; XR PS-1.
 - RED: a medium child's every request (fake API 3) carries the field; the hook composes with the queue (LF10.T6): wait first, then rewrite; an aborted hold returns the payload unchanged (S51).
 - GREEN: `beforeRequest = (p, info) => lq.hold(info).then(() => rewrite(p))`.
+- As built: the composition is the shell's (`policy` wrapper, `core/shell.ts`), not `package.ts`: since D114 the hooks are attached there
+  (`requestHooks(settings, …)`). `afterHold(hold, rewrite)` (`core/local/thinking.ts`) = hold first (`holds.beforeRequest`, LF10.T6), then the rewrite
+  of the payload it let through; a hold whose `info.signal` aborted (kill, pause, Esc, the actor's timeout) answers the payload as it came (S51).
+  A hooked child's budget is fixed at its spawn: its result's `thinkingLevel` is `medium` and `meta.node` names its node →
+  `strategy.child(childArms(node)).budget`; every other child (xhigh, no package) has none. The rewrite decides per request from `info.model`
+  (a hooked child a failover retuned to the cloud gets nothing, no note). Ports: `registry` = the main session's `ctx.modelRegistry` (taken at
+  its `session_start`, X36); the server's facts per member `health` URL through the new `Deps.servingFetch` (LOC-8, NR-5: `serving.ts` was
+  waiting for this reader; `index.ts` injects `globalThis.fetch`, the one place; a harness without it: `unknown` → one `budget-unsupported`
+  notice, no read); the note goes to `ui.notify` once per session (reset at `session_start`). Test `lf-thinking` "LOC-3 …" (red: the
+  payload came back without the field). Plant seen: the `signal.aborted` guard dropped → the S51 case fails.
 
 #### LF12.T5 Children's soft hint (LOC-5 a) `[ ] todo`
 - Files: `core/local/childtrips.ts`; test `lf-context` (new) "child soft".
