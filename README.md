@@ -102,7 +102,7 @@ Its settings are `~/.pi/agent/task-router/settings.json` (keys and defaults:
 
 | Package | Used by | Without it |
 |---|---|---|
-| pi-actor-subagents | required by `task-router` (spawn-policy API) | the router warns once and routes nothing (no `task_verdict`, no task cards, no nudge; its effort guard stays on). The router's local mode needs the actor's spawn API (the third patch): with an actor that lacks it, local mode warns once, refuses every merge and offers no plans. Patched build via pi-setup's Nix module (`programs.pi.actorSubagents`); upstream support pending. |
+| pi-actor-subagents | required by `task-router` (spawn-policy API) | the router warns once and routes nothing (no `task_verdict`, no task cards, no nudge; its effort guard stays on). The router's local mode needs the actor's spawn API (the third patch): with an actor that lacks it, local mode warns once, refuses every merge and offers no plans. The router's local-first needs the actor's request hooks (`spawnPolicyApi` 3, the request-hooks patch): below it a local-first session stays cloud-first with one notice, unless `localFirst.experimental` (then a degraded preview: one notice, spawns placed, no child gating, budgets, breakers from results or `contextFiles`). Patched build via pi-setup's Nix module (`programs.pi.actorSubagents`); upstream support pending. |
 
 ### Together with the Nix module or pi-economics
 

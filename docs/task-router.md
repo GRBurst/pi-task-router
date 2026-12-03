@@ -35,7 +35,7 @@ on. Spawns, moves, escalations and verdicts go to the outcome log
 | `enable` | `false` | entry `task-router` of pi-setup's registry `programs.pi.extensions` (pi-setup links `<agentDir>/extensions/task-router` → the package; `forChildren = false`); asserts `programs.pi.actorSubagents` (below) |
 | `package` | the flake's `packages/task-router` | the extension (`package.json`, `index.ts`, `core/`); its tests run when it builds |
 | `settings` | `{}` | written to `<agentDir>/task-router/settings.json` when non-empty (`<agentDir>` = `programs.pi.agentDir`); free-form, the schema and defaults are `packages/task-router/core/settings.ts` (`models` and `importanceTable` merge over the defaults: `models.<member>` field by field, `model = ""` removes the member; a given table cell replaces the default cell); the rollback to the routing before the new defaults is `lib.importJSON` of `packages/task-router/test/fixtures/today-config.json`; pi-setup's `programs.pi.router.localHealthUrl`, when set, is `models.qwen-local.health` |
-| `profile` | `"cloud-first"` | the routing profile a session starts with ("Routing profiles", below): `"local-first"` defines `settings.profile = lib.mkDefault "local-first"` (a `settings.profile` given in `settings` wins); the default writes nothing; before 0.5.0 local-first needs `settings.localFirst.experimental = true` |
+| `profile` | `"cloud-first"` | the routing profile a session starts with ("Routing profiles", below): `"local-first"` defines `settings.profile = lib.mkDefault "local-first"` (a `settings.profile` given in `settings` wins); the default writes nothing; before 0.5.0 local-first needs `settings.localFirst.experimental = true`, and an actor with `passthru.spawnPolicyApi >= 3` unless that flag is set (an assertion) |
 | `localMode.enable` | `false` | local mode (below): defines `settings.mode = lib.mkDefault "local"`, so the settings file is written even for `settings = {}`; asserts `enable` (`pi-task-router: programs.piTaskRouter.localMode.enable requires programs.piTaskRouter.enable`) and that a given `settings.mode` is `"local"` (`pi-task-router: programs.piTaskRouter.localMode.enable needs programs.piTaskRouter.settings.mode = "local" (found …)`) |
 
 Models are configured through `settings.models`, as in the option's example:
@@ -61,7 +61,9 @@ A session runs under one routing profile (local-first plan LF3; the design:
 this document describes, and the default. `local-first` makes the main session
 a coordinator whose local children do the work, one fresh child per package;
 its mechanism arrives over the next releases, so it is a preview: before 0.5.0
-it needs `"localFirst": {"experimental": true}`. Without it the settings check
+it needs `"localFirst": {"experimental": true}`. It also needs the actor's
+request hooks (spawn policy API 3; "Hard dependency", below): below them it
+is refused, or under the flag a degraded preview. Without it the settings check
 reports `profile local-first is experimental before 0.5.0; set
 localFirst.experimental` and drops the key, and `/profile local-first` answers
 with the same notice.
@@ -1239,7 +1241,23 @@ with passthru.spawnPolicyApi >= 1 …`). Local mode needs `spawnPolicyApi >= 2`
 (the overseer spawns through the API's `spawn` and `childTools`): with
 `localMode.enable` a third assertion says so (`pi-task-router:
 programs.piTaskRouter.localMode requires programs.pi.actorSubagents with
-passthru.spawnPolicyApi >= 2 …`). Without Nix (`pi install`), a missing
+passthru.spawnPolicyApi >= 2 …`). Local-first needs `spawnPolicyApi >= 3`
+(the request hooks: `beforeRequest`, `afterResponse`, `hookTimeoutMs`, the
+`usage`, `tool_result` and `hook` events; local-first spec §2.6): with
+`profile` (or `settings.profile`) local-first a fourth assertion says so
+(`pi-task-router: profile local-first needs programs.pi.actorSubagents with
+passthru.spawnPolicyApi >= 3 (or settings.localFirst.experimental = true)`),
+unless `settings.localFirst.experimental` is set. At run time the router reads
+the level from the API object (`policyApi` 3; absent: 2 with the spawn API,
+else 1) at each `session_start` and `/profile local-first`: below 3 a
+local-first session stays cloud-first, written nowhere, with one notice
+("task-router: profile local-first needs the actor's spawn policy API 3 (found
+API 2); …"); under `localFirst.experimental` it runs as a degraded preview
+with one notice per process ("task-router: local-first on the actor's spawn
+policy API 2 is a degraded preview: no child gating, budgets, breakers from
+results or contextFiles"): spawns are placed, without request hooks. At API 3
+a local-first spawn's policy result carries the hooks, `hookTimeoutMs` =
+`localFirst.localQueue.hookTimeoutSec` × 1000. Without Nix (`pi install`), a missing
 actor is reported once at `session_start` ("task-router: needs
 pi-actor-subagents with the spawn-policy API (__subagentsApi_v1), which is
 not loaded; task-router routing is off …"): no `task_verdict`, no
