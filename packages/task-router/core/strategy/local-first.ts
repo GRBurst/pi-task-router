@@ -11,8 +11,8 @@ import { breaker } from "./breakers.ts";
 import { createQuotaRule } from "./quota-rule.ts";
 import { child, context } from "./limits.ts";
 
-/** SIZE-9: the budgets line (`brief.ts`), re-exported here: the mechanism reaches strategy files only through this one (NR-6). */
-export { budgetLine } from "./brief.ts";
+/** SIZE-9: the budgets line (`brief.ts`), and LF13's `lean` and `LEAN_TOOLS`, re-exported here: the mechanism reaches strategy files only through this one (NR-6). */
+export { budgetLine, lean, LEAN_TOOLS } from "./brief.ts";
 /** S39's reviewer strength, re-exported for the same reason: an approval is reused only for a choice no stronger (review lf56 m6). */
 export { strength } from "./reviewer.ts";
 /** S42's counting (the breaker's input), re-exported for the same reason: the child's trips (LF8.T7) count its events here. */
