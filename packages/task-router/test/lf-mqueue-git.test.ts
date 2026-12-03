@@ -3,7 +3,7 @@
 // tree is reviewed again (`rereview: true`); an unchanged commit and tree reuse their approval.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { nodeRig } from "./node-rig.ts";
 import { startNode } from "../core/local/branchtool.ts";
@@ -161,6 +161,21 @@ test("split files", async () => {
   assert.equal(second.commit, tip);
   assert.equal(x.reviews.length, before + 1, "no re-review after the approval");
   assert.deepEqual(files("main").filter((f) => f.includes("split/")), []);
+});
+
+// rv-lf11 N3: the root's split files are the tracked ones: an ignored stray under `<plans.dir>/split/` (and no tracked split file)
+// is no split file to drop, never a `git` error
+test("split files: an ignored stray is none", async () => {
+  const x = nodeRig();
+  const dir = x.settings.plans.dir, root = await x.node({ slug: "auth", estimate: { kind: "code", lines: 2 } });
+  x.r.commit(".gitignore", "*.tmp\n", "ignore", root.worktree);
+  x.r.commit("lib.ts", "a\n", "work", root.worktree);
+  mkdirSync(join(root.worktree, dir, "split"), { recursive: true });
+  writeFileSync(join(root.worktree, dir, "split", "stray.tmp"), "x\n");
+  const tip = x.r.git(["rev-parse", "HEAD"], root.worktree);
+  const r = await x.merge({ branch: root.branch });
+  assert.equal(r.status, "merged", r.detail);
+  assert.equal(r.commit, tip, "no removal commit");
 });
 
 // rv-lf11 M1: the rebase and its abort are one port; an abort that fails leaves the worktree mid-rebase, and the answer says so

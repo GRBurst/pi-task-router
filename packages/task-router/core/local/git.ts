@@ -69,8 +69,8 @@ export type Git = {
   // ── plans (L7, design §3.5.2; plan S21, D50) ──
   /** The ones among `files` (relative to `repo`) whose working copy holds `word` as a whole word (`git grep -w -F`). */
   grepWord(repo: string, word: string, files: string[]): Promise<string[]>;
-  /** The first `n` tracked paths (`git ls-files`); [] when git fails. */
-  lsFiles(repo: string, n: number): Promise<string[]>;
+  /** The first `n` tracked paths (`git ls-files`; under `path` when given, rv-lf11 N3); [] when git fails. */
+  lsFiles(repo: string, n: number, path?: string): Promise<string[]>;
   /** D50: a commit on `parent` whose tree is `parent`'s with `path` set to `content`, built in a temporary index (plumbing),
    *  so the main checkout's index and files are never touched; no ref moves. `out` = the new commit. */
   commitFile(repo: string, parent: string, path: string, content: string, message: string): Promise<Res>;
@@ -195,8 +195,8 @@ export function createGit(run: GitRun): Git {
       const r = await run(["-c", "core.quotepath=off", "grep", "-l", "-w", "-F", "-e", word, "--", ...files], repo, STAT_MS);
       return r.exit === 0 ? r.out.split("\n").filter((p) => p !== "") : [];
     },
-    async lsFiles(repo, n) {
-      const r = await run(["ls-files", "-z"], repo, STAT_MS);
+    async lsFiles(repo, n, path) {
+      const r = await run(["ls-files", "-z", ...(path === undefined ? [] : ["--", path])], repo, STAT_MS);
       return r.exit === 0 ? r.out.split("\0").filter((p) => p !== "").slice(0, n) : [];
     },
     async show(repo, rev, path) {

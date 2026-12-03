@@ -126,10 +126,11 @@ export async function commitSplit(git: Pick<Git, "commitPath"> & Partial<Pick<Gi
 }
 
 /** D85, Q26 (LF11.T5a): the split plans never reach a main branch: in the root's worktree (clean), one commit removes
- *  `<plans.dir>/split/**` (`commitPath`; hooks run). `out` = the new commit; undefined: there is no split file. A failure (a hook's
+ *  `<plans.dir>/split/**` (`commitPath`; hooks run). `out` = the new commit; undefined: there is no tracked split file. A failure (a hook's
  *  refusal) gives its output and restores the files as they were. */
-export async function dropSplitFiles(git: Pick<Git, "commitPath">, worktree: string, plansDir: string, branch: string): Promise<Result<string> | undefined> {
+export async function dropSplitFiles(git: Pick<Git, "commitPath" | "lsFiles">, worktree: string, plansDir: string, branch: string): Promise<Result<string> | undefined> {
   const rel = `${plansDir.replace(/\/+$/, "")}/split`, abs = join(worktree, rel);
+  if ((await git.lsFiles(worktree, 1, rel)).length === 0) return undefined; // rv-lf11 N3: the tracked ones decide (an ignored stray: none)
   let kept: Array<[string, Buffer]>;
   try { kept = readdirSync(abs, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => [join(e.parentPath, e.name), readFileSync(join(e.parentPath, e.name))]); }
   catch { return undefined; }

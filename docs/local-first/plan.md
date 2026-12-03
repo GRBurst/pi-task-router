@@ -1899,6 +1899,8 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   no message. Test `lf-fit` "TREE-9: a miss while the node merges up → its contact only".
 - N1: a holding's release keeps its `Lock`; after a restore replaced the lock (and released the holding) it does nothing, and
   `tidy` drops only the map's own lock. Test `lf-mqueue` "MQ-4: a release after a restore under the holder is harmless".
+- N3: `dropSplitFiles` decides on the tracked split files (`Git.lsFiles` takes an optional path); an ignored stray alone is no
+  split file (it was a permanent `git` error). Test `lf-mqueue-git` "split files: an ignored stray is none".
 
 ### LF12 — Thinking budget per request; context values (design §5.7; gaps 19, 20)
 
