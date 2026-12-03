@@ -137,6 +137,8 @@ export function install(pi: PiLike, deps: Deps) {
   const log = createOutcomeLog({ append, now, armed, arms: sessionArms });
   /** The session's arms as a map (S33): what the strategy parts read. */
   const armMap = (): Record<string, string> => armsToMap(arms.armsFor("session", sessionId ?? ""));
+  /** LF12.T1 (LOC-2): a package child's arms (E12, E13, ...): the draws of its unit `<session>:<node>` from the snapshot. */
+  const childArms = (node: string): Record<string, string> => armsToMap(arms.armsFor("child", `${sessionId ?? ""}:${node}`));
 
   const nowMs = () => now().getTime();
   const api = deps.api ?? (() => (globalThis as { __subagentsApi_v1?: SubagentsApiV1 }).__subagentsApi_v1);
@@ -427,7 +429,9 @@ export function install(pi: PiLike, deps: Deps) {
     ...(settings.localFirst.experimental && { nodes: { tree, localFirst: () => profile.current() === "local-first", caps: () => strategy.treeCaps(armMap()),
       strategy, arms: armMap, log: nodeLog,
       // LF14.T1: E3's unit is the review: the session's id, the node and the reviewed commit (the same node's same commit keeps its draw)
-      reviewArms: (unit) => armsToMap(arms.armsFor("review", `${sessionId ?? ""}:${unit}`)) } }) });
+      reviewArms: (unit) => armsToMap(arms.armsFor("review", `${sessionId ?? ""}:${unit}`)),
+      // LF12.T1 (LOC-2): E12, E13 are drawn per package child, from the session's snapshot, at its node's start
+      childArms } }) });
   // PRO-7 (S34a): a local session registers the local tools and hooks it lacks (a cloud-first default: at its first switch to
   // local-first); the tools whose component the profile turns off leave the active set (pi cannot unregister a tool) and come
   // back with it. Nothing changes while the set stays (the legacy local mode, a cloud-first session).

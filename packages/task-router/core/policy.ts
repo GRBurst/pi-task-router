@@ -389,12 +389,12 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
       return result(f.model, effort);
     }
     if (place?.member !== undefined) {
-      // The placement's start member (TREE-6, PRO-10 b) alone, without failover; a package child at `xhigh` (E12 off; LF12.T1).
+      // The placement's start member (TREE-6, PRO-10 b) alone, without failover; a package child at its node's effort (E12, LF12.T1).
       const pm = named(s.models, place.member);
       if (!pm?.model) return reject([`the start member ${place.member} is blank or missing in the router settings`]);
       plan.reasons.push(`placement: ${place.meta.node ? `package ${place.meta.node}` : `kind ${card.kind} is local`} on ${pm.name}`);
       const to = await resolveLeg(d, { name: args.name, cands: [pm], planned: pm, step: plan.worker.step,
-        effort: place.meta.node ? "xhigh" : args.thinkingLevel, pinned: false, failover: [], entry });
+        effort: place.effort ?? (place.meta.node ? "xhigh" : args.thinkingLevel), pinned: false, failover: [], entry });
       if (!to.ok) return reject(to.errors);
       plan.reasons.push(to.value.why);
       await withCf();

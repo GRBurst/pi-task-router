@@ -17,8 +17,9 @@ import type { Node, SplitChild, Tree } from "./tree.ts";
  *  `submitSplit`: the child tool `submit_split` for a package node (TREE-13). */
 export type LocalFirstView = { tree: Tree; strategy: Strategy; arms: Arms; startMember?: string; submitSplit?(node: string): ChildTool | undefined };
 /** `member`: the start member, alone (absent: today's planning); `cwd`, `brief`, `guard`: the package's; `meta`: added to the
- *  result's. */
-export type Placement = { member?: string; cwd?: string; brief?: string; guard?: SyncGuard; childTools?: ChildTool[]; meta: Record<string, unknown> };
+ *  result's; `effort`: a package child's thinking level, its node's (LOC-4: xhigh after the ladder's retry). */
+export type Placement = { member?: string; cwd?: string; brief?: string; guard?: SyncGuard; childTools?: ChildTool[]; meta: Record<string, unknown>;
+  effort?: "xhigh" | "medium" };
 
 /** R26 (review M3): the git subcommands a package child may run, an allow-list: each reads or changes only its own repository.
  *  Not on it: whatever reaches a remote (push, fetch, pull, remote, clone, ls-remote, archive --remote, send-email), runs a
@@ -98,7 +99,8 @@ export function placePackage(card: Card & { package: string }, v: LocalFirstView
   // TREE-13: submit_split and its rule while the node's depth is below the cap
   const caps = v.strategy.treeCaps(v.arms), tool = n.depth < caps.maxDepth ? v.submitSplit?.(id) : undefined;
   const budgets = budgetLine(v.strategy.sessionTier(v.arms), v.strategy, v.arms);
-  const at = { cwd: n.worktree, brief: packageBrief(n, c, tool && caps.maxChildren, budgets), guard: packageGuard, ...(tool && { childTools: [tool] }) };
+  const at = { cwd: n.worktree, brief: packageBrief(n, c, tool && caps.maxChildren, budgets), guard: packageGuard, ...(tool && { childTools: [tool] }),
+    effort: n.effort };
   return { ok: true, value: card.t2.length ? { ...at, meta: { node: id, contact: "open" } } : { ...at, ...(v.startMember !== undefined && { member: v.startMember }), meta: { node: id } } };
 }
 

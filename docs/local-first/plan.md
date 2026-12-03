@@ -1602,12 +1602,20 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 
 ### LF12 — Thinking budget per request; context values (design §5.7; gaps 19, 20)
 
-#### LF12.T1 Child effort (LOC-2) `[ ] todo`
+#### LF12.T1 Child effort (LOC-2) `[x] done`
 - Files: `core/local/package.ts`, `core/strategy/local-first.ts` (`child`); test `lf-thinking` (new) "LOC-2".
 - RED: child arms `{E12: "medium"}` → `thinkingLevel: "medium"`; absent → `xhigh`; the main stays at LF3.T6's
   `xhigh` (LOC-2: this task does not touch it); the default members table unchanged (D71; `router-golden`
   green).
 - GREEN: `child(arms).thinkingLevel` in the placement's `PolicyResult`.
+- As built: `child` (pure, `core/strategy/limits.ts`, wired in `local-first.ts`) = `{effort, budget?, brief: "full"}`: `medium` iff
+  `E12 = medium`, else `xhigh`; `budget` = E13's level in tokens (`<n>k` = n × 1024) only within `medium`; `brief` stays `full` (LF13).
+  The draw is made where LF8.T9 put the effort: `start_branch` writes the node's `effort` from `child(childArms(node))`
+  (`NodeDeps.childArms`, the shell's: `armsFor("child", "<session>:<node>")`, the snapshot's deterministic draw), and the placement
+  runs the node's effort (`Placement.effort`, `policy.ts`; the same lines as LF8.T9's). decision (lf12): no `package.ts` change beyond
+  that: the draw is the node's, so a ladder retry (LOC-4) and a re-spawn keep it. Nothing enables E12 in code (D63), and its `from`
+  (0.5.0) keeps it off before R3; the spawn line's `arms` for E12/E13 and E13's medium-only draw are LF15.T1's. Test `lf-thinking`
+  "LOC-2" (red: `child` threw "not yet"; a medium draw ran xhigh).
 
 #### LF12.T2 Build verification (LOC-3 a) `[ ] todo`
 - Files: `core/local/thinking.ts` (new); test `lf-thinking` "supported".
