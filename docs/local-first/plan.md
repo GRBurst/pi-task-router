@@ -281,8 +281,8 @@ factors with `enabled` by settings.
 | `lf-reviewer` | `min` instead of `max` strength | REV-1 property | [x] |
 | `lf-reviewer-gate` | the advisory verdict blocks | REV-4 | [x] |
 | `lf-contacts` / `-shell` | the counter not persisted | CON-2 after resume | [ ] |
-| `lf-ladder` | split offered after a child merged | TREE-10 | [ ] |
-| `lf-breakers` | diff-apply counts non-consecutive failures | CON-5 | [ ] |
+| `lf-ladder` | split offered after a child merged | TREE-10 | [x] |
+| `lf-breakers` | diff-apply counts non-consecutive failures | CON-5 | [x] |
 | `lf-corrective` | the payload carries the full transcript | CON-6 (payload shape) | [ ] |
 | `lf-ladder-shell` | steer spawned with E11 ≠ steer | CON-10 | [ ] |
 | `lf-spotcheck` | the spot verdict gates the merge | CON-8 | [ ] |
@@ -290,7 +290,7 @@ factors with `enabled` by settings.
 | `lf-quota` / `-shell` | the notice repeats per session | Q-2 | [ ] |
 | `lf-facts` | the member copy wins over the registry | LOC-1 | [ ] |
 | `lf-serving` | a global `fetch` used | NR-5 | [ ] |
-| `lf-lqueue` | the affinity extends to another session | LOC-6 (no two holders) | [ ] |
+| `lf-lqueue` | the affinity extends to another session | LOC-6 (no two holders) | [x] |
 | `lf-mqueue` / `-git` / `-shell` | the lock released before the ff | MQ-1 interleaving property | [ ] |
 | `lf-integration` | only the parent's check runs | TREE-8 | [ ] |
 | `lf-fit` | a `miss` refuses the merge | TREE-9 | [ ] |
@@ -308,7 +308,7 @@ factors with `enabled` by settings.
 | `lf-settings` PRO-10 (LF3.T2a) | `localFirst` added to the built-in `scout` without `placement` | the built-in table case; the snapshot property catches a changed `tools` | [x] |
 | `lf-planreview` CON-12 | children start before the verdict | "ticket" (no child before the verdict) | [ ] |
 | `lf-planreview` amend | the amendment replaces started children | the started-slug case and the TREE-3 property | [ ] |
-| `lf-integration` CON-13 | the integration reviewer from the leaf's drawn tier, not the combined diff's actual size | the reviewer property | [ ] |
+| `lf-integration` CON-13 | the integration reviewer from the leaf's drawn tier, not the combined diff's actual size | the reviewer property | [x] |
 | `lf-integration` CON-14 | a ticket for every node merge | the "ticket iff `integrationReview`" property | [ ] |
 | `lf-integration` over-cap | the full diff sent, no `overCap` | input ≤ `overCapBytes`, `overCap: true` | [ ] |
 | `lf-spotcheck` REV-11 | the E17 shadow drawn with `spotCheckShare` | the 0.5 frequency per arm | [ ] |
@@ -1250,14 +1250,14 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - RED: overseer rig: round 1 `revise`, the child commits, round 2 → the payload's diff = `last-reviewed..commit` only; after `points.rounds` (2) rejections → the ladder (not today's fixer).
 - GREEN: the last reviewed commit per node (tree op `contact` carries it).
 
-#### LF8.T4 Review points (CON-3) `[ ] todo`
+#### LF8.T4 Review points (CON-3) `[x] done`
 - Files: `core/strategy/points.ts` (new), `core/strategy/local-first.ts`; test `lf-contacts` "CON-3".
 - RED: the table: root with 1 child standard → no plan review; 2 children → plan review iff E7 on; integration with 151 lines or elevated → review iff E8 on; E9 on → plan review at every level; rounds = E10;
   with no arms (every factor disabled, D63) → each factor's default level (spec §2.8), i.e. the design's
   review points.
 - GREEN: `points(node, arms): {planReview, integrationReview, rounds}`.
 
-#### LF8.T4a Plan-review verdict (CON-12 a) `[ ] todo`
+#### LF8.T4a Plan-review verdict (CON-12 a) `[x] done`
 - Files: `core/local/planreview.ts` (new); test `lf-planreview` (new) "verdict".
 - RED: `planReviewVerdict(raw, node)`: `approve` → `{ok, plan: null}`; `amend` with a valid `SplitPlan` →
   `{ok, plan}`; an invalid amendment (6 children, a slug outside the node's scope) → `{invalid, reasons}`;
@@ -1282,12 +1282,12 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   tree's invariants (TREE-2, TREE-3) hold after the op.
 - GREEN: `applyAmendment(tree, node, plan)` as a tree op.
 
-#### LF8.T5 The ladder (CON-4, TREE-10) `[ ] todo`
+#### LF8.T5 The ladder (CON-4, TREE-10) `[x] done`
 - Files: `core/strategy/ladder.ts` (new), `core/strategy/local-first.ts`; test `lf-ladder` (new).
 - RED: property over random failure sequences: each step at most once; `split` never after a merged child or in state `merged`; `retry-xhigh` iff medium; the E11 variants' sequences; `stop` last; `wait` while a quota wait is active.
 - GREEN: S40.
 
-#### LF8.T6 Breakers, pure (CON-5 a) `[ ] todo`
+#### LF8.T6 Breakers, pure (CON-5 a) `[x] done`
 - Files: `core/strategy/breakers.ts` (new); test `lf-breakers` (new).
 - RED: one case per breaker (S42) at limit − 1 (none) and limit (trip); reset rules.
 
@@ -1361,7 +1361,7 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 
 ### LF9 — Quota (design §5.6; gaps 11, 23; consumes QW-1)
 
-#### LF9.T1 Header parser (Q-1 a) `[ ] todo`
+#### LF9.T1 Header parser (Q-1 a) `[x] done`
 - Files: `core/quota.ts` (new); test `lf-quota` (new) "Q-1".
 - RED: fixture headers (D73) → `{window, utilization, resetAt}`; unknown provider / missing headers → `[]`; malformed numbers → `[]`.
 
@@ -1390,7 +1390,7 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - Files: `core/local/ladderdrive.ts`, `core/local/childtrips.ts`; test `lf-quota-shell` "Q-3".
 - RED: an active wait for the child's session → a turn-budget overrun trips nothing, the ladder returns `wait`, no message to the main.
 
-#### LF9.T6 Fallback rule (Q-4 a) `[ ] todo`
+#### LF9.T6 Fallback rule (Q-4 a) `[x] done`
 - Files: `core/strategy/quota-rule.ts` (new), `core/strategy/local-first.ts`; test `lf-quota` "Q-4".
 - RED: S43's table (in-flight 2 → queue; q5h 0.85 + open-ended standard → deny; elevated review or `t2` → go; exhausted: elevated → wait, standard review → downgrade); `quotaWait` present → always go.
 
@@ -1415,7 +1415,7 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - Files: `core/local/serving.ts` (new); test `lf-serving` (new).
 - RED: injected fake `fetch` for `http://localhost:8080/{health,props,slots}` → `{live, build, templateEndTag, slots}`, one fetch per path per session; without an injected `fetch` → `unknown`, zero calls to `globalThis.fetch` (stubbed to throw).
 
-#### LF10.T3 The queue, pure (LOC-6 a) `[ ] todo`
+#### LF10.T3 The queue, pure (LOC-6 a) `[x] done`
 - Files: `core/local/lqueue.ts` (new); test `lf-lqueue` (new) "LOC-6".
 - RED: property over random interleavings of `acquire`/`end`/timer/`kill` with a fake clock: never two holders; FIFO hand-over; the holder's re-acquire within `affinitySec` keeps the stream; `kill` of the holder hands over.
 - GREEN: S44.
@@ -1446,7 +1446,7 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 
 ### LF11 — The merge queue and integration per level (design §5.2, §12.14, §12.16; gap 27)
 
-#### LF11.T1 The lock, pure (MQ-1 a) `[ ] todo`
+#### LF11.T1 The lock, pure (MQ-1 a) `[x] done`
 - Files: `core/local/mqueue.ts` (new); test `lf-mqueue` (new) "MQ-1".
 - RED: property over random interleavings of acquire/release/abort across 3 targets: ≤ 1 holder per target; FIFO per target; an aborted waiter never becomes holder.
 
@@ -1496,13 +1496,13 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - RED: a parent with two merged children → the queue's checks step runs the parent's and both children's checks (deduplicated) on the rebased tree; a red child check → the ladder; property: no merge refused for size.
 - GREEN: D76.
 
-#### LF11.T8a The integration's reviewer (CON-13 a) `[ ] todo`
+#### LF11.T8a The integration's reviewer (CON-13 a) `[x] done`
 - Files: `core/local/integration.ts` (new); test `lf-integration` "reviewer".
 - RED: combined diff `target..tip` of 40 lines in `*.md` + tests → inert-like reviewer; 200 standard lines
   → the large tier's reviewer (Opus); one elevated file → elevated (Opus fresh + orthogonal check); property:
   `integrationReviewer(d) = reviewer({cls: classify(d.files), actual: tierOfLines(d.lines), inertLike, review:
   arms})` ∀ generated diffs (the leaf table, S39, S50).
-- GREEN: `integrationReviewer(diff, policy, arms)`.
+- GREEN: `integrationReviewer(diff, policy, arms, {strategy, ctx})`: the strategy and the classifier's context arrive as a parameter (NR-6: `core/local/` reaches strategy parts only through the composition).
 
 #### LF11.T8b The integration contact in the queue (CON-13 b) `[ ] todo`
 - Files: `core/local/integration.ts`, `core/local/merge.ts` (S45's review step by kind); test
