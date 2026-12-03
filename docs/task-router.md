@@ -410,16 +410,21 @@ placement sets the child's level itself).
 
 A package child's brief and tool set are a factor (local-first spec LOC-7, design §5.7, E18; plan LF13). `full`
 (the default) is today's: the spawner's system prompt, the profile's tools, the repository's context files. `lean`
-puts the package contract in the child's system prompt, behind a short preamble (goal, files, budget, check,
-forbidden, the do-or-split rule when it applies, the budgets line); the contract is not sent twice. The tools are
-nine (`LEAN_TOOLS`: `read`, `bash`, `edit`, `write`, `grep`, `find`, `ls`, `context_map`, `context_peek`); `edit` and
-`write` still stop at the card's files. The child loads no `AGENTS.md`/`CLAUDE.md` context files. Nothing else
-changes: the checks, the breakers and the git allow-list are the same.
+replaces the spawner's system prompt with a short preamble and the package contract (goal, files, budget, check,
+forbidden, the do-or-split rule when it applies, the budgets line); the contract is not sent twice. The `briefAppend`
+stays in both arms (the task's skill blocks, the gate and the report lines). The tools are nine at most
+(`LEAN_TOOLS`: `read`, `bash`, `edit`, `write`, `grep`, `find`, `ls`, `context_map`, `context_peek`), narrowed to the
+profile's own list where the profile gives one: a read-only card stays read-only. A file-restricted card (`read-only+files`)
+keeps its guard: `edit` and `write` stop at its files. A card whose profile is `all` has no file guard, in lean or full.
+The child loads no `AGENTS.md`/`CLAUDE.md` context files. Nothing else changes: the checks, the breakers and the git
+allow-list are the same.
 
 - *Enabling.* E18 (`full`, `lean`; unit: a package child) ships disabled; see "Experiments".
 - *API 3 only.* The system prompt, tools and context-file switch are the actor's API 3 (the request-hooks patch);
   below it (the experimental preview) every child stays `full`, and the preview's notice says so.
 - *Scope.* A package child on the cloud route (a `t2` card) takes the same factor.
+- *Spawn line.* The child's arms, E18 included, are on its spawn line once LF15.T1 lands; until then the line does not
+  show which arm ran.
 
 ### Contacts, the ladder and spot-checks (local-first)
 
