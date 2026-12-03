@@ -20,7 +20,8 @@ import type { NodeDeps, RouterTool } from "./branchtool.ts";
 import { createGit, gitRunner } from "./git.ts";
 import { type PolicyGit, policyGit } from "./policyfile.ts";
 import type { Git } from "./git.ts";
-import { block, createHintEngine, foldText, mainSoftText } from "./hints.ts";
+import { block, createHintEngine, foldText, mainSoftText, uncachedText } from "./hints.ts";
+import { byModel } from "../members.ts";
 import { contextFold, EMPTY_FOLD } from "./foldhint.ts";
 import { createChildSizes, createSizeHints, sizeBlock } from "./sizehints.ts";
 import type { Delivery } from "./hints.ts";
@@ -472,6 +473,19 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     foldState = r.state;
     return r.fire === undefined ? [] : [{ trip: "context-fold", n: ++foldN, stage: "hint", text: foldText(r.fire, r.fire === "boundary" ? c.mainSoft : c.mainFold) }];
   };
+  /** LOC-5 d (LF12.T8, D72, X34): a local request of the local-first main whose uncached input (`input + cacheWrite`: for llama.cpp pi's
+   *  `input` is already net of the cached prompt) reaches E14b gets a hint on the next tool result; the main has no ladder. */
+  let uncachedN = 0;
+  const usageHint = (e: any, ctx: any): undefined => {
+    safe(() => {
+      const m = e?.message, u = m?.usage;
+      if (d.isChild(ctx) || !lfMain() || m?.role !== "assistant" || typeof u !== "object" || u === null) return;
+      if (byModel(d.settings.models, `${m.provider}/${m.model}`)?.route !== "local") return;
+      const read = (Number.isFinite(u.input) ? u.input : 0) + (Number.isFinite(u.cacheWrite) ? u.cacheWrite : 0), limit = context().uncached;
+      if (read >= limit) queue.push({ trip: "uncached", n: ++uncachedN, stage: "hint", text: uncachedText(read, limit) });
+    });
+    return undefined;
+  };
   const soft = (ctx: any): Trip[] => {
     const r = contextSoft(armed, ctx?.getContextUsage?.()?.tokens, lfMain() ? { ...h, contextSoftTokens: context().mainSoft } : h);
     armed = r.armed;
@@ -557,7 +571,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     if (x.mergeGate) guardMain();
     if (x.plans) guardPlans();
     if (x.mergeGate) watchMain();
-    if (hints) hk("turn_end", hintTurn);
+    if (hints) { hk("turn_end", hintTurn); hk("message_end", usageHint); }
   };
   attach();
   return handle;

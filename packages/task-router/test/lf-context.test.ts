@@ -234,3 +234,47 @@ test("LOC-5 fold: a resumed session's merged nodes are no boundary", async () =>
   merged(s, "auth");
   assert.deepEqual(s.pair("read", { path: "b.ts" }), [fold(1, FOLD_BOUNDARY)], "a new merge is one");
 });
+
+// LF12.T8 (LOC-5 d, D72, X34): the uncached breaker. A request's uncached input = `input + cacheWrite` of its usage. X34: pi's usage
+// for llama.cpp has `input` = the prompt tokens the server had to evaluate (the meter's local lines: `input` = `promptN`, `cacheRead`
+// = `cacheN`, `cacheWrite` 0), so the sum needs no correction. The main has no ladder: past E14b (64k) it gets a hint on its next tool
+// result; a child's trip enters the ladder (LF8.T7, blocked here until that merge). Its own trip, `uncached`.
+const LOCAL = { provider: "llama", model: "qwen3.8" };
+const ended = (s: Awaited<ReturnType<typeof rig>>, usage: Record<string, number>, msg: Record<string, unknown> = {}) =>
+  s.h.f.fire("message_end", { message: { role: "assistant", ...LOCAL, usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 10, ...usage }, ...msg } }, s.ctx);
+const UNCACHED = (read: string, limit: string) =>
+  `That request read ${read} uncached input tokens (the limit is ${limit}): the local server prefilled it again, which takes minutes. Keep early context unchanged and do not fold inside a package.`;
+
+test("LOC-5 uncached (main): a local request with input + cacheWrite ≥ E14b (64k) → one hint on the next tool result; cacheRead does not count", async () => {
+  const s = await rig();
+  s.ctx.model = { provider: "llama", id: "qwen3.8" };
+  ended(s, { input: 65_535 });
+  assert.deepEqual(s.pair(), [], "just below");
+  ended(s, { input: 65_536 });
+  assert.deepEqual(s.pair("read", { path: "b.ts" }), [block("uncached", 1, UNCACHED("64k", "64k"))], "at the value");
+  assert.deepEqual(s.pair("read", { path: "c.ts" }), [], "delivered once");
+  ended(s, { input: 100, cacheWrite: 70_000 });
+  assert.deepEqual(s.pair("read", { path: "d.ts" }), [block("uncached", 2, UNCACHED("70k", "64k"))], "cacheWrite counts");
+  ended(s, { input: 100, cacheRead: 200_000 });
+  assert.deepEqual(s.pair("read", { path: "e.ts" }), [], "a big cache read is no re-prefill");
+  assert.deepEqual(s.hints(), [["uncached", "hint", 1], ["uncached", "hint", 2]]);
+});
+
+test("LOC-5 uncached (main): E14b = 32k moves the value; a cloud model, a user message and legacy local mode give none", async () => {
+  const s = await rig(second("E14b"));
+  ended(s, { input: 32 * K - 1 });
+  assert.deepEqual(s.pair(), []);
+  ended(s, { input: 32 * K });
+  assert.deepEqual(s.pair("read", { path: "b.ts" }), [block("uncached", 1, UNCACHED("32k", "32k"))]);
+  const t = await rig();
+  ended(t, { input: 90_000, cacheWrite: 90_000 }, { provider: "anthropic", model: "claude-sonnet-5-5" });
+  t.h.f.fire("message_end", { message: { role: "user", usage: { input: 90_000 } } }, t.ctx);
+  assert.deepEqual(t.pair(), [], "a cloud main, a user message");
+  const h = harness({ settings: { mode: "local" } as never });
+  const ctx = { sessionManager: { getSessionId: () => "s-legacy" }, cwd: "/work", getContextUsage: () => ({ tokens: 1000, percent: 1 }), hasUI: true, ui: { setStatus: () => {}, notify: () => {} } };
+  h.f.fire("session_start", {}, ctx);
+  h.f.fire("message_end", { message: { role: "assistant", ...LOCAL, usage: { input: 90_000, cacheRead: 0, cacheWrite: 0, output: 1 } } }, ctx);
+  h.f.fire("tool_call", { toolName: "read", toolCallId: "a", input: { path: "a" } }, ctx);
+  const out = h.f.fire("tool_result", { toolName: "read", toolCallId: "a", input: { path: "a" }, content: [{ type: "text", text: "ok" }], isError: false }, ctx).find((x) => x !== undefined);
+  assert.equal(out, undefined, "legacy local mode: the breaker is local-first's");
+});

@@ -22,6 +22,7 @@ const PINNED: Record<Trip, string> = {
   "context-soft": "Context is above 32k tokens. Fold finished work or hand off with a task card.",
   "context-stall": "Context is above 85 % and nothing changed for 25 turns. Hand the rest to a fresh agent with a task card, or fold finished work.",
   "outside-worktree": "write in the worktree; use absolute paths under it", // L5.T7: raised by the write guard
+  uncached: "That request read a large uncached input: the local server prefilled it again, which takes minutes. Keep early context unchanged and do not fold inside a package.", // LF12.T8 (X37 d)
   "context-fold": "A package just merged and the context is above 32k tokens: fold finished work now, before the next package starts.", // LF12.T7 (X37 d)
 };
 

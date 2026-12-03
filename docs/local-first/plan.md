@@ -1688,10 +1688,24 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   texts gain `context-fold`. Test `lf-context` "LOC-5 fold …". Plant seen: the boundary requirement dropped (the fold fires above the
   soft value anywhere) → the "inside a package" cases fail.
 
-#### LF12.T8 The uncached breaker (LOC-5 d) `[ ] todo`
+#### LF12.T8 The uncached breaker (LOC-5 d) `[x] done` (the main's half; the child's half waits for LF8.T7/T8)
 - Files: `core/local/childtrips.ts`, `core/local/install.ts`; test `lf-context` "uncached".
 - Depends: LF7.T2; XR PS-1 (children's `usage`); X34 first.
 - RED: a child's `usage` with `input + cacheWrite ≥ 65536` → trip `uncached` (ladder); the main's `message_end` usage → a hint to the main (the main has no ladder).
+- As built (main): `install.ts` `usageHint` on `message_end` (the hints component, local-first sessions, no child): an assistant message of a
+  local member (`provider/model` of the message, `byModel` route `local`) whose `usage.input + usage.cacheWrite` ≥ `context(arms).uncached`
+  (E14b: 64k or 32k) queues one `uncached` delivery (`n` = the session's, `uncachedText`), delivered at the next tool result; `cacheRead` does
+  not count. decision (lf12, owner-approved): a NEW trip `uncached` on the `hint` line (`taskId` main); LF8 adds the same value for children
+  (`BREAKER_TRIPS`): the merger keeps one entry in `TRIPS`. decision (lf12, spec silent): local main only (a cloud main's cache writes
+  are not a re-prefill). Consumers: PE-3 (as T7: `TRIPS` grows by `uncached`; the `hint` template covers it); `docs/outcome-log.md` lists
+  it. **X34 resolved**: pi's usage for llama.cpp has `input` = the prompt tokens the server evaluated, net of the cached ones (the meter's
+  local lines: `input` = `promptN`, `cacheRead` = `cacheN`, `cacheWrite` = 0; e.g. `input 50736, cacheRead 11860`), so D72's sum
+  `input + cacheWrite` needs no correction. Test `lf-context` "LOC-5 uncached (main) …".
+- **Blocked, not built (child half)**: a package child's `usage` ≥ E14b → trip `uncached` → ladder is LF8.T7's `createBreakers` (counts
+  `uncached` per request from the `usage` event) + LF8.T8's ladder, both only on branch lf8. They read the limit from
+  `settings.localFirst.context.uncachedBreakerTokens` (`install.ts` `limits: () => ({ ...breakers, uncached: … })`); after lf8 merges the
+  E14b arm is the one-line swap `uncached: d.nodes.strategy.context(d.nodes.arms()).uncached`, with a RED in `lf-context` (a session with
+  `E14b = 32k`: a child `usage` of 33k trips, of 31k does not).
 
 #### LF12.T10 Local-first leaves the experimental gate (PRO-9 b, D81) `[ ] todo`
 - Files: `core/settings.ts`, `core/profile.ts`; test `lf-settings` "PRO-9", `lf-profile` "PRO-9".

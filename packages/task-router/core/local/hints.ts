@@ -19,6 +19,8 @@ export const HINT_TEXT: Record<Trip, (h: HintSettings, p: RouterSettings["plans"
   "context-soft": (h) => `Context is above ${kLabel(h.contextSoftTokens)}k tokens. Fold finished work or hand off with a task card.`,
   // Raised by the write guard (design §3.3.3), which blocks the write with the same sentence plus the worktree's directory.
   "outside-worktree": () => "write in the worktree; use absolute paths under it",
+  // LOC-5 d (local-first): the main's uncached hint, from `uncachedText`; this entry has no numbers
+  uncached: () => uncachedText(),
   // LOC-5 c (local-first): the main's fold hint, from `foldText`; this entry is the boundary one at the soft value
   "context-fold": (h) => foldText("boundary", h.contextSoftTokens),
   "context-stall": (h) => `Context is above ${h.contextPercent} % and nothing changed for ${h.stallTurns} turns. Hand the rest to a fresh agent with a task card, or fold finished work.`,
@@ -69,4 +71,10 @@ export function foldText(why: "boundary" | "limit", tokens: number): string {
   return why === "boundary"
     ? `A package just merged and the context is above ${kLabel(tokens)}k tokens: fold finished work now, before the next package starts.`
     : `The context is above ${kLabel(tokens)}k tokens: fold finished work now, even inside a package.`;
+}
+
+/** LOC-5 d: the hint after a local request that read a large uncached input (`read` and `limit`: tokens; absent = the generic text). */
+export function uncachedText(read?: number, limit?: number): string {
+  const what = read === undefined || limit === undefined ? "a large uncached input" : `${kLabel(read)}k uncached input tokens (the limit is ${kLabel(limit)}k)`;
+  return `That request read ${what}: the local server prefilled it again, which takes minutes. Keep early context unchanged and do not fold inside a package.`;
 }
