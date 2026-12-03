@@ -423,8 +423,8 @@ allow-list are the same.
 - *API 3 only.* The system prompt, tools and context-file switch are the actor's API 3 (the request-hooks patch);
   below it (the experimental preview) every child stays `full`, and the preview's notice says so.
 - *Scope.* A package child on the cloud route (a `t2` card) takes the same factor.
-- *Spawn line.* The child's arms, E18 included, are on its spawn line once LF15.T1 lands; until then the line does not
-  show which arm ran.
+- *Spawn line.* The child's arms (E12, E13, E18; the ones that are enabled) are on its spawn line, sorted, whatever its
+  route (a local child or a `t2` cloud one): the line says which arm ran. E13 is on the line of a `medium` child only.
 
 ### Contacts, the ladder and spot-checks (local-first)
 

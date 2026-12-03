@@ -182,7 +182,7 @@ on `review` lines; the node id on `node`, `split`, `contact` and `ladder` lines;
 while E0 is drawn (it agrees with `localMembers`: `cloud-only` = `off`); a `session` line without `localMembers` has no
 `arms`. From 0.5.0, in an E0 v2 session, a `spawn` or `refuse` line whose E0b level applies
 has `["E0b=as-used"]` or `["E0b=cloud-only"]`: a triggered spawn (¤), or a re-spawn of a chain drawn cloud-only (triggered or
-not); a forced spawn, an explicit `model`, a ticket child, an unrouted spawn and a local-first spawn have none. A local-first session (later releases) will carry it on every line, `[]` included. Legacy local mode never does. A gate `review` line
+not); a forced spawn, an explicit `model`, a ticket child, an unrouted spawn and a local-first spawn have none. A local-first package child's `spawn` line (from 0.5.0) also carries the child's own draws, the enabled ones of E12, E13 and E18 (unit: the child, `<sessionId>:<node>`), with the session's and E0b's, sorted; E13 only on a child that drew `E12=medium`. A local-first session (later releases) will carry it on every line, `[]` included. Legacy local mode never does. A gate `review` line
 (each attempt) also carries its review's own factors, the review-unit ones (E3, from 0.4.0), drawn once per reviewed commit of a node: its `arms` are the
 session's and the review's, sorted. E3's unit is the review, not the line: its id is (`sessionId`, `branch`, `commit`) of the
 line (a node has one branch; the `merge` line's `node` maps it to the node id). One `review` line is written per overseer attempt

@@ -24,7 +24,7 @@ export type LocalFirstView = { tree: Tree; strategy: Strategy; arms: Arms; start
 /** `member`: the start member, alone (absent: today's planning); `cwd`, `brief`, `guard`: the package's; `meta`: added to the
  *  result's; `effort`: a package child's thinking level, its node's (LOC-4: xhigh after the ladder's retry). */
 export type Placement = { member?: string; cwd?: string; brief?: string; guard?: SyncGuard; childTools?: ChildTool[]; meta: Record<string, unknown>;
-  effort?: "xhigh" | "medium"; /** LOC-7 (LF13): a lean child's system prompt (the brief), tools and `contextFiles: false`; replaces `brief`. */ lean?: ReturnType<typeof lean> };
+  effort?: "xhigh" | "medium"; /** LF15.T1: the child's arms (E12, E13, E18), for its spawn line. */ arms?: string[]; /** LOC-7 (LF13): a lean child's system prompt (the brief), tools and `contextFiles: false`; replaces `brief`. */ lean?: ReturnType<typeof lean> };
 
 /** R26 (review M3): the git subcommands a package child may run, an allow-list: each reads or changes only its own repository.
  *  Not on it: whatever reaches a remote (push, fetch, pull, remote, clone, ls-remote, archive --remote, send-email), runs a
@@ -114,7 +114,7 @@ export function placePackage(card: Card & { package: string }, v: LocalFirstView
   // LOC-7 (LF13.T2): E18 `lean` at API 3 puts the brief in the system prompt; below API 3 (the preview) the child stays full.
   const brief = v.api3 === true && v.strategy.child(arms).brief === "lean" ? { lean: lean(text) } : { brief: text };
   const at = { cwd: n.worktree, ...brief, guard: packageGuard, ...(tool && { childTools: [tool] }),
-    effort: nodeEffort(n, v.strategy.child(arms).effort) };
+    effort: nodeEffort(n, v.strategy.child(arms).effort), arms: v.strategy.child(arms).arms };
   return { ok: true, value: card.t2.length ? { ...at, meta: { node: id, contact: "open" } } : { ...at, ...(v.startMember !== undefined && { member: v.startMember }), meta: { node: id } } };
 }
 

@@ -2126,7 +2126,7 @@ gains E0b, `EVENTS_V2` `refuse`, `ENUMS_V2` `refuse.reason`), the commit message
 
 ### LF15 — Factors, stage 2: E12, E13 (after LF12)
 
-#### LF15.T1 E12, E13 and E18 end to end `[ ] todo`
+#### LF15.T1 E12, E13 and E18 end to end `[x] done`
 - Files: `core/local/package.ts`, `core/policy.ts` (the child's `entry.arms`); test `lf-arms-shell` "stage 2" and `lf-lean` "spawn line".
 - RED: as LF14.T1 with E12, E13 enabled by settings; E13 drawn only for `E12=medium` children (unit = child),
   never on an xhigh child's lines. M1 (rv-lf13, option b): a package child's spawn line carries all its child arms
@@ -2134,6 +2134,13 @@ gains E0b, `EVENTS_V2` `refuse`, `ENUMS_V2` `refuse.reason`), the commit message
   Cases: a t2 cloud package child with `E18=lean` carries `E18=lean` on its line; a local one carries it too; `E18` absent
   (off) carries no `E18=` line.
 - GREEN: `assign("E13", childId)` only inside the medium branch; the placement sets `entry.arms` from `childArms(node)`.
+- As built (lf15): `Strategy.child(arms)` gains `arms: string[]` (`core/strategy/limits.ts`, NR-6: the rule is the strategy's): the child's
+  own draws among E12, E13, E18, sorted, E13 only when the child is `medium` (RND-1: no draw, no arm). `placePackage` puts it in
+  `Placement.arms`; `policy.ts` writes `entry.arms` from it, merged with E0b's (`c.arms` in `onCf` appends instead of replacing). The
+  draw is the placement's own (`v.childArms(id)`, `armsFor("child", "<session>:<node>")`), so line and run agree; a `t2` cloud child and a
+  local one carry the same arms; a child placed by kind (no package) has none. No `shell.ts`/`install.ts`/`outcome.ts` edit. `log.w` adds the
+  session's arms and sorts, as for every line. Tests: `lf-arms-shell` "stage 2", `lf-lean` "spawn line", `lf-thinking` "LOC-3 child(arms).arms"
+  (red seen: the line's `arms` were `[]`; `child` had no `arms`). The docs (`docs/task-router.md`, `docs/outcome-log.md`) say it. Nothing enabled in code (D63).
 
 ### LF16 — Factors, stage 3: E4, E5 (after LF8, LF11)
 

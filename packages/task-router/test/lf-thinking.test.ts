@@ -27,6 +27,15 @@ test("LOC-2 child(arms): E12 sets the effort; absent or xhigh → xhigh; the bud
   assert.equal(s.child({}).brief, "full");
 });
 
+// LF15.T1: the arms a child's lines carry: its drawn factors, sorted, E13 only within an E12 medium child (RND-1: no draw, no arm).
+test("LOC-3 child(arms).arms: E13 only within medium", () => {
+  const s = localFirst(defaults());
+  assert.deepEqual(s.child({}).arms, []);
+  assert.deepEqual(s.child({ E18: "lean", E12: "medium", E13: "16k" }).arms, ["E12=medium", "E13=16k", "E18=lean"]);
+  assert.deepEqual(s.child({ E12: "xhigh", E13: "16k", E18: "full" }).arms, ["E12=xhigh", "E18=full"]);
+  assert.deepEqual(s.child({ E13: "32k" }).arms, [], "E13 without a drawn E12 is no child arm");
+});
+
 test("LOC-2 a package child runs at E12's level; the default members table is unchanged (D71)", async () => {
   const on = await rig(medium());
   assert.equal((await on.pkg("p1")).thinkingLevel, "medium", "E12 = medium");

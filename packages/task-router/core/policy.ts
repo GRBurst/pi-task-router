@@ -325,7 +325,7 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
       // and its chain entry carries it (or the level its chain drew before, D109)
       if (ch) onCf = (cf, c) => {
         const applied = cf.triggered && drawn?.level === "as-used";
-        if (applied && c) c.arms = ["E0b=as-used"]; // MEAS-6: the unit's arm on the spawn line
+        if (applied && c) c.arms = [...(c.arms ?? []), "E0b=as-used"].sort(); // MEAS-6: the unit's arm on the spawn line
         record(applied ? "as-used" : ch.prior);
       };
     }
@@ -352,7 +352,8 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     const entry: ChildBase = {
       parent: caller.name, parentSession: caller.sessionId, card, plan, cwd, importance,
       ...(v.unresolved ? { unresolved: true as const } : {}), ...(sp.value.esc ? { esc: sp.value.esc } : {}),
-      ...(e0Arm ? { arms: [`E0b=${e0Arm}`] } : {}),
+      // the spawn line's unit arms: the package child's (LF15.T1) and E0b's level where it applies
+      ...(place?.arms?.length || e0Arm ? { arms: [...(place?.arms ?? []), ...(e0Arm ? [`E0b=${e0Arm}`] : [])].sort() } : {}),
       estTokens,
       ...(place?.meta.ungated === true && { ungated: { brief: args.message } }),
     };

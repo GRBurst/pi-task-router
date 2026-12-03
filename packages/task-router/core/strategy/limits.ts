@@ -10,12 +10,16 @@ export const kTokens = (level: string | undefined): number | undefined => {
   return m ? Number(m[1]) * 1024 : undefined;
 };
 
+const childArms = (a: Readonly<Record<string, string | undefined>>, effort: "xhigh" | "medium"): string[] =>
+  (["E12", "E13", "E18"] as const).filter((id) => a[id] !== undefined && (id !== "E13" || effort === "medium")).map((id) => `${id}=${a[id]}`).sort();
+
 /** LOC-2: `medium` iff E12 says so, else `xhigh` (E12 off or `xhigh`); LOC-3: E13's budget, only within `medium` (`unbounded` or no
- *  E13 → none). LOC-7 (LF13): E18 `lean` → the lean brief; any other level → `full`. */
+ *  E13 → none). LOC-7 (LF13): E18 `lean` → the lean brief; any other level → `full`. LF15.T1: `arms` = the child's own draws as its
+ *  lines carry them (RND-1: E13 has no draw outside an `E12=medium` child, so no arm). */
 export const child: Strategy["child"] = (a) => {
   const effort = a.E12 === "medium" ? "medium" : "xhigh";
   const budget = effort === "medium" ? kTokens(a.E13) : undefined;
-  return { effort, ...(budget !== undefined && { budget }), brief: a.E18 === "lean" ? "lean" : "full" };
+  return { effort, ...(budget !== undefined && { budget }), brief: a.E18 === "lean" ? "lean" : "full", arms: childArms(a, effort) };
 };
 
 /** The settings' context values (`localFirst.context`): the levels' defaults when no E14 factor is drawn. */

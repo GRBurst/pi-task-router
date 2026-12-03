@@ -60,6 +60,6 @@ export interface Strategy {
   ladder(s: LadderState, a: Arms): LadderStep | "wait";
   breaker(c: Counters, l: BreakerLimits): Trip | undefined;
   quota(q: QuotaView, ask: ContactAsk): QuotaDecision;
-  child(a: Arms): { effort: "xhigh" | "medium"; budget?: number; brief: "full" | "lean" };
+  child(a: Arms): { effort: "xhigh" | "medium"; budget?: number; brief: "full" | "lean"; arms: string[] };
   context(a: Arms): { childSoft: number; mainSoft: number; mainFold: number; uncached: number };
 }
