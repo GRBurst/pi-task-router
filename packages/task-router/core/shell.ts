@@ -35,7 +35,7 @@ import { createTickets, hasSpawnApi, NO_SPAWN_API } from "./local/overseer.ts";
 import { api3Of, requestHooks, requireApi3 } from "./local/api3.ts";
 import type { LocalDeps } from "./local/install.ts";
 import type { Trip } from "./local/tripwires.ts";
-import { enabled } from "./members.ts";
+import { byModel, enabled } from "./members.ts";
 import { createPolicy } from "./policy.ts";
 import { armsToMap, assign } from "./strategy/arms.ts";
 import { budgetLine, localFirst } from "./strategy/local-first.ts";
@@ -176,12 +176,16 @@ export function install(pi: PiLike, deps: Deps) {
   // L8: the names this instance's policy accepted (and, after a reload, the agents listed then); a listed agent outside them was
   // restored by the actor (installLocal, `placed`).
   const placed = new Set<string>(), routed = createPolicy(pd);
-  // XR-2 (spec §2.6): at API 3 a local-first session's spawns get the request hooks; below it (the degraded preview) none.
+  // XR-2 (spec §2.6): at API 3 a local-first session's local placements get the request hooks; below it (the degraded preview)
+  // none. D114 (PS-1 Q8): the actor stops cache warming for a hooked child, so a cloud placement and the router's own children
+  // (a ticket: an overseer's review, a fixer) get none.
+  const hooked = (name: string, model: string): boolean => profile.current() === "local-first" && api3Of(api()).level === 3
+    && tickets.owner(name) === undefined && byModel(settings.models, model)?.route === "local";
   const policy: SpawnPolicy = async (args, caller) => {
     const r = await routed(args, caller);
     if ("reject" in r) return r;
     placed.add(args.name);
-    return profile.current() === "local-first" && api3Of(api()).level === 3 ? { ...r, ...requestHooks(settings) } : r;
+    return hooked(args.name, r.model) ? { ...r, ...requestHooks(settings) } : r;
   };
   const failover = createFailover({ ...pd, log });
   const guards = createGuards(pd);

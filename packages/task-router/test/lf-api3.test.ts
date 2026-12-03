@@ -7,7 +7,7 @@ import type { ApiEvent, PolicyResult, RequestInfo } from "../core/api.ts";
 import { api3Of, requireApi3 } from "../core/local/api3.ts";
 import { parseSettings } from "../core/settings.ts";
 import { fakeApi } from "./fake-api.ts";
-import { accepted, card, harness } from "./harness.ts";
+import { accepted, card, harness, provideSkills } from "./harness.ts";
 
 type Placed = Extract<PolicyResult, { model: string }>;
 const QWEN = "llama/qwen3.8";
@@ -89,6 +89,22 @@ test("XR-2 API 3: a local-first spawn gets the request hooks with hookTimeoutMs"
   // the timeout follows the settings
   const t = session({ ...XP, localFirst: { ...XP.localFirst, localQueue: { hookTimeoutSec: 5 } } }, 3);
   assert.equal((await t.scout("k1")).hookTimeoutMs, 5000);
+  // D114 (PS-1 Q8): only a local placement gets the hooks (the actor stops cache warming for a hooked child): a cloud-placed spawn
+  // and the router's own children (an overseer's review, a fixer) on any model get none
+  const none = (r: Placed, what: string) => assert.deepEqual([r.model !== QWEN || what, r.beforeRequest, r.hookTimeoutMs], [true, undefined, undefined], what);
+  provideSkills(s.h, ["tdd-implementation-planner", "code-reviewer"]);
+  const review = accepted(await s.h.a.spawn({ name: "k2", task: card({ kind: "review" }) } as never)) as Placed;
+  assert.notEqual(review.model, QWEN);
+  none(review, "a cloud kind");
+  const t2 = accepted(await s.h.a.spawn({ name: "k3", task: card({ kind: "scout", t2: ["security"] }) } as never)) as Placed;
+  none(t2, "a t2 card");
+  for (const [role, model] of [["merge", "anthropic/claude-opus-5-5"], ["fixer", QWEN]] as const) {
+    const o = session(XP, 3); // a fresh session: its local member has a free slot
+    const id = o.h.router.tickets.issue({ role, reviewId: "rv", member: model === QWEN ? "qwen-local" : "opus", model, effort: "high", cwd: "/work", childTools: [] });
+    const r = accepted(await o.h.a.spawn({ name: `t-${role}`, task: { ticket: id } } as never)) as Placed;
+    assert.equal(r.model, model, role);
+    assert.deepEqual([r.beforeRequest, r.hookTimeoutMs], [undefined, undefined], role);
+  }
   // cloud-first at API 3: no hooks
   const cf = session({}, 3);
   const c = await cf.scout("k1");

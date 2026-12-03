@@ -106,6 +106,7 @@ Shape of the diff:
 | D111 | Force and concurrency: the force is read once, synchronously, before planning; a spawn with a force or an explicit `model` is chosen, never triggered, and takes R3A's path with no pre-selection await; only an unchosen spawn whose hash level is cloud-only and whose chain is not yet drawn awaits the probe before its selection, and it never reads the force again; after any await, commits write only the spawn's own key (`d.attempts`, `shadow`, the chain store), before `resolveLeg` (which writes `ranMember` into `d.attempts.get(name)`); R3A's synchronous `shadow = dry.attempts` becomes the same own-key write (behaviour-preserving: `respawn` writes only `st.set(taskId)`) | "peek, await, consume" lets two concurrent spawns both read `/force X next:1`, the bug R3A L1 fixed (`1162a0b`); clones taken before an await and committed after it overwrite a concurrent spawn's entry (`dryPlan` clones the whole map) | rev 2's "peek the force before planning, consume it after the await"; committing the cloned maps |
 | D112 | CON-3's plan-review point (LF8.T4; orchestrator's call, option a): `planReview = (children > 1 ∨ elevated) ∧ ((depth 0 ∧ E7 on) ∨ E9 on)`: the "> 1 child or elevated" condition holds at every level, E9 only extends E7's point from the root to every depth; integration review iff E8 on ∧ (combined diff > 150 lines (`INTEGRATION_LINES`, design §5.5) ∨ elevated); rounds = E10; an absent factor or unknown level reads as its default (E7, E8, E9 on, E10 2). `NodeFacts` gains `lines` (the combined diff's added + deleted) | spec §2.8 (l.262): the defaults are the design's review points; the plan's own LF8.T4 RED table gives no review for a 1-child standard root under the defaults | E9 on → plan review at every split regardless of its size (a plan review for every 1-child standard split under the defaults, contradicting the RED table) |
 | D113 | S43's fallback rule is kept literal (LF9.T6; orchestrator's call): at exhaustion (a window ≥ 1) only reviews (`review`, `plan-review`, `integration`, `spot`) wait (elevated) or drop a tier; a non-review ask (corrective, fit, a hand-off the 5h rule lets through) → `go`; the rule is only the fallback while quota-wait is absent, and quota-wait is the main path | S43; quota-wait design §6.5 (the waits are quota-wait's) | gating every ask at exhaustion (duplicates quota-wait's waits in the fallback) |
+| D114 | At API 3 only a local placement gets the request hooks (`beforeRequest`, `hookTimeoutMs`; LF7.T2): a spawn of a local-first session whose model is a `route: "local"` member's and that is no ticket child; a cloud placement and the router's own children (an overseer's review, a fixer; any model) get none | owner, PS-1 Q8: the actor stops cache warming for a child with `beforeRequest`, which a cloud child needs | hooks on every spawn of a local-first session (a cloud child loses its cache warming) |
 
 D94–D111 are the E0 v2 decisions (owner, 2026-11-28; milestone LF20). C1, C2, I1–I9 and M1–M9 cite the findings of
 its plan review (e0v2-r2), kept with the plan; "changelog M1" is its minor M1 (`level` is the running plan's, so not
@@ -1173,22 +1174,31 @@ router adds `routerVersion` to `session` lines here and `lqueue` lines in LF10. 
 
 ### LF7 — Actor API 3 (cross-repository: PS-1)
 
-#### LF7.T1 Lock pi-setup at API 3; the router's copy (XR-1) `[ ] todo`
+#### LF7.T1 Lock pi-setup at API 3; the router's copy (XR-1) `[x] done`
 - Files: `flake.lock` (pi-setup input only), `core/api.ts`.
 - Depends: XR PS-1 (published).
 - RED: after `nix flake update pi-setup` (to the published PS-1 revision) `iface-subagents-task-router`/`iface-policy-task-router` fail (the copy lacks API 3).
 - GREEN: copy spec §2.6's types (`RequestInfo` with `requestId`, `signal`; `hookTimeoutMs`; the `hook` event;
   `requestId` on `usage`, `afterResponse`, `tool_result`); KG-I green.
+- As built: satisfied by the deps update before LF7 (`be2551b`: pi-setup locked at a073718, `spawnPolicyApi` 3, and the
+  copy extended; with `6bde7d2`, nixpkgs and home-manager): the RED did not reproduce; the copy matches §2.6 and the
+  request-hooks patch's `api.ts` type for type, both iface checks green. No commit of its own.
 
-#### LF7.T2 Detection and degraded mode (XR-2) `[ ] todo`
+#### LF7.T2 Detection and degraded mode (XR-2) `[x] done`
 - Files: `core/local/api3.ts` (new); test `lf-api3` (new); `test/fake-api.ts` gains `policyApi`, `tool_result`/`usage` emitters, calls of `beforeRequest`/`afterResponse` with a `requestId`, an `AbortController` per held call and a `hookTimeoutMs` knob. Consumer-visible: `test/harness.ts` imports it and pi-economics' `log-contract` imports the harness (X37f); additions only, existing exports unchanged; PE-3 replays it.
 - RED: `policyApi` absent or `2` → local-first refused (XR-2, D88) unless `localFirst.experimental` → then one
   notice, spawns placed, no `beforeRequest` (the degraded preview); `3` → hooks returned with
   `hookTimeoutMs`; the fake aborts a held call → its promise settles, the fake proceeds with the payload
   unchanged.
 - GREEN: `api3Of(api): {level: 1 | 2 | 3}` and `requireApi3(profile, s)`.
+- As built: `requireApi3(profile, s, level) → {profile, notice?}`; the shell applies it at each `session_start`
+  (`profile.restore`'s last step: a refusal is written nowhere) and at `/profile local-first`; the preview's notice comes
+  once per process. At API 3 `requestHooks(s)`: a pass-through `beforeRequest` (LF10, LF12 fill it), `hookTimeoutMs` =
+  `localQueue.hookTimeoutSec` × 1000, on local placements only (D114). The refusal without the flag is reached in the
+  shell only from 0.5.0 (PRO-9 refuses first); the test parses its settings for 0.5.0. `lf-start-model`'s rig runs on
+  an API-3 actor (else the preview's notice joins the notices it counts; X37 did not list it).
 
-#### LF7.T3 Module assertion (HM-1 b) `[ ] todo`
+#### LF7.T3 Module assertion (HM-1 b) `[x] done`
 - Files: `modules/task-router.nix`, `checks/module-eval/cases/task-router-local-first-needs-api-3.nix` (new).
 - RED: the negative case (`settings.profile = "local-first"`, `spawnPolicyApi = 2`, no `localFirst.experimental`)
   expects exactly `["pi-task-router: profile local-first needs programs.pi.actorSubagents with
@@ -1196,8 +1206,10 @@ router adds `routerVersion` to `session` lines here and `lqueue` lines in LF10. 
   assertion); a second case with `experimental = true` and API 2 evaluates without failed assertions.
 - GREEN: the assertion; KG-M.
 
-#### LF7.T4 Docs `[ ] todo`
+#### LF7.T4 Docs `[x] done`
 - Files: `docs/task-router.md` (prerequisites), README prerequisites row (`readme-package` checks it).
+- As built: `readme-package` pins the row's phrase "local-first needs the actor's request hooks (`spawnPolicyApi` 3, the
+  request-hooks patch)" (seen red); the `profile` option's description and table row name API 3 too.
 
 ### R3 owner additions (2026-11-27)
 
