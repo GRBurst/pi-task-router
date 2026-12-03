@@ -40,6 +40,22 @@ test("Q-1 fixture headers → one reading per window", () => {
     [{ window: "5h", utilization: 0.3, resetAt: "2026-11-26T23:00:00.000Z" }]);
 });
 
+test("Q-1 a window's status `rejected` reads as exhausted (utilization ≥ 1; quota-wait design §5.4)", () => {
+  const h = (w: string, u: string | undefined, status: string) => ({
+    ...(u === undefined ? {} : { [`anthropic-ratelimit-unified-${w}-utilization`]: u }),
+    [`anthropic-ratelimit-unified-${w}-reset`]: "1795734000", [`anthropic-ratelimit-unified-${w}-status`]: status,
+  });
+  // rounded below 1, yet rejected
+  assert.deepEqual(parseQuota("anthropic", h("5h", "0.99", "rejected")), [{ window: "5h", utilization: 1, resetAt: "2026-11-26T23:00:00.000Z" }]);
+  assert.deepEqual(parseQuota("anthropic", h("7d", "0.2", "Rejected")), [{ window: "7d", utilization: 1, resetAt: "2026-11-26T23:00:00.000Z" }]);
+  // above 1 stays as read; no utilization header: the status alone gives 1
+  assert.deepEqual(parseQuota("anthropic", h("5h", "1.2", "rejected")), [{ window: "5h", utilization: 1.2, resetAt: "2026-11-26T23:00:00.000Z" }]);
+  assert.deepEqual(parseQuota("anthropic", h("5h", undefined, "rejected")), [{ window: "5h", utilization: 1, resetAt: "2026-11-26T23:00:00.000Z" }]);
+  // another status changes nothing; a rejected window still needs its reset
+  assert.deepEqual(parseQuota("anthropic", h("5h", "0.99", "allowed_warning")), [{ window: "5h", utilization: 0.99, resetAt: "2026-11-26T23:00:00.000Z" }]);
+  assert.deepEqual(parseQuota("anthropic", { "anthropic-ratelimit-unified-5h-status": "rejected", "anthropic-ratelimit-unified-5h-utilization": "1" }), []);
+});
+
 test("Q-1 unknown provider or missing headers → []", () => {
   assert.deepEqual(parseQuota("openai", LIVE), []);
   assert.deepEqual(parseQuota("local", LIVE), []);

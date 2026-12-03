@@ -410,7 +410,7 @@ design's review points (CON-3), E10 `2` its leaf rounds.
 
 | REQ | Requirement | Acceptance | Check |
 |---|---|---|---|
-| Q-1 | Header reader | parse Anthropic unified 5h/7d utilization and reset headers from the main's `after_provider_response` and children's `afterResponse`; others → unknown; state per provider and window | `test/lf-quota.test.ts › "Q-1"` (fixture headers) |
+| Q-1 | Header reader | parse Anthropic unified 5h/7d utilization and reset headers (a window's status `rejected` → utilization ≥ 1) from the main's `after_provider_response` and children's `afterResponse`; others → unknown; state per provider and window | `test/lf-quota.test.ts › "Q-1"` (fixture headers) |
 | Q-2 | quota-wait detection | `__quotaWait_v1.version === 1` at `session_start` → subscribe, fallback off; absent → one notice per process, fallback on | `test/lf-quota-shell.test.ts › "Q-2"` |
 | Q-3 | Waiting is not stuck | a session with an active wait trips no breaker, gets no hand-off and no parent alarm; `start`/`end` events seen → `quota` lines | `test/lf-quota-shell.test.ts › "Q-3"` |
 | Q-4 | Fallback | without quota-wait: ≤ `maxCloud` concurrent cloud contacts; q5h ≥ `q5hOpenEnded` → no open-ended contact except elevated reviews and `t2` cards; exhausted → an elevated review waits, a standard review drops a tier (Opus → Sonnet) | `test/lf-quota.test.ts › "Q-4"` |

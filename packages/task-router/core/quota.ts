@@ -1,7 +1,9 @@
 // Quota readings (local-first spec Q-1 a; design §5.6; plan S43, D73): the router reads the provider's rate-limit headers itself.
 // Anthropic's unified headers `anthropic-ratelimit-unified-{5h,7d}-{utilization,reset}` (utilization a fraction, reset in Unix
 // seconds; quota-wait design §3 F2) give one reading per window; every other provider is unknown (no reading). A window needs
-// both values as plain non-negative decimals; a malformed or missing one drops that window only. The readers (the main's
+// both values as plain non-negative decimals; a malformed or missing one drops that window only. A window's status `rejected`
+// (quota-wait's primary exhaustion signal, its design §5.4) reads as utilization at least 1, with or without the utilization
+// header (a rounded 0.99 is exhausted too; review rv-lfb3 M3); its reset is still needed. The readers (the main's
 // `after_provider_response`, the children's `afterResponse`) are LF9.T3. Pure: no I/O.
 import type { QuotaWindow } from "./strategy/types.ts";
 
@@ -18,7 +20,9 @@ export function parseQuota(provider: string, headers: Readonly<Record<string, st
   if (provider !== "anthropic") return [];
   const h = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
   return WINDOWS.flatMap((window) => {
-    const utilization = decimal(h.get(`${PREFIX}${window}-utilization`)), reset = decimal(h.get(`${PREFIX}${window}-reset`));
+    const read = decimal(h.get(`${PREFIX}${window}-utilization`)), reset = decimal(h.get(`${PREFIX}${window}-reset`));
+    const rejected = h.get(`${PREFIX}${window}-status`)?.toLowerCase() === "rejected";
+    const utilization = rejected ? Math.max(read ?? 0, 1) : read;
     const resetAt = reset === undefined ? undefined : iso(reset * 1000);
     return utilization === undefined || resetAt === undefined ? [] : [{ window, utilization, resetAt }];
   });

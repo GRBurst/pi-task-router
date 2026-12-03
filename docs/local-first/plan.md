@@ -521,7 +521,8 @@ the router chooses the reviewer and queues merges."
 `diffApply` (key = path; reset on success), `verify` (gate red runs; reset never), `turns`, `uncached`
 (per request). `breaker(c, l)` returns the first trip in that order.
 
-**S43 — quota**: `parse(provider, headers) → {window, utilization (0–1), resetAt}[]`;
+**S43 — quota**: `parse(provider, headers) → {window, utilization (0–1), resetAt}[]` (a window's `-status: rejected` →
+utilization ≥ 1, quota-wait design §5.4);
 `QuotaView = {active: ActiveWait[], util: Map<window, number>, cloudInFlight: number, quotaWait: boolean}`;
 rule (only when `!quotaWait`): `cloudInFlight ≥ maxCloud` → `queue`; `util(5h) ≥ q5hOpenEnded` and the ask is
 open-ended and not (elevated review or `t2`) → `deny`; exhausted (`util ≥ 1`) → elevated review `wait`,
@@ -1375,6 +1376,8 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - Files: `core/shell.ts`, `core/local/package.ts` (children's `afterResponse`); test `lf-quota-shell` (new) "Q-1".
 - Depends: LF7.T2; XR PS-1 (children's `afterResponse`; under API 2 only the main's headers are read).
 - RED: the main's `after_provider_response` and a child's `afterResponse` update the state; crossing 0.8 writes one `quota` line `kind: "threshold"`.
+- Note: API 3 `afterResponse(info)` carries no provider (spec §2.6): the child's provider comes from its placement (the
+  member it runs), and `parseQuota` gets that provider (review rv-lfb3 M3).
 
 #### LF9.T4 quota-wait detection (Q-2) `[ ] todo`
 - Files: `core/quota.ts`, `core/shell.ts`; test `lf-quota-shell` "Q-2".
