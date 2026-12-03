@@ -7,8 +7,10 @@ import { ladder } from "../core/strategy/ladder.ts";
 import type { Arms, LadderState, LadderStep } from "../core/strategy/types.ts";
 import { FACTORS } from "../core/strategy/arms.ts";
 import { localFirst } from "../core/strategy/local-first.ts";
-import { defaults } from "../core/settings.ts";
+import { defaults, parseSettings } from "../core/settings.ts";
 import { seeded } from "./rand.ts";
+import { card, provideSkills } from "./harness.ts";
+import { LF, treeRig } from "./tree-rig.ts";
 
 const state = (over: Partial<LadderState> = {}): LadderState =>
   ({ effort: "medium", taken: [], mergedChildren: 0, state: "active", depth: 1, maxDepth: 3, quotaWait: false, ...over });
@@ -97,4 +99,46 @@ test("CON-4 the composition's ladder (localFirst, D92)", () => {
   for (const st of [state(), state({ effort: "xhigh", taken: ["split"] }), state({ quotaWait: true })]) {
     for (const a of [{}, { E11: "steer" }] as Arms[]) assert.equal(s.ladder(st, a), ladder(st, a));
   }
+});
+
+// ── LF8.T9 (LOC-4): the retry at xhigh, through the shell ──
+const ONE = { summary: "one package", children: [
+  { slug: "form", goal: "build the login form", files: ["lib/form/**"], estimate: { lines: 60, kind: "code" }, check: "true" }] };
+/** A local-first session: node auth split into form, form started at `effort` (E12's level; LF12.T1 draws it), its child `p1`. */
+async function retryRig(effort: "medium" | "xhigh") {
+  // LF12.T1: E12 draws the node's effort (forced medium here; off: xhigh), and the placement runs it (rv-lf12 M6: `nodeEffort`)
+  const raw = effort === "medium" ? { ...LF, experiments: { cloudOnlyShare: 0, factors: { E12: { enabled: true, weights: [0, 1] } } } } : LF;
+  const s = treeRig(raw, undefined, { apiExt: true, ...(effort === "medium" && { extra: { settings: parseSettings(raw, "9.9.9").settings } }) });
+  provideSkills(s.h, ["tdd-implementation-planner", "code-reviewer"]);
+  await s.start({ slug: "auth", goal: "add a login form", check: "true", estimate: { kind: "plan", lines: 0 } });
+  assert.equal((await s.call("split", ONE as never)).isError, undefined);
+  assert.equal((await s.start({ parent: "auth", child: "form" })).isError, undefined);
+  assert.equal(s.h.router.tree.tree().nodes["auth.form"]!.effort, effort, "the node carries E12's draw");
+  const p1 = await s.h.a.api.spawn!({ name: "p1", systemPrompt: "sys", message: "do the form",
+    task: card({ kind: "implement", files: ["lib/form/a.ts"], package: "auth.form" } as never) });
+  assert.equal(p1.ok, true, JSON.stringify(p1));
+  return s;
+}
+
+test("LOC-4", async () => {
+  // a medium child trips → a fresh child on the same package at xhigh (the placement's thinkingLevel), the old one killed
+  const s = await retryRig("medium");
+  assert.equal((s.h.a.apiSpawns.at(-1)!.policy as { thinkingLevel?: string }).thinkingLevel, "medium", "the placement runs the node's effort");
+  const r = await s.h.router.ladder!.enter({ node: "auth.form", reason: "breaker", trip: "same-test", failure: "`npm test` failed 3 times in a row" });
+  assert.equal(r.step, "retry-xhigh", r.detail);
+  const sp = s.h.a.apiSpawns.at(-1)!;
+  assert.equal(sp.result.ok, true);
+  assert.equal((sp.policy as { thinkingLevel?: string }).thinkingLevel, "xhigh");
+  assert.equal((sp.args.task as { package?: string }).package, "auth.form");
+  assert.ok(sp.args.message.startsWith("Package auth.form: build the login form\n"), sp.args.message);
+  assert.deepEqual(s.h.a.killed, ["p1"]);
+  assert.equal(s.h.router.tree.tree().nodes["auth.form"]!.effort, "xhigh");
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "ladder").map((l) => [l.step, l.reason, l.trip, l.outcome]),
+    [["retry-xhigh", "breaker", "same-test", "started"]]);
+  // the xhigh child trips → the next step is the split
+  assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "breaker", trip: "turns", failure: "12 turns" })).step, "split");
+  // an xhigh child skips the retry
+  const x = await retryRig("xhigh");
+  assert.equal((await x.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "red" })).step, "split");
+  assert.deepEqual(x.h.lines().filter((l) => l.event === "ladder").map((l) => l.step), ["split"]);
 });

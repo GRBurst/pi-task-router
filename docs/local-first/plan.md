@@ -1368,9 +1368,10 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - As built (m4): `commitSplit` takes a HEAD that already holds the same rendered file as the commit (`git.show`/`sha`, optional ports).
 - As built (m9): verified against pi 1.7: after a reload the old instance's `pi.appendEntry`/`sendMessage` throw (`assertActive`: "This extension ctx is stale after session replacement or reload"). `submit_split` now resolves the live instance's split deps at call time (`setLiveSplit(sessionId, deps)` at each `start`, a `globalThis` map by the main session's id; the last start wins).
 
-#### LF8.T9 Retry at xhigh (LOC-4) `[ ] todo`
+#### LF8.T9 Retry at xhigh (LOC-4) `[x] done`
 - Files: `core/local/ladderdrive.ts`, `core/local/package.ts`; test `lf-ladder` "LOC-4".
 - RED: a medium child trips → a fresh child on the same package at `xhigh` (placement's `thinkingLevel`); an xhigh child trips → next step `split`.
+- As built: a node starts at `effort: "xhigh"` (was `medium`, which no child ran at: the policy placed every package child at xhigh, E12 off), so today's nodes skip the retry; LF12.T1 sets it from `child(arms)`. The placement's `effort` is the node's and the policy runs it; the tree op `ladder` with `retry-xhigh` sets the node's effort to xhigh, so the fresh child (`retryStep`: `respawn` with "do it again at full effort") runs at xhigh. The test makes a medium node by restoring the tree with its `add` op at medium.
 
 #### LF8.T10 Corrective contact (CON-6) `[ ] todo`
 - Files: `core/local/corrective.ts` (new), `core/local/overseer.ts` (`ROLES` += `corrective`; ticket with `submit_correction`); test `lf-corrective` (new).

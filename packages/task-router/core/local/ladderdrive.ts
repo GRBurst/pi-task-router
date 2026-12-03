@@ -91,3 +91,7 @@ export async function respawn(p: PackagePorts, n: Node, e: LadderEntry, step: La
 export const splitStep = (p: PackagePorts): NonNullable<LadderActions["split"]> => (n, e) =>
   respawn(p, n, e, "split", `Split it: call submit_split with at most ${p.caps().maxChildren} smaller packages that together do it, `
     + "and end; do not do the work yourself.");
+/** LOC-4: a medium child's first step: a fresh child on the same package at xhigh (the op set the node's effort; the placement
+ *  reads it). */
+export const retryStep = (p: PackagePorts): NonNullable<LadderActions["retry-xhigh"]> => (n, e) =>
+  respawn(p, n, e, "retry-xhigh", "Do it again at full effort: the last child's commits are in your worktree; keep what is right, fix what is not.");

@@ -101,10 +101,9 @@ test("driver: the shell's split step kills the node's child and spawns a fresh o
   const s = await pkgRig();
   const r = await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "2 tests failing" });
   assert.equal(r.step, "split");
-  // LF8.T8: the retry has no port yet (LF8.T9)
-  assert.deepEqual(s.ladder().map((l) => [l.node, l.step, l.reason, l.outcome, l.sessionId]),
-    [["auth.form", "retry-xhigh", "check", "error", "s-main"], ["auth.form", "split", "check", "started", "s-main"]]);
-  assert.deepEqual(s.ops().filter((o) => o.op === "ladder").map((o) => o.step), ["retry-xhigh", "split"]);
+  // the node runs at xhigh (E12 off, LF8.T9): no retry, the split first
+  assert.deepEqual(s.ladder().map((l) => [l.node, l.step, l.reason, l.outcome, l.sessionId]), [["auth.form", "split", "check", "started", "s-main"]]);
+  assert.deepEqual(s.ops().filter((o) => o.op === "ladder").map((o) => o.step), ["split"]);
   assert.deepEqual(s.h.a.killed, ["p1"]);
   const sp = s.h.a.apiSpawns.at(-1)!;
   assert.equal(sp.result.ok, true, JSON.stringify(sp.result));

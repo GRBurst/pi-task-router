@@ -42,7 +42,7 @@ import { runCheck } from "../gate.ts";
 import type { Runner } from "../gate.ts";
 import { tmpdir } from "node:os";
 import type { FixerPort, LadderEntry } from "./merge.ts";
-import { createLadderDrive, splitStep } from "./ladderdrive.ts";
+import { createLadderDrive, retryStep, splitStep } from "./ladderdrive.ts";
 import { createBreakers } from "./childtrips.ts";
 import { api3Of } from "./api3.ts";
 import { STEER_RECORDS, STEER_TYPE, cmdOf, createSteer } from "./steer.ts";
@@ -131,7 +131,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
   // CON-4 (LF8.T8): the ladder driver of the nodes; its steps' actions on the package child (LF8.T9–T12 add theirs)
   const pkg = d.nodes && { api: d.api, children: (node: string) => d.packageChildren?.(node) ?? [], caps: d.nodes.caps, hex: d.hex, tree: d.nodes.tree };
   const ladder = d.nodes && pkg && createLadderDrive({ tree: d.nodes.tree, strategy: d.nodes.strategy, arms: d.nodes.arms, log: d.nodes.log,
-    quotaWait: () => false, actions: { split: splitStep(pkg) } });
+    quotaWait: () => false, actions: { "retry-xhigh": retryStep(pkg), split: splitStep(pkg) } });
   // CON-5 (LF8.T7): the package children's breakers (API 3 events, the gate's red runs) enter the ladder
   const breakers = ladder && d.nodes && createBreakers({ strategy: d.nodes.strategy, level: () => api3Of(d.api()).level,
     limits: () => ({ ...d.settings.localFirst.breakers, uncached: d.settings.localFirst.context.uncachedBreakerTokens }),

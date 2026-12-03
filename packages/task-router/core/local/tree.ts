@@ -70,7 +70,8 @@ export function step(t: Tree, o: TreeOp): { tree: Tree; problem?: string } {
       return { tree: put(t, { ...(o.kind === "plan-review" ? rest : n), contacts: { ...n.contacts, [o.kind]: (n.contacts[o.kind] ?? 0) + 1 },
         ...(typeof o.commit === "string" && { reviewed: o.commit }) }) };
     }
-    case "ladder": return { tree: put(t, { ...n, ladder: [...n.ladder, o.step] }) };
+    // LOC-4: the retry runs the package at xhigh from then on
+    case "ladder": return { tree: put(t, { ...n, ladder: [...n.ladder, o.step], ...(o.step === "retry-xhigh" && { effort: "xhigh" as const }) }) };
     case "fit": {
       if (!n.split) return keep(`tree: node ${n.id} has no split to add ${o.child.slug} to`);
       return { tree: put(t, { ...n, split: { ...n.split, children: [...n.split.children, structuredClone(o.child)] } }) };
