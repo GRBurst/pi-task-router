@@ -364,11 +364,13 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
       const lg = d.local?.guard?.(own), pg = place?.guard; // R26: a package child's remote rule (LF4.T12b)
       return trips || lg || pg ? { ...t, toolGuard: composeGuards(trips, pg, lg, t.toolGuard) } : t;
     };
+    // LOC-7 (LF13, rv-lf13 m1): a lean child's tools are its profile's too: the lean list narrowed to toolsFor's list when toolsFor gives one
+    const leaned = (t: ReturnType<typeof toolsFor>) => ({ ...t, ...(place?.lean && { ...place.lean, ...(t.tools && { tools: place.lean.tools.filter((x) => t.tools!.includes(x)) }) }) });
     const result = (model: string, thinkingLevel: ThinkingLevel) => ({
       model, thinkingLevel,
       briefAppend: [briefAppend(card, plan, v.t0.specified, prof.value, blocks.value, s.delegation.nudge !== "off"), place?.brief].filter(Boolean).join("\n\n"),
-      ...guarded(toolsFor(prof.value, card, cwd, own)), ...((local || place?.cwd) && cwd !== caller.cwd ? { cwd } : {}),
-      ...(place?.childTools && { childTools: place.childTools }), ...place?.lean, meta: { taskId: args.name, importance, ...place?.meta },
+      ...leaned(guarded(toolsFor(prof.value, card, cwd, own))), ...((local || place?.cwd) && cwd !== caller.cwd ? { cwd } : {}),
+      ...(place?.childTools && { childTools: place.childTools }), meta: { taskId: args.name, importance, ...place?.meta },
     });
     if (f) {
       // Plan D9, D11: the forced effort, else the plan's effort literally. A member waits for its slot alone (pinned) and never
