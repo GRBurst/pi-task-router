@@ -1792,7 +1792,7 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   arms})` ∀ generated diffs (the leaf table, S39, S50).
 - GREEN: `integrationReviewer(diff, policy, arms, {strategy, ctx})`: the strategy and the classifier's context arrive as a parameter (NR-6: `core/local/` reaches strategy parts only through the composition).
 
-#### LF11.T8b The integration contact in the queue (CON-13 b) `[ ] todo`
+#### LF11.T8b The integration contact in the queue (CON-13 b) `[x] done`
 - Files: `core/local/integration.ts`, `core/local/merge.ts` (S45's review step by kind); test
   `lf-integration` "contact".
 - Depends: LF8.T2, LF8.T4.
@@ -1802,6 +1802,18 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   ladder's first step for the node, never `split` (TREE-10); an unchanged tree on a retry reuses the approval
   (MQ-2).
 - GREEN: `points(n, arms).integrationReview` ? `integrate(node, ports)` : the next task's path.
+- As built: no separate `integrate`: a local-first node with merged children (`node.merged` not empty) takes step 8 by
+  kind: role `integration` (its prompt in `overseer.ts`'s `PROMPT`; `RunRole` keeps out only `fit`), the reviewer
+  `integrationReviewer` over the combined numstat with the policy at main's tip (`policyAt`, which `classOf` now uses),
+  one counted `contact` of kind `integration` (it sets `node.reviewed` as a review contact does), the approval keyed
+  as a leaf's (MQ-2's reuse). A binding revise counts a rejection and enters the ladder at once (no E10 rounds); the
+  ladder itself never splits a node with a merged child (TREE-10). D120: the diff body leaves out `batchOnly`'s files
+  (`integration.ts`: the reviewed batches' ranges against the other segments of `node.base..` the tip before the
+  rebase; a batch off that history covers nothing, a git failure leaves nothing out), named in the input's
+  `Batch-reviewed (CON-9: in the numstat, not in the diff): …` line (`ReviewFacts.batched`; the over-cap input too);
+  only on a first read (a re-review since `node.reviewed` reads its own range). lf-batching "CON-9" now gives the
+  parent 150 lines of its own so its integration review is due and checks the body; rv-lf8's note is resolved.
+  Until T8c every such node took the integration review.
 
 #### LF11.T8c Checks only without a review point (CON-14, TREE-8) `[ ] todo`
 - Files: `core/local/merge.ts`; test `lf-integration` "checks only".

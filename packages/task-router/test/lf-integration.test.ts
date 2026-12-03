@@ -12,6 +12,10 @@ import type { Arms, ClassifyContext, FileFact, Policy } from "../core/strategy/t
 import { seeded } from "./rand.ts";
 import { nodeRig } from "./node-rig.ts";
 import { startNode } from "../core/local/branchtool.ts";
+import { createLadderDrive } from "../core/local/ladderdrive.ts";
+import { finding } from "./merge-rig.ts";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 const POLICY: Policy = {
   inertGlobs: ["**/*.md", "**/*.txt"],
@@ -130,4 +134,83 @@ test("TREE-8 property: no node merge is refused for size", async () => {
     const m = await x.merge({ branch: root.branch });
     assert.equal(m.status, "merged", m.detail);
   }
+});
+
+// ── LF11.T8b–d (CON-13, CON-14, D120; S45, S50): the review step of a node with merged children ──
+
+const body = (n: number, tag = "line") => Array.from({ length: n }, (_, j) => `${tag} ${j}`).join("\n") + "\n";
+/** The tree's real ladder drive over `x`'s tree, every step's action recorded and successful. */
+function realLadder(x: ReturnType<typeof nodeRig>) {
+  const taken: string[] = [];
+  const act = (step: string) => async () => { taken.push(step); return { ok: true, detail: `${step} runs` }; };
+  const drive = createLadderDrive({ tree: x.tree, strategy: x.nodes.strategy, arms: () => ({}), log: { ladder() {} }, quotaWait: () => false,
+    actions: { "retry-xhigh": act("retry-xhigh"), split: act("split"), corrective: act("corrective"), handoff: act("handoff"), steer: act("steer"), stop: act("stop") } });
+  x.ports.ladder = (e) => drive.enter(e);
+  return taken;
+}
+
+test("contact: 160 combined lines → one integration ticket by the chosen reviewer, one counted contact; approve → ff", async () => {
+  const x = nodeRig();
+  const root = await level(x, "true", [{ slug: "form", check: "true", text: body(80) }, { slug: "docs", check: "true", text: body(79) }]);
+  const tickets = x.reviews.length, contacts = x.contactLines.length;
+  const r = await x.merge({ branch: root.branch });
+  assert.equal(r.status, "merged", r.detail);
+  assert.equal(x.reviews.length, tickets + 1, "one ticket");
+  const t = x.reviews.at(-1)!, s = x.nodes.strategy;
+  assert.equal(t.role, "integration");
+  assert.deepEqual([x.lines.at(-1)!.class, x.lines.at(-1)!.nLines], ["standard", 160]);
+  assert.deepEqual(t.choice, s.reviewer({ cls: "standard", actual: s.tierOfLines(160), inertLike: false, review: {} }));
+  assert.equal(t.line?.actualTier, "large");
+  assert.ok(String(t.input).includes("diff --git a/form.ts") && String(t.input).includes("diff --git a/docs.ts"), "the combined diff");
+  assert.deepEqual(x.contactLines.slice(contacts).map((c) => [c.node, c.kind, c.outcome]), [["auth", "integration", "approve"]]);
+  assert.deepEqual(x.tree.tree().nodes.auth!.contacts, { integration: 1 });
+  assert.equal(r.reviewId, `rv-${x.reviews.length}`);
+  assert.equal(x.r.git(["rev-parse", "main"]), r.commit, "ff into the target");
+});
+
+test("contact: a binding revise → the ladder's first step for the node at once, never split (TREE-10)", async () => {
+  const x = nodeRig();
+  const root = await level(x, "true", [{ slug: "form", check: "true", text: body(80) }, { slug: "docs", check: "true", text: body(80) }]);
+  const taken = realLadder(x);
+  x.verdicts.push({ verdict: "REVISE", summary: "no", findings: [finding("F1", true, "form.ts:1")] });
+  const r = await x.merge({ branch: root.branch });
+  assert.equal(r.status, "revise", r.detail);
+  assert.deepEqual(taken, ["corrective"], "no rounds; a node with merged children never splits");
+  assert.ok(r.detail.endsWith("corrective runs"), r.detail);
+  assert.deepEqual(x.contactLines.at(-1) && [x.contactLines.at(-1)!.kind, x.contactLines.at(-1)!.outcome], ["integration", "revise"]);
+  assert.deepEqual(x.tree.tree().nodes.auth!.ladder, ["corrective"]);
+});
+
+test("contact: an unchanged commit and tree on a retry reuse the approval (MQ-2)", async () => {
+  const x = nodeRig();
+  x.r.commit("main.txt", "m\n", "a file of main's checkout");
+  const root = await level(x, "true", [{ slug: "form", check: "true", text: body(80) }, { slug: "docs", check: "true", text: body(80) }]);
+  // main's checkout turns dirty while the integration review runs: approved, the move refused
+  x.hooks.review = (a) => { if (a.role === "integration") writeFileSync(join(x.r.dir, "main.txt"), "dirty\n"); };
+  const first = await x.merge({ branch: root.branch });
+  assert.deepEqual([first.status, first.reason], ["refused", "main-dirty"], first.detail);
+  x.r.git(["checkout", "-q", "--", "main.txt"]);
+  const tickets = x.reviews.length;
+  const second = await x.merge({ branch: root.branch });
+  assert.equal(second.status, "merged", second.detail);
+  assert.equal(x.reviews.length, tickets, "no second ticket");
+  assert.equal(x.tree.tree().nodes.auth!.contacts.integration, 1);
+});
+
+test("contact: CON-9 (D120): the body omits a file only batch-reviewed commits touched; the numstat keeps it", async () => {
+  const x = nodeRig();
+  x.nodes.arms = () => ({ E4: "on" });
+  const root = await level(x, "true", [{ slug: "form", check: "true", text: body(20) }, { slug: "docs", check: "true", text: body(20) }]);
+  assert.equal(x.reviews.length, 0, "both leaves batched");
+  x.r.commit("big.ts", body(150, "big"), "the root's own work", root.worktree);
+  x.r.commit("form.ts", body(21), "the root touches form.ts too", root.worktree);
+  const r = await x.merge({ branch: root.branch });
+  assert.equal(r.status, "merged", r.detail);
+  assert.deepEqual(x.reviews.map((t) => t.role), ["merge", "integration"], "the batch's review, then the integration's");
+  const input = String(x.reviews[1]!.input), at = input.indexOf("\nDiff ");
+  const head = input.slice(0, at), diff = input.slice(at);
+  for (const f of ["docs.ts", "form.ts", "big.ts"]) assert.ok(head.split("\n").some((l) => l.endsWith(`\t${f}`)), `numstat ${f}`);
+  assert.ok(diff.includes("diff --git a/form.ts") && diff.includes("diff --git a/big.ts"), diff);
+  assert.ok(!diff.includes("diff --git a/docs.ts"), "a file only the batch touched is not read again");
+  assert.ok(head.includes("docs.ts") && /batch/i.test(head), head);
 });

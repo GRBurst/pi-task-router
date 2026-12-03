@@ -118,8 +118,10 @@ test("CON-9", async () => {
   assert.ok(x.runs.some((r) => r.cwd === b.n.worktree), "the leaf's checks ran");
   assert.deepEqual(x.tree.tree().nodes.app!.batches, [{ leaves: ["app.a", "app.b"], lines: 30, base, head: b.commit, closed: false }]);
   assert.equal(x.contactLines.length, 0);
-  // the parent's merge up: one review of the batch's accumulated diff, `review.batch` = its leaves, then the parent's own review
-  // (it asks for changes once: the parent's second request does not review the batch again)
+  // the parent's own work makes its integration review due (> 150 lines, CON-13); its merge up: one review of the batch's
+  // accumulated diff, `review.batch` = its leaves, then the integration review (it asks for changes once: the parent's second
+  // request does not review the batch again), whose diff leaves out what only the batch touched (D120, LF11.T8b)
+  x.r.commit("src/own.ts", text(150, "own"), "the parent's own work", x.app.worktree);
   x.verdicts.push(APPROVE, REVISE);
   assert.equal((await x.mergeApp()).status, "revise");
   const r = await x.mergeApp();
@@ -131,11 +133,14 @@ test("CON-9", async () => {
   assert.ok(input.includes(`Diff ${base}..${b.commit}`) && input.includes("+++ b/src/a.ts") && input.includes("+++ b/src/b.ts"), input.slice(0, 800));
   assert.equal(x.reviews.indexOf(v), 0, "before the parent's own review");
   assert.deepEqual(x.tree.tree().nodes.app!.batches, [{ leaves: ["app.a", "app.b"], lines: 30, base, head: b.commit, closed: true, reviewed: true }]);
-  // the batch review is a contact of the parent; it does not move the parent's reviewed commit (its own review does)
+  // the batch review is a contact of the parent; it does not move the parent's reviewed commit (its integration review does)
   assert.deepEqual(x.contactLines.map((l) => [l.node, l.kind, l.reviewId, l.outcome]),
-    [["app", "review", "rv-1", "approve"], ["app", "review", "rv-2", "revise"], ["app", "review", "rv-3", "approve"]]);
+    [["app", "review", "rv-1", "approve"], ["app", "integration", "rv-2", "revise"], ["app", "integration", "rv-3", "approve"]]);
   assert.equal(x.tree.tree().nodes.app!.reviewed, r.commit);
-  assert.deepEqual(x.reviews.map((w) => w.line?.batch), [["app.a", "app.b"], undefined, undefined]);
+  assert.deepEqual(x.reviews.map((w) => [w.role, w.line?.batch]), [["merge", ["app.a", "app.b"]], ["integration", undefined], ["integration", undefined]]);
+  const own = String(x.reviews[2]!.input);
+  assert.ok(own.includes("+++ b/src/own.ts") && !own.includes("+++ b/src/a.ts") && !own.includes("+++ b/src/b.ts"), own.slice(0, 800));
+  assert.ok(own.includes("Batch-reviewed (CON-9: in the numstat, not in the diff): src/a.ts, src/b.ts"), own.slice(0, 800));
 });
 
 test("CON-9: E4 off: per-leaf reviews, no batch", async () => {

@@ -5,7 +5,7 @@ import { basename } from "node:path";
 import type { Runner } from "../gate.ts";
 import type { Card, RouterSettings } from "../types.ts";
 import type { LadderReason, MergeInput, MQueueOutcome, ReviewFields } from "../outcome.ts";
-import type { Arms, Classification, ReviewerChoice, ReviewerName } from "../strategy/types.ts";
+import type { Arms, Classification, ClassifyContext, Policy, ReviewerChoice, ReviewerName } from "../strategy/types.ts";
 import { armsToLines } from "../strategy/arms.ts";
 import { strength } from "../strategy/local-first.ts";
 import { type PolicyGit, readPolicy, settingsPolicy } from "./policyfile.ts";
@@ -28,6 +28,7 @@ import { contractOf, nodeLine, nodeOf, nodeOfBranch, openChildren, parentOf, ref
 import { dropSplitFiles, isSplitFile } from "./split.ts";
 import type { MqFixPort } from "./mqfix.ts";
 import { checksFor } from "./levelchecks.ts";
+import { batchOnly, integrationReviewer, withoutFiles } from "./integration.ts";
 import { createContacts, type ContactRecord } from "./contacts.ts";
 import { linesOf, withoutSplits } from "./size.ts";
 import { cutBytes, fileHunks, overCapInput } from "./overcap.ts";
@@ -128,7 +129,11 @@ export function createApprovals(append: (customType: string, data: unknown) => v
 export type ReviewFacts = { goal?: string; summary?: string; checks: CheckRun[]; red: Red; risky: string[]; invariants?: string;
   stat: Stat; base: string; commit: string; diff: string; maxLines: number;
   /** CON-1: a re-review's round; its `base` is the last reviewed commit and its stat and diff are the changes since. */
-  round?: number };
+  round?: number;
+  /** D120 (LF11.T8b): the files in the numstat whose diff a batch review read (left out of the diff). */
+  batched?: readonly string[] };
+const batchedLines = (x: { batched?: readonly string[] }): string[] =>
+  x.batched?.length ? [`Batch-reviewed (CON-9: in the numstat, not in the diff): ${x.batched.map(quotePath).join(", ")}`] : [];
 const none = (x: string | undefined): string => (x === undefined || x.trim() === "" ? "none" : x);
 /** What the merge overseer reads (S27): the router renders it; no file bodies beyond the diff. */
 const checkLines = (checks: readonly CheckRun[]): string[] =>
@@ -141,6 +146,7 @@ export const reviewInput = (x: ReviewFacts): string => [
   `Risky paths: ${x.risky.length ? x.risky.map(quotePath).join(", ") : "none"}`,
   `Invariants: ${none(x.invariants)}`,
   ...(x.round !== undefined ? [`Re-review (round ${x.round}): ${x.base} was reviewed already; the numstat and the diff are the changes since`] : []),
+  ...batchedLines(x),
   "Numstat:",
   ...x.stat.map((f) => `${f.added}\t${f.deleted}\t${quotePath(f.path)}`),
   `Diff ${x.base}..${x.commit} (≤ ${x.maxLines} lines):`,
@@ -150,7 +156,7 @@ export const reviewInput = (x: ReviewFacts): string => [
  *  (`overCapInput`), within `bytes` in all. */
 export const overCapReview = (x: Omit<ReviewFacts, "maxLines">, bytes: number, risk: (path: string) => boolean): string => {
   const head = [`Goal: ${none(x.goal)}`, `Summary from the author: ${none(x.summary)}`, `Red run at base: ${RED_TEXT[x.red]}`,
-    `Risky paths: ${x.risky.length ? x.risky.map(quotePath).join(", ") : "none"}`, `Invariants: ${none(x.invariants)}`].join("\n");
+    `Risky paths: ${x.risky.length ? x.risky.map(quotePath).join(", ") : "none"}`, `Invariants: ${none(x.invariants)}`, ...batchedLines(x)].join("\n");
   const room = bytes - new TextEncoder().encode(head).length - 1;
   return cutBytes(`${head}\n${overCapInput(x.stat, fileHunks(x.diff, x.stat), checkLines(x.checks).join("\n"), Math.max(0, room), risk)}`, bytes);
 };
@@ -448,11 +454,16 @@ const opened = (id: string | undefined): string => (id === undefined ? "" : ` (t
  *  here, in one place: elevated, `classBy: ["error"]` (the classifier does the same for its own errors). */
 const FAIL_CLOSED: Classification = { cls: "elevated", inertLike: false, why: ["error"] };
 async function classOf(p: MergePorts, repo: string, mainSha: string, st: Stat, inertChecked: boolean): Promise<Classification> {
+  const at = await policyAt(p, repo, mainSha, inertChecked);
+  return at ? p.nodes!.strategy.classify(st, at.policy, at.ctx) : FAIL_CLOSED;
+}
+/** The classifier's policy and context at the main branch's tip (`classOf`); undefined: unreadable, or no reader (fail closed). */
+async function policyAt(p: MergePorts, repo: string, mainSha: string, inertChecked: boolean): Promise<{ policy: Policy; ctx: ClassifyContext } | undefined> {
   const s = p.settings, policyFile = s.localFirst.policyFile, plansDir = s.plans.dir;
-  if (!p.policy || !p.nodes) return FAIL_CLOSED;
+  if (!p.policy || !p.nodes) return undefined;
   const read = await readPolicy(p.policy, repo, mainSha, policyFile, settingsPolicy(s)).catch((e: unknown) => ({ error: String(e) }));
-  if ("error" in read) return FAIL_CLOSED;
-  return p.nodes.strategy.classify(st, read.policy, { glob: globMatch, plansDir, isSplit: (x) => isSplitFile(plansDir, x), policyFile, inertChecked });
+  if ("error" in read) return undefined;
+  return { policy: read.policy, ctx: { glob: globMatch, plansDir, isSplit: (x) => isSplitFile(plansDir, x), policyFile, inertChecked } };
 }
 
 async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): Promise<MergeResult | "moved"> {
@@ -623,14 +634,19 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   let choice: ReviewerChoice | undefined, line: ReviewFields | undefined, drawn: Arms = {};
   let counted: Pick<ContactRecord, "class" | "tier"> | undefined; // a local-first review's contact (CON-2): the class and drawn tier
   let batchLeaf: BatchLeaf | undefined, batched = false; // CON-9: this leaf in its parent's batches (E4 on)
+  // S45 (LF11.T8b): a node with merged children takes the integration contact (CON-13)
+  const merging = lf && self!.merged.length > 0;
   if (lf) {
-    const lfs = p.nodes!.strategy, arms = p.nodes!.arms(), c = await classOf(p, repo, main.sha, st, g.extraChecks.length > 0);
+    const lfs = p.nodes!.strategy, arms = p.nodes!.arms(), at = await policyAt(p, repo, main.sha, g.extraChecks.length > 0);
+    const c = at ? lfs.classify(st, at.policy, at.ctx) : FAIL_CLOSED;
     const actualTier = lfs.tierOfLines(z.lines), tier = lfs.sessionTier(arms);
     // REV-2 (LF14.T1; review lf56 m9, lf14 H1): E3 is a draw of this review (its unit is the node and the commit: a new commit is a
     // new review, the same commit keeps its draw, and a parent's review of the commit its last child merged into it by
     // fast-forward is another review), never of the session: the reviewer reads the review's arms, its lines carry them
     drawn = p.nodes!.reviewArms(`${self?.id ?? branch}:${commit}`);
-    choice = lfs.reviewer({ cls: c.cls, actual: actualTier, inertLike: c.inertLike, review: drawn });
+    // S50 (LF11.T8a): an integration's reviewer from its combined diff (the leaf table's, by construction the same choice)
+    choice = merging && at ? integrationReviewer({ files: st }, at.policy, drawn, { strategy: lfs, ctx: at.ctx }).choice
+      : lfs.reviewer({ cls: c.cls, actual: actualTier, inertLike: c.inertLike, review: drawn });
     Object.assign(seen, { class: c.cls, classBy: c.why, tier, actualTier, node: self!.id });
     counted = { class: c.cls, tier };
     line = { class: c.cls, classBy: c.why, tier, actualTier, ...(choice.reviewer !== "none" && { reviewer: choice.reviewer }), binding: choice.binding };
@@ -684,23 +700,29 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
       return done("error", "review-unavailable", `${reasonText("review-unavailable", {})}: the diff ${target.name}..${commit.slice(0, 7)} is longer than the review's ${budget} lines`, commit);
     }
     if (diff === "" && dst.length > 0) return gitError(`cannot read the diff ${since ?? target.name}..${commit}`, commit);
+    // D120 (LF11.T8b; CON-9): an integration's diff leaves out the files only its batch-reviewed commits touched (on the history
+    // before the rebase); they stay in the numstat
+    const fresh = merging && since === undefined ? nodeOf(p.nodes!.tree.tree(), self!.id) : undefined;
+    const omit = fresh?.batches?.length ? await batchOnly(git, repo, { base: fresh.base, tip, batches: fresh.batches }) : new Set<string>();
+    const batchedFiles = dst.map((f) => f.path).filter((f) => omit.has(f));
+    if (batchedFiles.length) diff = withoutFiles(diff, dst, omit);
     const goal = bound ? (bound.tasks.length === 1 && bound.tasks[0]!.id === bound.id ? bound.tasks[0]!.goal : bound.milestone.goal) : rec?.goal;
     const invariants = bound ? [...bound.sk.invariants, ...bound.tasks.flatMap((x) => x.forbidden.map((f) => `${x.id} forbidden: ${f}`))].join("; ") : undefined;
     const risk = (f: string): boolean => globs.some((x) => globMatch(x, f));
     const facts = { goal, summary: input.summary, invariants, checks, red, risky: dst.map((f) => f.path).filter(risk), stat: dst, base: from, commit, diff,
-      ...(since !== undefined && { round }) };
+      ...(since !== undefined && { round }), ...(batchedFiles.length > 0 && { batched: batchedFiles }) };
     const text = overCap ? overCapReview(facts, s.localFirst.overCapBytes, risk) : reviewInput({ ...facts, maxLines: budget });
     const clock = p.now ?? Date.now, t0 = clock();
     const rereview = since !== undefined || (rebased && last !== undefined); // CON-1, MQ-2
     if (rereview) seen.rereview = true;
     let tried: { member: string; model: string } | undefined; // the last attempt that ran (a failed review's contact)
-    const out = await p.overseer.run({ role: "merge", input: text, onAttempt: (a) => { tried = a; }, cwd: p.branches.facts.mainCheckout.get(repo) ?? repo, worktree: wt.dir,
+    const out = await p.overseer.run({ role: merging ? "integration" : "merge", input: text, onAttempt: (a) => { tried = a; }, cwd: p.branches.facts.mainCheckout.get(repo) ?? repo, worktree: wt.dir,
       submit: verdictSubmit(new Set(paths)), commit, branch, signal: p.signal, ...(overCap && { overCap }),
       ...(Object.keys(drawn).length > 0 && { arms: armsToLines(drawn) }), ...(lf && { retryTransient: true }), ...(choice && { choice }),
       ...(line && { line: rereview ? { ...line, rereview: true } : line }) });
     // CON-2 (LF8.T3): a local-first review is a counted contact on its node; a verdict carries the reviewed commit into the tree
     if (counted && (out.ok || tried !== undefined)) {
-      createContacts(p.nodes!.tree, p.nodes!.log).record({ node: self!.id, kind: "review", shape: "bounded", ...counted, round,
+      createContacts(p.nodes!.tree, p.nodes!.log).record({ node: self!.id, kind: merging ? "integration" : "review", shape: "bounded", ...counted, round,
         durationMs: Math.max(0, clock() - t0),
         ...(out.ok ? { member: out.member, model: out.model, reviewId: out.reviewId, commit, outcome: approve(out.value.findings) ? "approve" : "revise" }
           : { ...tried!, outcome: out.outcome === "timeout" || out.outcome === "invalid" ? out.outcome : "error" }) });
@@ -721,6 +743,11 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
       // up, then the escalation ladder
       if (counted && p.ladder) {
         p.branches.update(rej);
+        // S50 (LF11.T8b): an integration has no review rounds: its revise enters the ladder at once (no split: TREE-10)
+        if (merging) {
+          const l = await p.ladder({ node: self!.id, reason: "check", failure: findings.join("\n"), reviewId: out.reviewId, commit });
+          return { status: "revise", detail: `${REVISE_TEXT}; an integration review has no rounds: ${l.detail}`, ...answer };
+        }
         const n = self!, rounds = p.nodes!.strategy.points({ depth: n.depth, kind: n.kind, children: n.split?.children.length ?? 0,
           cls: counted.class, lines: z.lines }, p.nodes!.arms()).rounds;
         if (rej.rejections < rounds) return { status: "revise", detail: REVISE_TEXT, ...answer };

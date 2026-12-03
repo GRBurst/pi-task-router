@@ -16,9 +16,9 @@ import { approve, inconsistent, VERDICT_SCHEMA, validateVerdict, type Verdict } 
 /** The overseer roles; token-meter's contract keeps a copy (`ROLES`), compared by the log-contract check. */
 export const ROLES = ["merge", "plan-author", "delta", "plan-review", "steer", "spot", "fit", "corrective", "integration"] as const;
 export type Role = (typeof ROLES)[number];
-/** The roles a ticket runs with a prompt here; `spot`, `fit` and `integration` (LF6.T7) are logged roles of later local-first
- *  stages, which add their prompts (`corrective`: LF8.T10). */
-export type RunRole = Exclude<Role, "fit" | "integration">;
+/** The roles a ticket runs with a prompt here; `fit` (LF6.T7) is a logged role of a later local-first stage, which adds its
+ *  prompt (`corrective`: LF8.T10; `integration`: LF11.T8b). */
+export type RunRole = Exclude<Role, "fit">;
 export type TicketRole = Role | "fixer";
 export type Ticket = { role: TicketRole; reviewId: string; member: string; model: string; effort: ThinkingLevel; cwd: string;
   tools?: string[]; childTools: ChildTool[]; toolGuard?: Guard; briefAppend?: string;
@@ -132,7 +132,7 @@ export type OverseerDeps = {
 };
 /** Q-4 b (LF9.T7): a role's contact kind for the quota fallback (S43's reviews: a leaf's or an integration's, a plan's, a spot-check). */
 const CONTACT_KIND: Record<RunRole, ContactKind> = { merge: "review", delta: "plan-review", "plan-review": "plan-review", spot: "spot",
-  corrective: "corrective", steer: "worker", "plan-author": "worker" };
+  corrective: "corrective", steer: "worker", "plan-author": "worker", integration: "integration" };
 /** D123: a review a tier down by `localFirst.reviewers` (Opus → Sonnet → Haiku); none below Haiku or for another member. */
 const tierDown = (s: RouterSettings, member: string): Exclude<ReviewerName, "qwen" | "opus"> | undefined =>
   member === s.localFirst.reviewers.opus ? "sonnet" : member === s.localFirst.reviewers.sonnet ? "haiku" : undefined;
@@ -155,6 +155,7 @@ export const PROMPT: Record<RunRole, string> = {
 a split did not help. Read the goal, the check, the failures and the focal diff below (and the worktree's files by their absolute paths),
 name the root cause, and write a revised card for a fresh local child: the package's own slug, files inside its contract, the contract's
 check, and a goal and an estimate a small model can do. Write no code. You cannot edit files or run commands.\n${start("submit_correction")}`,
+  integration: `${AUDITOR}\nReview the integration below for merging into its target branch: a task-tree node's combined changes, its own and those of the children merged into it. A file named as batch-reviewed was read with its batch; it is in the numstat, not in the diff. A finding is blocking when the node must not merge without its fix.\n${start("submit_verdict")}`,
   "plan-author": `You are the planner. Write the plan skeleton for the request below and submit it with submit_plan.
 Each task is small: few files, and one check command that fails before the task and passes after it. Write no code.\n${start("submit_plan")}`,
 };
