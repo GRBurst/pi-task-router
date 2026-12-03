@@ -457,3 +457,15 @@ test("Q-2 a child session that loads the router does not subscribe (rv-lf9 m3)",
     assert.equal(q.fns.size, 0);
   } finally { reset(); }
 });
+
+// review rv-lf9 m4: one provider key for the readings, the waits and the gate: pi's provider id, the model's prefix (a member's own
+// `provider`, a failover group, is no quota key).
+test("Q-4 the gate keys a member by its model's provider, not its failover group (rv-lf9 m4)", async () => {
+  reset();
+  const s = session({ ...XP, models: { opus: { provider: "team" } } }, 3), r = reviews(s);
+  s.main(hdr("5h", 1.0));
+  s.h.hooks.onSleep = () => { if (r.spawns().length === 1) r.submit(0); };
+  const out = await r.run("standard");
+  assert.deepEqual(out.ok && out.member, "sonnet");
+  assert.deepEqual(s.quota().filter((l) => l.kind === "fallback").map((l) => [l.provider, l.outcome]), [["anthropic", "downgrade"]]);
+});

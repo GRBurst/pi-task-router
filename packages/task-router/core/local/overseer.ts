@@ -8,7 +8,7 @@ import type { RouterSettings, ThinkingLevel } from "../types.ts";
 import type { ReviewFields, ReviewInput } from "../outcome.ts";
 import type { ContactKind, ReviewerChoice, ReviewerName, RiskClass } from "../strategy/types.ts";
 import type { ContactGate } from "./contacts.ts";
-import { providerOf } from "../members.ts";
+import { quotaProvider } from "../quota.ts";
 import type { ForcePort } from "../forceinstall.ts";
 import type { Schema } from "./schema.ts";
 import { approve, inconsistent, VERDICT_SCHEMA, validateVerdict, type Verdict } from "./verdict.ts";
@@ -345,7 +345,7 @@ export function createOverseer(d: OverseerDeps) {
       // D124: the quota fallback at the hand-off's start (deny, or a queue for a slot); it holds no slot (its life is open-ended)
       const m = d.settings.models[member]!;
       if (x.ask && d.gate && m.route !== "local") {
-        const adm = await d.gate.enter({ name, provider: providerOf(m), ask: { kind: "handoff", open: true, ...x.ask }, hold: false, canDrop: false });
+        const adm = await d.gate.enter({ name, provider: quotaProvider(m.model), ask: { kind: "handoff", open: true, ...x.ask }, hold: false, canDrop: false });
         if (adm.decision === "deny") return { ok: false, reason: "the quota fallback denies an open-ended contact while the 5h window is at "
           + `quotaFallback.q5hOpenEnded (${d.settings.localFirst.quotaFallback.q5hOpenEnded}) or above (Q-4)` };
       }
@@ -382,7 +382,7 @@ export function createOverseer(d: OverseerDeps) {
       /** REV-9 b (LF9.T8): with `retryTransient`, quota-wait waits for `member`'s provider now. */
       const episode = (member: string): boolean => {
         const m = d.settings.models[member];
-        return !!r.retryTransient && !!m && !!d.episodes && d.episodes.waits().some((w) => w.provider === providerOf(m));
+        return !!r.retryTransient && !!m && !!d.episodes && d.episodes.waits().some((w) => w.provider === quotaProvider(m.model));
       };
       /** Until no wait for `member`'s provider is listed: re-checked at each `end` and every `EPISODE_RECHECK_MS`; an Esc ends it. */
       const waitOut = async (member: string): Promise<void> => {
@@ -395,7 +395,7 @@ export function createOverseer(d: OverseerDeps) {
         const reviewId = `rv-${d.hex(4)}`;
         // Q-4 b (LF9.T7, D123): the quota fallback on a cloud member: a queue for a slot, a wait for the reset, or a tier down
         const m0 = d.settings.models[p0.member], down = tierDown(d.settings, p0.member);
-        const adm = d.gate && m0 && m0.route !== "local" ? await d.gate.enter({ name: reviewId, provider: providerOf(m0), hold: true, signal: r.signal,
+        const adm = d.gate && m0 && m0.route !== "local" ? await d.gate.enter({ name: reviewId, provider: quotaProvider(m0.model), hold: true, signal: r.signal,
           ask: { kind: CONTACT_KIND[r.role], open: false, cls: (r.line?.class ?? "standard") as RiskClass, t2: false },
           canDrop: down !== undefined && !!d.settings.models[d.settings.localFirst.reviewers[down]]?.model }) : undefined;
         if (adm?.decision === "aborted") return { kind: "aborted", reviewId, member: p0.member, model: model0 };

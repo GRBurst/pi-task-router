@@ -12,6 +12,9 @@ import type { QuotaView, QuotaWindow } from "./strategy/types.ts";
 export interface QuotaReading { window: QuotaWindow; utilization: number; resetAt: string }
 
 const WINDOWS: readonly QuotaWindow[] = ["5h", "7d"];
+/** rv-lf9 m4: the one provider key of the readings, quota-wait's waits and the contact gate: pi's provider id, a model's prefix
+ *  (a member's own `provider`, its failover group, is none). */
+export const quotaProvider = (model: string): string => model.split("/")[0]!;
 const PREFIX = "anthropic-ratelimit-unified-";
 /** A plain non-negative decimal (no sign, exponent, hex, blanks or empty string), else undefined. */
 const decimal = (x: string | undefined): number | undefined => (x !== undefined && /^\d+(\.\d+)?$/.test(x) ? Number(x) : undefined);

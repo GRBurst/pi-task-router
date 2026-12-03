@@ -54,7 +54,7 @@ import type { SessionProfile, SkillPort, StartModel } from "./profile.ts";
 import type { ThinkingLevel } from "./types.ts";
 import type { FsPort } from "./verify.ts";
 import { outcomeFile, profileEvent, serializeEvent, sessionEvent } from "./outcome.ts";
-import { createQuota, quotaWaitNotice } from "./quota.ts";
+import { createQuota, quotaProvider, quotaWaitNotice } from "./quota.ts";
 import type { OutcomeEvent } from "./outcome.ts";
 import { UNROUTED_CARD, unroutedPlan } from "./unrouted.ts";
 import { actorMissing, hasSubagentsApiV1, warnOnce } from "./runtime-guard.ts";
@@ -236,7 +236,7 @@ export function install(pi: PiLike, deps: Deps) {
   /** API 3 (rv-lfb3 M3): a local-first child's `afterResponse` reads its headers, its provider the one of the model it runs (a
    *  cloud child keeps its cache warming: no `beforeRequest`). */
   const quotaHook = (model: string) => (profile.current() === "local-first" && api3Of(api()).level === 3 ? {
-    afterResponse: (i: { name: string; headers: Record<string, string> }) => { try { quota.read(i.name, model.split("/")[0]!, i.headers ?? {}); } catch { /* an instrument */ } },
+    afterResponse: (i: { name: string; headers: Record<string, string> }) => { try { quota.read(i.name, quotaProvider(model), i.headers ?? {}); } catch { /* an instrument */ } },
   } : {});
   const policy: SpawnPolicy = async (args, caller) => {
     const r = await routed(args, caller);
