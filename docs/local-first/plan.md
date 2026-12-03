@@ -1796,7 +1796,7 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   texts gain `context-fold`. Test `lf-context` "LOC-5 fold …". Plant seen: the boundary requirement dropped (the fold fires above the
   soft value anywhere) → the "inside a package" cases fail.
 
-#### LF12.T8 The uncached breaker (LOC-5 d) `[x] done` (the main's half; the child's half waits for LF8.T7/T8)
+#### LF12.T8 The uncached breaker (LOC-5 d) `[x] done` (the main's half; the child's half with LF8)
 - Files: `core/local/childtrips.ts`, `core/local/install.ts`; test `lf-context` "uncached".
 - Depends: LF7.T2; XR PS-1 (children's `usage`); X34 first.
 - RED: a child's `usage` with `input + cacheWrite ≥ 65536` → trip `uncached` (ladder); the main's `message_end` usage → a hint to the main (the main has no ladder).
@@ -1817,6 +1817,9 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   `settings.localFirst.context.uncachedBreakerTokens` (`install.ts` `limits: () => ({ ...breakers, uncached: … })`); after lf8 merges the
   E14b arm is the one-line swap `uncached: d.nodes.strategy.context(d.nodes.arms()).uncached`, with a RED in `lf-context` (a session with
   `E14b = 32k`: a child `usage` of 33k trips, of 31k does not).
+- As built (child half, on lf8 after its rebase onto LF12): `install.ts` passes the breakers `uncached: nodes.strategy.context(nodes.arms()).uncached`
+  (E14b, else `localFirst.context.uncachedBreakerTokens`); test `lf-context` "LOC-5 uncached (child): E14b = 32k …" (red: the
+  settings' 64k did not trip at 33k).
 
 - **rv-lf12 fixes** (review ACCEPT, no Major; owner: red first, one commit per finding):
   - M1 (T7, supersedes "no running-child lookup" above): the boundary is raised only when no listed agent is `running` with a placement

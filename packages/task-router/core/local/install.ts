@@ -154,8 +154,9 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     quotaWait: () => false, actions: { "retry-xhigh": retryStep(pkg), split: splitStep(pkg), ...(corrective && { corrective }), ...(handoff && { handoff }),
       ...(stop && { stop }) } });
   // CON-5 (LF8.T7): the package children's breakers (API 3 events, the gate's red runs) enter the ladder
-  const breakers = ladder && d.nodes && createBreakers({ strategy: d.nodes.strategy, level: () => api3Of(d.api()).level,
-    limits: () => ({ ...d.settings.localFirst.breakers, uncached: d.settings.localFirst.context.uncachedBreakerTokens }),
+  // LF12.T8's child half: the uncached breaker is E14b's value (the session's arms), as the main's hint
+  const breakers = ladder && nodes && createBreakers({ strategy: nodes.strategy, level: () => api3Of(d.api()).level,
+    limits: () => ({ ...d.settings.localFirst.breakers, uncached: nodes.strategy.context(nodes.arms()).uncached }),
     log: { hint: (taskId, trip, stage, n) => d.log.hint(taskId, trip, stage, n, d.sessionId()) }, enter: (x) => ladder.enter(x) });
   // CON-8 (LF8.T16): spot-checks run in the background, after a merge or an ungated child's end (`spotting`: those in flight)
   const spotting = new Set<Promise<unknown>>();

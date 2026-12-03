@@ -367,3 +367,17 @@ test("LOC-5 uncached (main): a session that starts cloud-first and switches to l
   const out = h.f.fire("tool_result", { toolName: "read", toolCallId: "a", input: { path: "a" }, content: [{ type: "text", text: "ok" }], isError: false }, ctx).find((x) => x !== undefined) as { content: { text: string }[] };
   assert.equal(out.content[1]!.text, block("uncached", 1, UNCACHED("70k", "64k")));
 });
+
+// LF12.T8's child half (after LF8.T7/T8): a package child's uncached breaker reads E14b, as the main's hint does
+test("LOC-5 uncached (child): E14b = 32k → a package child's request of 33k uncached tokens trips the breaker (ladder); 31k does not", async () => {
+  const c = await child(second("E14b"));
+  const trips = () => c.lines().filter((l) => l[1] === "uncached");
+  const ladder = () => c.h.lines().filter((l) => l.event === "ladder").map((l) => [l.node, l.reason, l.trip]);
+  c.h.a.emit({ type: "usage", name: "p1", requestId: "r1", input: 31 * K - 1000, cacheRead: 0, cacheWrite: 1000, output: 10 } as never);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(trips(), []);
+  c.h.a.emit({ type: "usage", name: "p1", requestId: "r2", input: 32 * K, cacheRead: 9e5, cacheWrite: K, output: 10 } as never);
+  for (let i = 0; i < 100 && ladder().length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(trips(), [["p1", "uncached", "hint", 33 * K]]);
+  assert.deepEqual(ladder(), [["auth.form", "breaker", "uncached"]]);
+});
