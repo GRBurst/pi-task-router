@@ -1690,12 +1690,15 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - RED: entries replayed after a resume → the same waiters in order; a holder recorded without `release` → released at `session_start` (one `mqueue` line `outcome: "aborted"`).
 - GREEN: `MQUEUE_TYPE = "task-router/mqueue"` exported.
 
-#### LF11.T3 `mqueue` builder (MQ-5 a) `[ ] todo`
+#### LF11.T3 `mqueue` builder (MQ-5 a) `[x] done`
 - Files: `core/outcome.ts`; test `lf-outcome` "mqueue".
 - RED: `mqueueEvent` → every spec §2.4 `mqueue` field; `outcome` ∈ `ENUMS_V2`; `REASONS ⊇ ["conflict",
   "aborted-queue"]`; fails first: no builder.
 - GREEN: the builder; `EVENTS_V2` += `mqueue`; `REASONS` += `conflict`, `aborted-queue` (X37d;
   consumer-visible: PE-3).
+- As built: `mqueueEvent({node, target, branch, waitMs, outcome, rereview?, sessionId?})`, `taskId` = the node;
+  `ENUMS_V2["mqueue.outcome"]` = the spec's five + D119's `revise`, `refused`, `error`; `reasonText` gains the two
+  reasons' texts (pinned in `local-merge-refuse`); `docs/outcome-log.md` gains the `mqueue` row. No writer yet (T5, T7).
 
 #### LF11.T4 Rebase and re-review (MQ-2) `[ ] todo`
 - Files: `core/local/merge.ts`, `core/local/gitcmd.ts` (`rebase`, `rebaseAbort` ports); test `lf-mqueue-git` (new) "MQ-2".

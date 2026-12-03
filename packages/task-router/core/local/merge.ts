@@ -33,7 +33,9 @@ import { spotInput, type SpotUnit } from "./spot.ts";
 import { BATCH_CAP, joins, type Batch, type BatchLeaf } from "./batch.ts";
 
 export const REASONS = ["main-branch", "dirty", "behind", "fixer-running", "abandoned", "blocked", "size", "scope",
-  "check", "main-dirty", "plan-changed", "no-worktree", "review-unavailable", "aborted", "git"] as const;
+  "check", "main-dirty", "plan-changed", "no-worktree", "review-unavailable", "aborted", "git",
+  // the merge queue (LF11, spec §2.4): the rebase onto the target conflicts; the call was aborted while it waited for the lock
+  "conflict", "aborted-queue"] as const;
 export type MergeReason = (typeof REASONS)[number];
 export type MergeStatus = "merged" | "refused" | "revise" | "fixer" | "error";
 export type MergeResult = { status: MergeStatus; reason?: MergeReason; detail: string;
@@ -74,6 +76,8 @@ export function reasonText(r: MergeReason, x: Record<string, string>): string {
     case "review-unavailable": return "error: review unavailable";
     case "aborted": return "aborted";
     case "git": return `git failed: ${x.err}`;
+    case "conflict": return `rebasing ${x.branch} onto ${x.main} conflicts${x.paths ? ` in ${x.paths}` : ""}; the rebase was aborted`;
+    case "aborted-queue": return `aborted while waiting in the merge queue of ${x.main}`;
     default: { const none: never = r; return none; }
   }
 }

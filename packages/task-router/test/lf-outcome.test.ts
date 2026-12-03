@@ -34,6 +34,14 @@ const quota = (): ((i: Record<string, unknown>) => Record<string, unknown>) => {
   assert.equal(typeof b, "function", "no quotaEvent builder");
   return b as never;
 };
+/** LF11.T3's builder, looked up likewise. */
+const mqueue = (): ((i: Record<string, unknown>) => Record<string, unknown>) => {
+  const b = (outcome as Record<string, unknown>).mqueueEvent;
+  assert.equal(typeof b, "function", "no mqueueEvent builder");
+  return b as never;
+};
+/** The `mqueue` line's outcomes: the spec's five (§2.4), then D119's three. */
+const MQ_OUTCOMES = ["merged", "conflict", "red", "aborted", "left", "revise", "refused", "error"] as const;
 /** One generated line per v2 builder. */
 const LINES: Array<(rnd: Rnd) => Record<string, unknown>> = [
   (rnd) => sessionEvent({
@@ -57,6 +65,12 @@ const LINES: Array<(rnd: Rnd) => Record<string, unknown>> = [
   (rnd) => lqueue()({
     ...stray(rnd), now: NOW, name: one(rnd, ["main", "c1", "rv-1-merge"]), waiter: one(rnd, ["main", "child", "review"]),
     holder: one(rnd, ["main", "child", "review"]), waitedMs: rnd(1e6), outcome: one(rnd, ["granted", "aborted", "timeout"]),
+    ...(rnd(2) ? { sessionId: `s-${rnd(1e6).toString(16)}` } : {}),
+  }),
+  // LF11.T3 (MQ-5 a, spec §2.4, D119): one queued request_merge
+  (rnd) => mqueue()({
+    ...stray(rnd), now: NOW, node: one(rnd, ["auth", "auth.form", "auth.form.1"]), target: one(rnd, ["main", "lf/auth"]),
+    branch: one(rnd, ["lf/auth", "lf/auth.form"]), waitMs: rnd(1e6), outcome: one(rnd, MQ_OUTCOMES), ...(rnd(2) ? { rereview: rnd(2) === 1 } : {}),
     ...(rnd(2) ? { sessionId: `s-${rnd(1e6).toString(16)}` } : {}),
   }),
   // LF9.T2 (spec §2.4, D122, D123): a quota reading crossing its threshold, a quota-wait event seen, a fallback decision
@@ -358,4 +372,19 @@ test("quota", () => {
     }
     if ("resetAt" in l) assert.equal(new Date(l.resetAt as string).toISOString(), l.resetAt);
   }
+});
+
+// LF11.T3 (MQ-5 a, spec §2.4, D119): one queued request_merge: `taskId` is the node; the target and the node's branch, how long it
+// waited for the lock (whole ms), how its tenure ended, whether its review was a re-review; `sessionId` the main session's. The
+// merge line's `reason` gains `conflict` and `aborted-queue` (appended, X37d).
+test("mqueue", () => {
+  assert.deepEqual(mqueue()({ now: NOW, node: "auth.form", target: "lf/auth", branch: "lf/auth.form", waitMs: 1234.6, outcome: "merged", rereview: true,
+    sessionId: "s-main", ...stray(seeded(5)), child: "auth.form", op: "acquire" }),
+  { v: SCHEMA_VERSION, ts: NOW.toISOString(), event: "mqueue", taskId: "auth.form", target: "lf/auth", branch: "lf/auth.form", waitMs: 1235,
+    outcome: "merged", rereview: true, sessionId: "s-main" });
+  assert.equal(mqueue()({ now: NOW, node: "auth", target: "main", branch: "lf/auth", waitMs: -3, outcome: "left" }).waitMs, 0);
+  assert.ok((EVENTS_V2 as readonly string[]).includes("mqueue"));
+  assert.deepEqual(ENUMS_V2["mqueue.outcome"], MQ_OUTCOMES);
+  assert.deepEqual([...REASONS].slice(0, SNAPSHOT.REASONS.length), SNAPSHOT.REASONS);
+  assert.deepEqual(lacking(REASONS, ["conflict", "aborted-queue"]), []);
 });

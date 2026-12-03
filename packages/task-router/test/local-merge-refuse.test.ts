@@ -26,7 +26,7 @@ test("refusal: the table over every Facts, in the fixed order of S26", () => {
 
 test("reasonText: the texts (Q18), one per reason", () => {
   const x = { branch: "lm/x", main: "main", worktree: "/w/lm--x", fixer: "fixer-1", lines: "151", files: "7", maxLines: "150", maxFiles: "6",
-    cmd: "npm test", exit: "1", tail: "boom", err: "fatal: x", checkout: "/r" };
+    cmd: "npm test", exit: "1", tail: "boom", err: "fatal: x", checkout: "/r", paths: "a.ts, b.ts" };
   const texts: Record<MergeReason, string> = {
     "main-branch": "lm/x is a main branch; make a branch with start_branch and request its merge",
     dirty: "the worktree /w/lm--x has uncommitted changes; commit them, then request again",
@@ -43,6 +43,9 @@ test("reasonText: the texts (Q18), one per reason", () => {
     "review-unavailable": "error: review unavailable",
     aborted: "aborted",
     git: "git failed: fatal: x",
+    // LF11 (the merge queue)
+    conflict: "rebasing lm/x onto main conflicts in a.ts, b.ts; the rebase was aborted",
+    "aborted-queue": "aborted while waiting in the merge queue of main",
   };
   assert.deepEqual([...REASONS].sort(), Object.keys(texts).sort());
   for (const r of REASONS) assert.equal(reasonText(r, x), texts[r], r);

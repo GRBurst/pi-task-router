@@ -200,7 +200,7 @@ export const planEvent = (i: PlanLogInput & { now: Date }) =>
     sessionId: i.sessionId });
 
 /** The events v2 added (local-first spec §2.4, LOG-2); a consumer reads the event list from here. */
-export const EVENTS_V2 = ["session", "profile", "node", "split", "crossing", "refuse", "lqueue", "contact", "ladder", "quota"] as const;
+export const EVENTS_V2 = ["session", "profile", "node", "split", "crossing", "refuse", "lqueue", "contact", "ladder", "quota", "mqueue"] as const;
 /** The review line's `fallback` values (D86): `local-unavailable` = a local reviewer could not run, `transient` = the retries of a
  *  transient provider error ran out (REV-9). */
 export const FALLBACKS = ["budget", "error", "local-unavailable", "transient"] as const;
@@ -247,6 +247,9 @@ const QUOTA_WINDOWS = ["5h", "7d"] as const satisfies readonly QuotaWindow[];
 const QUOTA_SOURCES = ["headers", "quota-wait"] as const;
 const QUOTA_KINDS = ["start", "end", "skip", "threshold", "fallback"] as const;
 const QUOTA_OUTCOMES = ["queue", "deny", "wait", "downgrade"] as const satisfies readonly Exclude<QuotaDecision, "go">[];
+/** How a queued `request_merge`'s turn in the merge queue ended (MQ-5, spec §2.4): the spec's five, then D119's three (a review's
+ *  revise, a refusal after the acquire, an error), so that every queued call writes one line. */
+const MQUEUE_OUTCOMES = ["merged", "conflict", "red", "aborted", "left", "revise", "refused", "error"] as const;
 /** Every v2 enumerated field's values, by `"<event>.<field>"` (LOG-4); the lists only grow. A key in `ARRAY_FIELDS_V2` is a
  *  `string[]` field: each of its items is one of the values; every other key holds one value. */
 export const ENUMS_V2: Readonly<Record<string, readonly (string | number)[]>> = {
@@ -289,6 +292,7 @@ export const ENUMS_V2: Readonly<Record<string, readonly (string | number)[]>> = 
   "quota.source": QUOTA_SOURCES,
   "quota.kind": QUOTA_KINDS,
   "quota.outcome": QUOTA_OUTCOMES,
+  "mqueue.outcome": MQUEUE_OUTCOMES,
 };
 /** The `ENUMS_V2` keys whose field is a `string[]` (review lf56 M3): its values apply per item. Append-only, like `ENUMS_V2`. */
 export const ARRAY_FIELDS_V2: readonly string[] = ["review.classBy", "merge.classBy"];
@@ -377,6 +381,15 @@ export const quotaEvent = (i: QuotaInput) => {
     utilization: i.utilization, waitedMs: i.waitedMs === undefined ? undefined : Math.max(0, Math.round(i.waitedMs)),
     resetAt: reset && !Number.isNaN(reset.getTime()) ? reset.toISOString() : undefined, outcome: i.outcome, sessionId: i.sessionId });
 };
+
+export type MQueueOutcome = (typeof MQUEUE_OUTCOMES)[number];
+export type MQueueInput = { now: Date; node: string; target: string; branch: string; waitMs: number; outcome: MQueueOutcome; rereview?: boolean;
+  sessionId?: string };
+/** One queued `request_merge` (MQ-5, spec §2.4, D119): `taskId` is the node; the target branch and the node's, how long it waited
+ *  for the lock (whole ms), how its turn ended, whether its review was a re-review; `sessionId` the main session's. */
+export const mqueueEvent = (i: MQueueInput) =>
+  finish({ ...base("mqueue", i.now, i.node), target: i.target, branch: i.branch, waitMs: Math.max(0, Math.round(i.waitMs)), outcome: i.outcome,
+    rereview: i.rereview, sessionId: i.sessionId });
 
 export const serializeEvent = (e: OutcomeEvent): string => `${JSON.stringify(e)}\n`;
 
