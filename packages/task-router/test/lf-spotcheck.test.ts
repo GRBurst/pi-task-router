@@ -113,3 +113,22 @@ test("CON-8", async () => {
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(none.spotLines().length, 0);
 });
+
+// Review rv-lf8 M3: an ungated child's spot unit is its own session (the spawn event's `childSessionId`; else the main session's
+// id and its name), never its name alone: the main reuses names across sessions, and one name must not decide every draw.
+test("M3: two same-name ungated children of two sessions draw independently", async () => {
+  const ids = Array.from({ length: 64 }, (_, i) => `c-${i}`);
+  const hit = ids.find((u) => spotDue("ungated", u, 0.5))!, miss = ids.find((u) => !spotDue("ungated", u, 0.5))!;
+  const run = async (childSession: string, n: number) => {
+    const x = spotRig(0.5);
+    accepted(await x.s.h.a.spawn({ name: "scout", task: card({ kind: "scout", files: ["src/a.ts"] }) } as never));
+    x.s.h.a.agents.push({ name: "scout", parent: "main", sessionId: childSession, model: "m", thinkingLevel: undefined, state: "idle" });
+    x.s.h.a.emit({ type: "spawn", name: "scout", by: "main", parent: "main", childSessionId: childSession, ts: 0 });
+    (x.s.ctx.sessionManager.getBranch() as unknown[]).push(report("scout", "found it"));
+    x.s.h.a.emit({ type: "kill", name: "scout", ts: 0 });
+    if (n) await x.settled(n); else await new Promise((r) => setTimeout(r, 50));
+    return x.spotLines().map((l) => [l.sample, l.of]);
+  };
+  assert.deepEqual(await run(hit, 1), [["ungated", "scout"]]);
+  assert.deepEqual(await run(miss, 0), []);
+});

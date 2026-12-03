@@ -47,7 +47,7 @@ export type ChildBase = {
   /** E0 v2 (D103): the card files' estimate (`verifyT0`'s `tokens`, rounded), for the spawn line. */
   estTokens?: number;
   /** CON-8 (ii), D90 (LF8.T16): a child placed local by its kind (`meta.ungated`) and its brief, a spot unit when it ends. */
-  ungated?: { brief: string };
+  ungated?: { brief: string; session?: string };
 };
 /** `member`/`model`: the member it runs on (its slot, counter, window); `route`: that member's log label; `reservedUntil`: its
  *  slot is held until then, listed or not (mi11); `failover`: the leg's candidate names, the targets of a move (spec §4.8);

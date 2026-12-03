@@ -1455,6 +1455,9 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - decision (lf8 T16): an ungated child "ends" at its `kill` (the actor's only end of a child; an idle child that is never killed
   is not sampled); the spot verdict reaches only the log and the review entry, never the main (it measures). Plant: the spot
   offered before the merge (red on "the spot-check after the merge").
+- As built (review rv-lf8 M3, test `lf-spotcheck` "M3: …"): an ungated child's draw unit is its own session id (the spawn
+  event's `childSessionId`, kept in `ChildBase.ungated.session`), else `<main session id>:<name>`; `of` stays its name. The
+  name alone made every same-name child of every session draw alike.
 
 #### LF8.T17 Batch selection (CON-9 a) `[x] done`
 - Files: `core/local/batch.ts` (new); test `lf-batching` (new) "select".

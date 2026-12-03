@@ -293,12 +293,13 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     },
     /** CON-8 (ii), D90 (LF8.T16): an ungated child of a local-first session ended; its last report to the main (as the main's
      *  session holds it, X44) is a spot unit; a child that never reported is not. Total. */
-    ungatedEnded(name: string, x: { kind: string; cwd: string; brief: string }): void {
+    ungatedEnded(name: string, x: { kind: string; cwd: string; brief: string; session?: string }): void {
       try {
         if (!spot || !nodes?.localFirst()) return;
         const report = lastReport(mainCtx?.sessionManager?.getBranch?.() ?? [], name);
         if (report === undefined) return;
-        spot({ sample: "ungated", unit: name, of: name, cwd: isAbsolute(x.cwd) ? x.cwd : base ?? process.cwd(),
+        // rv-lf8 M3: one draw per child (its session; else the main's id and its name), never per name: names recur across sessions
+        spot({ sample: "ungated", unit: x.session ?? `${d.sessionId() ?? ""}:${name}`, of: name, cwd: isAbsolute(x.cwd) ? x.cwd : base ?? process.cwd(),
           input: async () => spotInput.ungated(name, x.kind, x.brief, report) });
       } catch { /* the spot-check is an instrument: it never fails the event */ }
     },

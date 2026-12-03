@@ -276,7 +276,9 @@ export function install(pi: PiLike, deps: Deps) {
     if (e.type === "turn" && c?.card.package !== undefined) childContext.turn(e.name); // LOC-5 a (LF12.T5)
     if (e.type === "turn" && c?.card.package !== undefined) lm.packageTurn(e.name, c.card.package); // SIZE-5 child (D68)
     if (c?.card.package !== undefined) lm.packageEvent(e, c.card.package); // CON-5 child (LF8.T7)
-    if (e.type === "kill" && c?.ungated) lm.ungatedEnded(e.name, { kind: c.card.kind, cwd: c.cwd, brief: c.ungated.brief }); // CON-8 (ii)
+    // CON-8 (ii); rv-lf8 M3: the spot unit is the child's own session (its spawn event's), not its name
+    if (e.type === "spawn" && c?.ungated && e.childSessionId) c.ungated.session = e.childSessionId;
+    if (e.type === "kill" && c?.ungated) lm.ungatedEnded(e.name, { kind: c.card.kind, cwd: c.cwd, brief: c.ungated.brief, ...(c.ungated.session && { session: c.ungated.session }) });
     if (e.type === "kill") { log.killed(e.name); children.delete(e.name); childTrips.forget(e.name); childContext.forget(e.name); }
   };
   // The API may appear after this extension loads (load order), so connect at install and again at session_start.
