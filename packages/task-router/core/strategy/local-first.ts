@@ -9,7 +9,7 @@ import { points } from "./points.ts";
 import { ladder } from "./ladder.ts";
 import { breaker } from "./breakers.ts";
 import { createQuotaRule } from "./quota-rule.ts";
-import { child } from "./limits.ts";
+import { child, context } from "./limits.ts";
 
 /** SIZE-9: the budgets line (`brief.ts`), re-exported here: the mechanism reaches strategy files only through this one (NR-6). */
 export { budgetLine } from "./brief.ts";
@@ -17,8 +17,6 @@ export { budgetLine } from "./brief.ts";
 export { strength } from "./reviewer.ts";
 /** S42's counting (the breaker's input), re-exported for the same reason: the child's trips (LF8.T7) count its events here. */
 export { count, countAll, EMPTY_COUNTS, type BreakerCounts, type BreakerEvent } from "./breakers.ts";
-
-const notYet = (part: keyof Strategy) => (): never => { throw new Error(`task-router: strategy part ${part}: not yet`); };
 
 export const localFirst = (settings: RouterSettings): Strategy => {
   const tiers = createTiers(settings.localFirst.tiers);
@@ -34,6 +32,6 @@ export const localFirst = (settings: RouterSettings): Strategy => {
     breaker,
     quota: createQuotaRule(settings.localFirst.quotaFallback),
     child,
-    context: notYet("context"),
+    context: context(settings.localFirst.context),
   };
 };

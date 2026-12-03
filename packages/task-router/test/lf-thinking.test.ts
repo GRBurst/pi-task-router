@@ -2,44 +2,17 @@
 // thinking budget E13's. LF12.T1: the effort (the placement; the main stays at xhigh, the members table unchanged).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { PolicyResult } from "../core/api.ts";
-import { createGit, gitRunner } from "../core/local/git.ts";
 import { createServing, type ServingFetch } from "../core/local/serving.ts";
 import { BUDGET_BUILD, BUDGET_UNSUPPORTED, budgetSupported, createThinking, withBudget } from "../core/local/thinking.ts";
 import { budgetField } from "../core/facts.ts";
 import { defaults, parseSettings } from "../core/settings.ts";
 import { localFirst } from "../core/strategy/local-first.ts";
-import { accepted, card, harness, provideSkills } from "./harness.ts";
-import { tempRepo } from "./git-repo.ts";
+import { accepted, card, harness } from "./harness.ts";
+import { rig, type Placed } from "./pkg-rig.ts";
 
-type Placed = Extract<PolicyResult, { model: string }>;
-const ROOT = { slug: "auth", goal: "add a login", check: "true", estimate: { kind: "plan", lines: 0 } };
-const PLAN = { summary: "one package", children: [
-  { slug: "form", goal: "build the login form", files: ["src/form/**"], estimate: { lines: 60, kind: "code" }, check: "npm test -- form" }] };
 /** E12 forced: every package child draws `medium` (weights [0, 1]); E13 per `e13`. */
 const medium = (e13?: number[]) => ({ experiments: { cloudOnlyShare: 0, factors: { E12: { enabled: true, weights: [0, 1] },
   ...(e13 && { E13: { enabled: true, weights: e13 } }) } } });
-
-/** A local-first session at API 3 over a real repository, with a package node `auth.form` started under a split of `auth`. */
-async function rig(raw: Record<string, unknown> = {}, o: { servingFetch?: unknown; registry?: unknown } = {}) {
-  const r = tempRepo();
-  const git = createGit(gitRunner("git", r.env));
-  const full = { experiments: { cloudOnlyShare: 0 }, profile: "local-first", localFirst: { experimental: true }, ...raw };
-  const notes: string[] = [];
-  const h = harness({ apiExt: true, policyApi: 3, extra: { git, settings: parseSettings(full, "9.9.9").settings, argv: ["--model"],
-    ...(o.servingFetch !== undefined && { servingFetch: o.servingFetch }) } as never });
-  provideSkills(h, ["tdd-implementation-planner", "code-reviewer"]);
-  const ctx = { hasUI: true, cwd: r.dir, ui: { notify: (t: string) => notes.push(t), setStatus: () => {} }, ...(o.registry !== undefined && { modelRegistry: o.registry }),
-    sessionManager: { getSessionId: () => "s-main", getBranch: () => [] } };
-  h.f.fire("session_start", { reason: "startup" }, ctx);
-  const call = async (tool: string, params: Record<string, unknown>) => (await h.f.callTool(tool, params, ctx)) as { isError?: boolean; content: { text: string }[] };
-  for (const [t, p] of [["start_branch", ROOT], ["split", PLAN], ["start_branch", { parent: "auth", child: "form" }]] as const) {
-    const x = await call(t, p as never);
-    assert.equal(x.isError, undefined, x.content[0]!.text);
-  }
-  const pkg = async (name: string) => accepted(await h.a.spawn({ name, task: card({ kind: "implement", files: ["src/form/a.ts"], package: "auth.form" } as never) } as never)) as Placed;
-  return { h, r, ctx, notes, call, pkg };
-}
 
 test("LOC-2 child(arms): E12 sets the effort; absent or xhigh → xhigh; the budget only within medium", () => {
   const s = localFirst(defaults());

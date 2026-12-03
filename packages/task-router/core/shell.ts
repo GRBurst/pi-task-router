@@ -45,6 +45,7 @@ import type { RegistryLike } from "./facts.ts";
 import { createServing } from "./local/serving.ts";
 import type { Serving, ServingFetch } from "./local/serving.ts";
 import { afterHold, createThinking } from "./local/thinking.ts";
+import { createChildContext } from "./local/childcontext.ts";
 import { spotCheckDue, spotCheckText } from "./spotcheck.ts";
 import type { Child, PolicyDeps } from "./policy.ts";
 import { createRoutingProfile, profileCommand, startModel, userChoseModel } from "./profile.ts";
@@ -152,6 +153,9 @@ export function install(pi: PiLike, deps: Deps) {
   const api = deps.api ?? (() => (globalThis as { __subagentsApi_v1?: SubagentsApiV1 }).__subagentsApi_v1);
   // A routed child's tripwires (design §3.1.3): the policy composes their guard in local mode with hints on.
   const childTrips = createChildTrips({ settings, api, log });
+  // LOC-5 a (LF12.T5): a package child's soft context hint at E14c, from its `contextTokens` at each of its turns
+  const childContext = createChildContext({ hints: settings.hints, plans: settings.plans, api, log, limit: () => strategy.context(armMap()).childSoft,
+    on: () => profile.current() === "local-first" && componentOn(settings, "hints", true) });
   const children = new Map<string, Child>();
   const hex = (bytes: number): string => randomBytes(bytes).toString("hex");
   const tickets = createTickets(hex);
@@ -261,8 +265,9 @@ export function install(pi: PiLike, deps: Deps) {
     gate(e);
     guards(e);
     lm.onEvent(e);
+    if (e.type === "turn" && c?.card.package !== undefined) childContext.turn(e.name); // LOC-5 a (LF12.T5)
     if (e.type === "turn" && c?.card.package !== undefined) lm.packageTurn(e.name, c.card.package); // SIZE-5 child (D68)
-    if (e.type === "kill") { log.killed(e.name); children.delete(e.name); childTrips.forget(e.name); }
+    if (e.type === "kill") { log.killed(e.name); children.delete(e.name); childTrips.forget(e.name); childContext.forget(e.name); }
   };
   // The API may appear after this extension loads (load order), so connect at install and again at session_start.
   // Nothing is printed here: install runs at session_start, with the TUI up, so a console write would land in it.

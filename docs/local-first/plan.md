@@ -1649,9 +1649,19 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   notice, no read); the note goes to `ui.notify` once per session (reset at `session_start`). Test `lf-thinking` "LOC-3 …" (red: the
   payload came back without the field). Plant seen: the `signal.aborted` guard dropped → the S51 case fails.
 
-#### LF12.T5 Children's soft hint (LOC-5 a) `[ ] todo`
+#### LF12.T5 Children's soft hint (LOC-5 a) `[x] done`
 - Files: `core/local/childtrips.ts`; test `lf-context` (new) "child soft".
 - RED: a package child's `contextTokens` (`AgentInfo`) passes E14c (64k) → one context hint; 32k under `E14c=32k`.
+- As built: `context(base)(arms)` (`core/strategy/limits.ts`, wired in `local-first.ts`, where the last `notYet` stub went) =
+  `{childSoft, mainSoft, mainFold, uncached}`: E14c/m/f/b's level in tokens (`<n>k` = n × 1024), else `settings.localFirst.context` (this also
+  covers LF18.T2's RED, "E14"). `createChildContext` (`core/local/childcontext.ts`) reads `AgentInfo.contextTokens` (`api.list()`) at each `turn` event
+  of a package child (shell `onEvent`, beside SIZE-5's `packageTurn`): past the value (`contextSoft`, armed again below it) → one
+  `<router-hint trip="context-soft">` message to the child and one `hint` line (`taskId` = the child, `stage: hint`, `count` = its hints so
+  far); on only while the session is local-first and `hints` are on; a kill forgets the child. decision (lf12): a new file, not
+  `childtrips.ts` (LF8.T7 extends it in parallel), and no tripwire guard: a local-first package child has none today (the policy composes
+  `childGuard` in legacy local mode only), so the turn event is the one hook. `HINT_TEXT["context-soft"]` reads a whole number of KiB in KiB
+  (`kLabel`: 98304 → "96k", 65536 → "64k"; the legacy 32000 stays "32k"). Test `lf-context` "LOC-5 context(arms)", "LOC-5 child soft …" (new
+  `test/pkg-rig.ts`: a local-first session at API 3 with a package node; `lf-thinking` uses it too).
 
 #### LF12.T6 The main's soft hint (LOC-5 b) `[ ] todo`
 - Files: `core/local/install.ts`; test `lf-context` "main soft".

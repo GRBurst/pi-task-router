@@ -3,6 +3,9 @@
 import type { HintSettings, RouterSettings } from "../types.ts";
 import type { Trip } from "./tripwires.ts";
 
+/** `98304` → 96, `32000` → 32: a value that is a whole number of KiB (E14's levels) reads in KiB, else in thousands. */
+const kLabel = (tokens: number): number => (tokens % 1024 === 0 ? tokens / 1024 : Math.round(tokens / 1000));
+
 /** Fixed texts (plan Q7: pinned as S11 wrote them); they carry no model-generated content. */
 export const HINT_TEXT: Record<Trip, (h: HintSettings, p: RouterSettings["plans"]) => string> = {
   "identical-call": (h) => `You ran this exact call ${h.identicalCalls} times; its result will not change. Use the result you have, or change the approach.`,
@@ -13,7 +16,7 @@ export const HINT_TEXT: Record<Trip, (h: HintSettings, p: RouterSettings["plans"
   "check-failing": (h) => `The check failed ${h.checkFailures} times in a row. If the cause is unclear, spawn a debug-design card (files, check, acceptance).`,
   "over-size": (_h, p) => `This branch exceeds ${p.splitLines} changed lines or ${p.splitFiles} files. Commit what passes and split the rest.`,
   "risky-path": () => `This path matches a risk rule. Keep the change minimal and spawn a review card for it (the file and its check).`,
-  "context-soft": (h) => `Context is above ${Math.round(h.contextSoftTokens / 1000)}k tokens. Fold finished work or hand off with a task card.`,
+  "context-soft": (h) => `Context is above ${kLabel(h.contextSoftTokens)}k tokens. Fold finished work or hand off with a task card.`,
   // Raised by the write guard (design §3.3.3), which blocks the write with the same sentence plus the worktree's directory.
   "outside-worktree": () => "write in the worktree; use absolute paths under it",
   "context-stall": (h) => `Context is above ${h.contextPercent} % and nothing changed for ${h.stallTurns} turns. Hand the rest to a fresh agent with a task card, or fold finished work.`,

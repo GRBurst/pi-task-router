@@ -16,3 +16,15 @@ export const child: Strategy["child"] = (a) => {
   const budget = effort === "medium" ? kTokens(a.E13) : undefined;
   return { effort, ...(budget !== undefined && { budget }), brief: "full" };
 };
+
+/** The settings' context values (`localFirst.context`): the levels' defaults when no E14 factor is drawn. */
+export type ContextBase = { childSoftTokens: number; mainSoftTokens: number; mainFoldTokens: number; uncachedBreakerTokens: number };
+
+/** LOC-5: E14c (children's soft hint), E14m (the main's), E14f (the main's fold point), E14b (the uncached breaker) from the session's
+ *  arms; a factor that is not drawn, or a level that is no `<n>k`, leaves the settings' value. */
+export const context = (base: ContextBase): Strategy["context"] => (a) => ({
+  childSoft: kTokens(a.E14c) ?? base.childSoftTokens,
+  mainSoft: kTokens(a.E14m) ?? base.mainSoftTokens,
+  mainFold: kTokens(a.E14f) ?? base.mainFoldTokens,
+  uncached: kTokens(a.E14b) ?? base.uncachedBreakerTokens,
+});
