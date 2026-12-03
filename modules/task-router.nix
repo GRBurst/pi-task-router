@@ -108,6 +108,15 @@ in {
           assertion = !cfg.localMode.enable || (p.actorSubagents.package.passthru.spawnPolicyApi or 0) >= 2;
           message = "pi-task-router: programs.piTaskRouter.localMode requires programs.pi.actorSubagents with passthru.spawnPolicyApi >= 2 (the overseer spawns review agents through the API's spawn and childTools)";
         }
+        # (local-first LF7.T3, HM-1 b, D88) Local-first needs the request hooks (API 3); experimental = the degraded preview (XR-2).
+        {
+          assertion =
+            (cfg.settings.profile or null)
+            != "local-first"
+            || (cfg.settings.localFirst.experimental or false)
+            || (p.actorSubagents.package.passthru.spawnPolicyApi or 0) >= 3;
+          message = "pi-task-router: profile local-first needs programs.pi.actorSubagents with passthru.spawnPolicyApi >= 3 (or settings.localFirst.experimental = true)";
+        }
       ];
       # (local mode L1.T7, design §2.1) mkDefault: a user's settings.mode wins (and fails the assertion above); the file is
       # written even for settings = {}.

@@ -15,6 +15,7 @@
     ./cases/readme.nix
     ./cases/readme-package.nix
     ./cases/task-router-profile.nix
+    ./cases/task-router-local-first-needs-api-3.nix
   ];
   cases =
     lib.foldl' (
