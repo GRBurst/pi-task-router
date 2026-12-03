@@ -7,8 +7,8 @@ import type { Guard, SyncGuard } from "../toolguard.ts";
 import type { RouterSettings, ThinkingLevel } from "../types.ts";
 import type { ReviewFields, ReviewInput } from "../outcome.ts";
 import type { ContactKind, ReviewerChoice, ReviewerName, RiskClass } from "../strategy/types.ts";
-import type { ContactGate } from "./contacts.ts";
-import { quotaProvider } from "../quota.ts";
+import { QUOTA_RECHECK_MS, type ContactGate } from "./contacts.ts";
+import { holds, quotaProvider } from "../quota.ts";
 import type { ForcePort } from "../forceinstall.ts";
 import type { Schema } from "./schema.ts";
 import { approve, inconsistent, VERDICT_SCHEMA, validateVerdict, type Verdict } from "./verdict.ts";
@@ -126,7 +126,7 @@ export type OverseerDeps = {
   /** Q-4 b (LF9.T7): the quota fallback at the start of each attempt and hand-off on a cloud member; absent: every one goes. */
   gate?: ContactGate;
   /** REV-9 b (LF9.T8): quota-wait's active waits and its next `end` (the shell's quota state); absent: no episode is ever waited out. */
-  episodes?: { waits(): readonly { provider: string; waitId: string }[]; nextEnd(): Promise<void> };
+  episodes?: { waits(): readonly { provider: string; waitId: string; model: string; scope?: string }[]; nextEnd(): Promise<void> };
   /** D125 (review rv-lf9 M1): quota-wait holds the child `name` now (its `waits()` lists the child's session); absent: never. */
   waiting?(name: string): boolean;
 };
@@ -198,8 +198,6 @@ const pause = (sleep: (ms: number) => Promise<void>, ms: number, signal?: AbortS
   const abort = new Promise<void>((res) => { stop = res; signal.addEventListener("abort", stop, { once: true }); });
   return Promise.race([sleep(ms), abort]).finally(() => signal.removeEventListener("abort", stop));
 };
-/** REV-9 b (LF9.T8): a wait for a quota-wait episode's end re-checks `waits()` this often. */
-export const EPISODE_RECHECK_MS = 60_000;
 /** The backoffs before the retries of a transient error (REV-9: at most two retries). */
 export const RETRY_MS = [5000, 20000] as const;
 
@@ -381,15 +379,15 @@ export function createOverseer(d: OverseerDeps) {
       const whys: string[] = [];
       /** rv-lf9 m6: the episodes (quota-wait's `waitId`s) this run waited out: each reruns a step once. */
       const outwaited = new Set<string>();
-      /** REV-9 b (LF9.T8): with `retryTransient`, the waits quota-wait lists for `member`'s provider now (`fresh`: those not waited out). */
+      /** REV-9 b (LF9.T8): with `retryTransient`, the waits quota-wait lists that hold `member` now (`fresh`: those not waited out). */
       const listed = (member: string, fresh = false): string[] => {
         const m = d.settings.models[member];
         if (!r.retryTransient || !m || !d.episodes) return [];
-        return d.episodes.waits().filter((w) => w.provider === quotaProvider(m.model) && !(fresh && outwaited.has(w.waitId))).map((w) => w.waitId);
+        return d.episodes.waits().filter((w) => holds(w, m.model) && !(fresh && outwaited.has(w.waitId))).map((w) => w.waitId);
       };
-      /** Until no wait for `member`'s provider is listed: re-checked at each `end` and every `EPISODE_RECHECK_MS`; an Esc ends it. */
+      /** Until no wait holding `member` is listed: re-checked at each `end` and every `QUOTA_RECHECK_MS`; an Esc ends it. */
       const waitOut = async (member: string): Promise<void> => {
-        while (listed(member).length > 0 && !r.signal?.aborted) await Promise.race([d.episodes!.nextEnd(), pause(d.sleep, EPISODE_RECHECK_MS, r.signal)]);
+        while (listed(member).length > 0 && !r.signal?.aborted) await Promise.race([d.episodes!.nextEnd(), pause(d.sleep, QUOTA_RECHECK_MS, r.signal)]);
       };
       /** `episode`: the episodes (`waitId`s, not waited out yet) an attempt's error waits out before its step reruns (REV-9 b). */
       type Attempted = Settled<T> & { reviewId: string; member: string; model: string; episode?: string[] };
@@ -403,17 +401,17 @@ export function createOverseer(d: OverseerDeps) {
         const adm = d.gate && m0 && m0.route !== "local" ? await d.gate.enter({ name: reviewId, provider: quotaProvider(m0.model), hold: true, signal: r.signal,
           ask: { kind: CONTACT_KIND[r.role], open: false, cls: (r.line?.class ?? "standard") as RiskClass, t2: false },
           canDrop: down !== undefined && !!d.settings.models[d.settings.localFirst.reviewers[down]]?.model }) : undefined;
-        if (adm?.decision === "aborted" || adm?.decision === "deny") {
-          // rv-lf9 m5: an attempt the fallback held and an Esc (or a deny) ended has its review line, `error` as an aborted attempt's,
-          // so its `fallback` line joins one; it never spawned
-          d.log.review({ reviewId, role: r.role, member: p0.member, model: model0, attempt: no, durationMs: d.now() - g0, fallback: p0.fallback, outcome: "error",
-            commit: r.commit, branch: r.branch, ...(r.overCap && { overCap: true }), ...r.line }, r.arms);
-          return adm.decision === "aborted" ? { kind: "aborted", reviewId, member: p0.member, model: model0 }
-            : { kind: "error", why: "the quota fallback denied the contact", reviewId, member: p0.member, model: model0 };
-        }
-        const dropped = adm?.decision === "downgrade" ? down : undefined, lower = dropped && d.settings.localFirst.reviewers[dropped];
-        const p = lower ? { ...p0, member: lower, effort: memberEffort(d.settings, lower) } : p0, model = lower ? d.settings.models[lower]!.model : model0;
-        try {
+        try { // rv-lf9 nit: from the admission on, nothing can leak the slot
+          if (adm?.decision === "aborted" || adm?.decision === "deny") {
+            // rv-lf9 m5: an attempt the fallback held and an Esc (or a deny) ended has its review line, `error` as an aborted attempt's,
+            // so its `fallback` line joins one; it never spawned
+            d.log.review({ reviewId, role: r.role, member: p0.member, model: model0, attempt: no, durationMs: d.now() - g0, fallback: p0.fallback, outcome: "error",
+              commit: r.commit, branch: r.branch, ...(r.overCap && { overCap: true }), ...r.line }, r.arms);
+            return adm.decision === "aborted" ? { kind: "aborted", reviewId, member: p0.member, model: model0 }
+              : { kind: "error", why: "the quota fallback denied the contact", reviewId, member: p0.member, model: model0 };
+          }
+          const dropped = adm?.decision === "downgrade" ? down : undefined, lower = dropped && d.settings.localFirst.reviewers[dropped];
+          const p = lower ? { ...p0, member: lower, effort: memberEffort(d.settings, lower) } : p0, model = lower ? d.settings.models[lower]!.model : model0;
           const steer = r.role === "steer" ? 1 : 0;
           const free = !!p.fallback || "chosen" in p || !capped(); // CON-11: a chosen reviewer and a local-first session are outside it
           let holding = !free;

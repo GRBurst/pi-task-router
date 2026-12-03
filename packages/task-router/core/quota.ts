@@ -15,6 +15,10 @@ const WINDOWS: readonly QuotaWindow[] = ["5h", "7d"];
 /** rv-lf9 m4: the one provider key of the readings, quota-wait's waits and the contact gate: pi's provider id, a model's prefix
  *  (a member's own `provider`, its failover group, is none). */
 export const quotaProvider = (model: string): string => model.split("/")[0]!;
+/** A quota-wait wait holds `model` (`provider/id`): one of its provider, and a wait with a `scope` (a per-model window, such as one
+ *  model family's weekly limit) only its own model (rv-lf9 nit). */
+export const holds = (w: { provider: string; model: string; scope?: string }, model: string): boolean =>
+  w.provider === quotaProvider(model) && (w.scope === undefined || w.model === model.slice(model.indexOf("/") + 1));
 const PREFIX = "anthropic-ratelimit-unified-";
 /** A plain non-negative decimal (no sign, exponent, hex, blanks or empty string), else undefined. */
 const decimal = (x: string | undefined): number | undefined => (x !== undefined && /^\d+(\.\d+)?$/.test(x) ? Number(x) : undefined);
@@ -90,11 +94,13 @@ export function createQuota(d: QuotaDeps) {
   let closed = false;
   /** One quota-wait event: its line, the session named when known (else its id); a malformed one is dropped. */
   /** REV-9 b (LF9.T8): who awaits quota-wait's next `end` event. */
-  let ends: (() => void)[] = [];
+  /** One promise for every waiter (rv-lf9 nit: no resolver per poll), replaced at each `end`. */
+  let ends: { p: Promise<void>; res(): void } | undefined;
+  const ended = (): void => { const e = ends; ends = undefined; e?.res(); };
   const seen = (e: unknown): void => {
     try {
       const x = e as Partial<Record<string, unknown>> | null;
-      if (x?.type === "end") { const w = ends; ends = []; for (const f of w) f(); }
+      if (x?.type === "end") ended();
       if (!x || !["start", "end", "skip"].includes(x.type as string) || typeof x.provider !== "string" || typeof x.sessionId !== "string" || !d.on()) return;
       d.log.quota({ name: d.nameOf?.(x.sessionId) ?? x.sessionId, provider: x.provider, ...(isWindow(x.window) && { window: x.window }),
         source: "quota-wait", kind: x.type as "start" | "end" | "skip", ...(x.type === "end" && typeof x.waitedMs === "number" && { waitedMs: x.waitedMs }),
@@ -143,11 +149,14 @@ export function createQuota(d: QuotaDeps) {
       active: waits().filter((w) => w.provider === provider && isWindow(w.window)).map((w) => ({ provider: w.provider, window: w.window, resetAt: w.resetAt })),
       util: util(provider), cloudInFlight: 0, quotaWait: reg !== undefined }),
     /** REV-9 b (LF9.T8): resolves at quota-wait's next `end` event (any session's wait). */
-    nextEnd: (): Promise<void> => new Promise<void>((res) => { ends.push(res); }),
+    nextEnd: (): Promise<void> => {
+      if (!ends) { let res!: () => void; const p = new Promise<void>((r) => { res = r; }); ends = { p, res }; }
+      return ends.p;
+    },
     /** Q-3 (LF9.T5): session `sessionId` has an active wait (it is not stuck). */
     waiting: (sessionId: string): boolean => waits().some((w) => w.sessionId === sessionId),
     /** Unsubscribes for good (session_shutdown): nothing subscribes again before `open`; who awaits the next `end` is released. */
-    close(): void { closed = true; off?.(); off = undefined; reg = undefined; const w = ends; ends = []; for (const f of w) f(); },
+    close(): void { closed = true; off?.(); off = undefined; reg = undefined; ended(); },
     /** A session starts (rv-lf9 m2): `detect` may subscribe again. */
     open(): void { closed = false; },
   };

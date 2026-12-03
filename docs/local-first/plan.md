@@ -1575,13 +1575,15 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - As built: `OverseerDeps.episodes` (the shell's quota state through `LocalDeps.episodes`: `waits()` and `nextEnd()`, which resolves
   at quota-wait's next `end` event). With `retryTransient` (REV-9's flag, the local-first gate's reviews), an attempt ending in any
   `error` (transient or not: an exhausted window's text need not match `isTransient`) while `waits()` lists its member's provider
-  waits until none is listed (re-checked at each `end` and every `EPISODE_RECHECK_MS` = 60 s; an Esc ends the run `aborted`), then
+  waits until none is listed (re-checked at each `end` and every `QUOTA_RECHECK_MS` = 60 s, `contacts.ts`; an Esc ends the run `aborted`), then
   reruns its step on the same member: no retry spent, no `fallback`, its `attempt` one higher; a spent retry that errs during an
   episode is not `fallback: transient`. No new line or key (the episode's `start`/`end` are T4's `quota` lines).
 - Review rv-lf9 M1 (D125, test "REV-9 held"): `OverseerDeps.waiting(name)` (the shell's T5 `waiting`, through `LocalDeps.waiting`);
   `attempt()`'s poll skips the deadline and the reminder while it lists the child, and takes that time off the clock (`held`).
 - Review rv-lf9 m6 (test "REV-9 wait bounds"): a step reruns once per episode (the run remembers the `waitId`s it waited out) and
   never after a spawn the actor refused (an error with `why`: a dailyCap, no slot).
+- Review rv-lf9 nits (test "REV-9 wait scope"): a wait with a `scope` (a per-model window) holds only its own model (`holds`,
+  `core/quota.ts`); one recheck constant; one `nextEnd` promise for every waiter; the attempt's `try` starts at its admission.
 
 #### LF9.T9 Docs `[x] done`
 - Files: `docs/task-router.md` (quota, the fallback, quota-wait as optional).

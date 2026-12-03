@@ -476,8 +476,8 @@ function qwRig() {
   const end = () => { for (const f of [...fns]) f({ v: 1, ts: at, type: "end", sessionId: "s-x", provider: "anthropic", model: "claude-opus-5-5",
     waitId: "w1", window: "5h", resetAt: at, waitedMs: 1000, rearms: 0, role: "lead", mode: "hold", outcome: "resumed" }); };
   const spawns = () => h.a.apiSpawns.filter((x) => x.args.name.startsWith("ovs-"));
-  const run = () => h.router.overseer.run({ role: "merge", input: "review this", cwd: "/work", submit: verdictSubmit(), retryTransient: true,
-    choice: { reviewer: "opus", binding: true, fresh: true, orthogonal: false }, line: { class: "standard", reviewer: "opus" } });
+  const run = (reviewer: "opus" | "sonnet" = "opus") => h.router.overseer.run({ role: "merge", input: "review this", cwd: "/work", submit: verdictSubmit(),
+    retryTransient: true, choice: { reviewer, binding: true, fresh: true, orthogonal: false }, line: { class: "standard", reviewer } });
   const reviews = () => h.lines().filter((l) => l.event === "review").map((l) => [l.attempt, l.member, l.outcome, l.fallback ?? null]);
   return { h, active, w1, end, spawns, run, reviews, close: () => { delete g.__quotaWait_v1; } };
 }
@@ -512,4 +512,24 @@ test("REV-9 wait bounds", async () => {
     assert.equal(recheck, 0, "no wait-out");
     assert.equal(y.h.a.apiSpawns.length, 2, "steps 1 and 2, no rerun");
   } finally { y.close(); }
+});
+
+// review rv-lf9 nit: a wait with a `scope` (quota-wait: a per-model window, such as one model family's weekly limit) holds only its
+// own model: a Sonnet reviewer's error during an Opus-scoped episode is no episode of its own (the next step runs at once).
+test("REV-9 wait scope", async () => {
+  const x = qwRig();
+  try {
+    x.active.push({ ...x.w1, window: "7d", scope: "opus" });
+    let waited = false;
+    x.h.hooks.onSleep = () => {
+      const n = x.spawns().length;
+      if (x.h.sleeps.at(-1) === 60_000 && !waited) { waited = true; x.active.length = 0; x.end(); return; }
+      if (n === 1 && !x.h.lines().some((l) => l.event === "review")) x.h.a.emit({ type: "error", name: x.spawns()[0]!.args.name, reason: "Claude usage limit reached", ts: 0 });
+      if (n === 2) void (x.spawns()[1]!.policy as { childTools: { execute(v: unknown): unknown }[] }).childTools[0]!.execute(VALID);
+    };
+    const out = await x.run("sonnet");
+    assert.equal(out.ok, true, JSON.stringify(out));
+    assert.equal(waited, false, "an Opus-scoped wait does not hold a Sonnet review");
+    assert.deepEqual(x.reviews(), [[1, "sonnet", "error", null], [2, "sonnet", "approve", "error"]]);
+  } finally { x.close(); }
 });

@@ -510,7 +510,8 @@ REV-9; design `docs/local-first/design.md` §5.6).
   fails while quota-wait waits on the reviewer's provider waits until no
   wait is listed (each `end`, re-checked every 60 s; an Esc ends it), then
   runs the same step again: no retry spent, no fallback member; once per
-  episode, and never after a spawn the actor refused. A reviewer child that loads quota-wait itself does not fail: its turn
+  episode, and never after a spawn the actor refused. A wait with a
+  `scope` (a per-model window) holds only its own model. A reviewer child that loads quota-wait itself does not fail: its turn
   is held. While quota-wait lists the child's session, the attempt's
   `overseer.timeoutSec` clock stands and no reminder is sent (D125).
 - *The fallback (without quota-wait).* Each overseer attempt on a cloud
@@ -528,7 +529,8 @@ REV-9; design `docs/local-first/design.md` §5.6).
     claims a `t2` trigger), its step cannot run and the ladder stops the
     node (the main is told). The hand-off asks only at its start and
     never counts toward `maxCloud`: it lives until it is killed, so a slot
-    it held would hold every review.
+    it held would hold every review. A hand-off queued for a slot has no
+    Esc: its node's ladder waits until a slot frees.
   Each contact the rule does not let go writes one `quota` line
   `kind: fallback` with its `outcome` (`queue`, `deny`, `wait`,
   `downgrade`); its `taskId` is the attempt's review id or the hand-off's
