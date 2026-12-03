@@ -1878,6 +1878,9 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   is entered after the lock's release" (all four sites, red before).
 - M3: `fixOrLadder` treats a throwing `mqfix` spawn as a failed one (the op already spent the fix): the ladder follows, the detail
   says "the fix could not start: <error>". Test `lf-mqueue-git` "MQ-3: a fix whose spawn throws → the ladder".
+- M5 (a test only): `lf-integration` "contact: CON-9 (D120) on a rebased root: …": main moves after the batches, the root is
+  rebased by its merge and its split file leaves in its own commit; the body still omits the batch-only file. Green on arrival
+  (it pins T8b's behaviour); planted violation: `batchOnly` up to the rebased `commit` instead of the pre-rebase `tip` → red.
 
 ### LF12 — Thinking budget per request; context values (design §5.7; gaps 19, 20)
 
