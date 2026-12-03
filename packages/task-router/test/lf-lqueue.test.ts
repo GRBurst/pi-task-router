@@ -246,7 +246,7 @@ test("XR-3 a hold past hookTimeoutMs ends with timeout and the request proceeds"
 
 // LF10.T5 (LOC-6 b, X45; plan S51): the main on a local model waits in pi's `before_provider_request` (pi awaits it) while another
 // session holds the stream; its assistant `message_end` ends its request. `ctx.signal` aborted (Esc) → it leaves, `aborted`;
-// without a signal its wait is bounded by `mainHoldSec`, then `timeout` and the request proceeds. A cloud main never waits. Here
+// `mainHoldSec` bounds its wait, with a signal or without (D115), then `timeout` and the request proceeds. A cloud main never waits. Here
 // the timers are manual: the shell's sleep resolves when the test moves the clock past its time.
 function manual() {
   const due: { at: number; r: () => void }[] = [];
@@ -331,4 +331,22 @@ test("LOC-6 b Esc while the main waits: it leaves (aborted); without a signal ma
   await tick();
   assert.ok(next.done);
   assert.equal(s.lq().length, 2);
+});
+
+// D115 (owner, after LF10.T5): `mainHoldSec` bounds the main's wait whether or not pi gives it a signal; a signal only ends it sooner
+// (G17: an Esc's abort of `ctx.signal` is unverified, and an unbounded main could hang).
+test("LOC-6 b mainHoldSec bounds the main's wait with a signal too (D115)", async () => {
+  const s = manual();
+  const p1 = await s.scout("c1");
+  await s.h.a.request("c1", p1, {});
+  const sig = new AbortController(), m = mainRequest(s, mainCtx(QWEN, sig.signal));
+  await s.advance(599_999);
+  assert.equal(m.done, false, "the main waits while c1 holds");
+  await s.advance(1);
+  assert.ok(m.done, "mainHoldSec (600 s) passed: the request proceeds, signal or not");
+  assert.ok(m.results.every((x) => x === undefined), "the payload unchanged");
+  assert.deepEqual(s.lq(), [line("main", "main", "child", 600_000, "timeout")]);
+  sig.abort();
+  await tick();
+  assert.equal(s.lq().length, 1, "a later abort writes nothing");
 });

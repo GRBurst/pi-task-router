@@ -327,8 +327,8 @@ pause or error of a child holder hands the stream over at once.
 - *Leaving.* A waiter whose turn stops (Esc on the main, a kill, a pause, a
   shutdown of a child) leaves the queue at once, and the next waiter moves
   up. A child's or review's wait ends after `hookTimeoutSec` (600, the
-  actor's timeout); the main's, when pi gives it no abort signal, after
-  `mainHoldSec` (600). Then the request is sent anyway.
+  actor's timeout); the main's after `mainHoldSec` (600), whether or not
+  pi gives it an abort signal. Then the request is sent anyway.
 - *Slots and `queueMaxSec`.* The queue is per request, inside running
   sessions; a member's `slots` and `queueMaxSec` stay the spawn-level limit
   (how many children a member runs, and how long a spawn waits for a free

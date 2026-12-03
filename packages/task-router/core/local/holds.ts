@@ -2,7 +2,7 @@
 // of the sessions on the local stream: the main on a local model (pi's `before_provider_request`, LF10.T5) and the hooked local
 // children and qwen reviews (the API 3 `beforeRequest`, LF10.T6). A request granted the stream at once returns at once; one that
 // waits resolves when it is granted, when its signal aborts (it leaves the queue: `aborted`, or `timeout` when the actor's hook
-// timeout aborted it, and the request proceeds) or when the caller's own bound passes (`timeout`: the main without a signal).
+// timeout aborted it, and the request proceeds) or when the caller's own bound passes (`timeout`: the main's `mainHoldSec`, D115).
 // A request's end (a child's `usage` of the same requestId; the main's assistant `message_end`) starts the holder's affinity; a
 // kill, pause or error of a child releases at once. Each wait writes one `lqueue` line, its waiter's and holder's roles.
 import type { ApiEvent, RequestInfo } from "../api.ts";
@@ -102,7 +102,8 @@ export function createHolds(d: HoldsDeps) {
 
 type OnPi = { on(name: string, h: (e: any, ctx: any) => unknown): void };
 /** LF10.T5 (LOC-6 b, X45): the main's requests. pi awaits `before_provider_request`, so the main on a local model waits there;
- *  `ctx.signal` (Esc) ends the wait, and without a signal `boundMs` (`mainHoldSec`) does; the payload is never changed. Its
+ *  `boundMs` (`mainHoldSec`) bounds the wait, signal or not, and `ctx.signal` (Esc) ends it sooner (D115: G17 never saw Esc abort
+ *  it, and an unbounded main could hang); the payload is never changed. Its
  *  assistant `message_end` ends its request (`agent_end` too, a missed end's backstop; an end of a main that holds nothing is
  *  ignored). Returns `attach`: it registers the handlers once (a cloud-first session has none until it turns local-first, PRO-7). */
 export function mainHold(pi: OnPi, h: Holds, o: { on(ctx: any): boolean; queued(model: string): boolean; boundMs(): number }): () => void {
@@ -114,7 +115,7 @@ export function mainHold(pi: OnPi, h: Holds, o: { on(ctx: any): boolean; queued(
       const m = ctx?.model;
       if (!o.on(ctx) || typeof m?.provider !== "string" || typeof m?.id !== "string" || !o.queued(`${m.provider}/${m.id}`)) return undefined;
       const signal: AbortSignal | undefined = typeof ctx?.signal?.addEventListener === "function" ? ctx.signal : undefined;
-      await h.hold("main", signal, signal ? undefined : o.boundMs());
+      await h.hold("main", signal, o.boundMs());
       return undefined;
     });
     pi.on("message_end", (e) => { if (e?.message?.role === "assistant") h.end("main"); });
