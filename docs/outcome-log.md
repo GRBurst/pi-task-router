@@ -115,17 +115,24 @@ fields must also take the optional `arms` (on `session` lines from 0.3.0).
 - **Task chain (E0b).** E0b's unit is a task chain: the first spawn of a
   task and every re-spawn of it (`attemptOf`, followed to its first
   attempt) within one main session, `<sessionId of the main>:<root taskId>`.
-  A `spawn` line joins its main session by `parentSessionId`, a `refuse` line
-  by `sessionId` (it has no child). The unit's arm is the first line of the
-  chain that carries `E0b=…`; every later line of a chain drawn cloud-only
-  carries `E0b=cloud-only` (the router persists the root and the level, so a
-  reload or resume keeps them). Accepted limit (plan D109): only
-  `attemptOf` links a spawn to its chain. A retry without it, also under
-  the name of a refused spawn, starts no link and is not held cloud-only;
-  its unit id is `<main>:<its own name>`, so under a reused name it hashes
-  to the same level when triggered, and a reader keyed by (session, root)
-  keeps the unit's first line's arm, the `refuse` line's included (intention
-  to treat).
+  A `refuse` line names the main session in `sessionId` (it has no child). A
+  `spawn` line names its spawner in `parentSessionId`: the main session for
+  a spawn of the main, the calling child's session for a nested spawn,
+  which reaches the main through the parent chain (`parentSessionId` → the
+  `sessionId` of that child's `spawn` line, and so on); the unit uses the
+  main's id either way. The unit's arm is the first line of the chain that
+  carries `E0b=…`; every later router-chosen cloud-first line of a chain
+  drawn cloud-only carries `E0b=cloud-only` (a forced, explicit-`model` or
+  local-first re-spawn carries no arm, and the chain stays cloud-only after
+  it). The router persists the root and the level, so a reload or resume
+  keeps them. Accepted limit (plan D109): only `attemptOf` links a spawn to
+  its chain, so a refused or failed spawn is retried under a new name with
+  `attemptOf: <old name>` (`docs/task-router.md`, E0). A retry
+  without it, also under the name of a refused spawn, starts no link and is
+  not held cloud-only; its unit id is `<main>:<its own name>`, so under a
+  reused name it hashes to the same level when triggered, and a reader keyed
+  by (session, root) keeps the unit's first line's arm, the `refuse` line's
+  included (intention to treat).
 
 ## Events
 

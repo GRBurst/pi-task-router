@@ -1125,7 +1125,10 @@ differ only in the local members; its selection and failover see only cloud
 members. Once a chain is drawn cloud-only (it ran, or was refused under the
 draw) every later re-spawn of it routes cloud-only too, triggered or not,
 from what really ran (its escalation starts from the cloud member that
-failed): a retry keeps the first coin. An `as-used` chain routes as before.
+failed): a retry keeps the first coin. Only `attemptOf` links a re-spawn to
+its chain, so retry a refused or failed spawn under a new name with
+`attemptOf: <old name>`: a retry without it starts no link and is not held
+cloud-only (an accepted limit, plan D109). An `as-used` chain routes as before.
 A spawn that is not triggered, of a chain not drawn cloud-only, draws
 nothing and routes as before. A force or an explicit `model` (local or not)
 is never refused and never carries an arm, also in a chain drawn cloud-only

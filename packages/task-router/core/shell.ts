@@ -433,6 +433,6 @@ export function install(pi: PiLike, deps: Deps) {
     else delete sections.task_cards;
   });
 
-  // `routing`: the policy's children and attempt state, read by tests (E0 v2, MEAS-7, MEAS-13)
+  // `routing`: the policy's children and attempt state, test-only (E0 v2, MEAS-7, MEAS-13): nothing outside the tests reads it
   return { log, settings, arms, profile, tree, tickets, routing: { children: pd.children, attempts: pd.attempts, shadow: pd.shadow! }, overseer: lm.overseer, budget: lm.budget, branches: lm.branches, approvals: lm.approvals, fixer: lm.fixer, ready: lm.ready, settled: lm.settled };
 }
