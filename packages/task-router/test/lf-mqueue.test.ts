@@ -176,6 +176,21 @@ test("MQ-4 restored: a stale holder released, the waiters dormant in order", asy
 
 // MQ-4 in the shell: the queue is restored at session_start from the branch; a lock held at shutdown is released then, with one
 // `mqueue` line `outcome: "aborted"` (the node's branch from the tree, the main session's id).
+
+// rv-lf11 N1: a holding outlives a restore of its queue (the map replaced under it): its release neither throws nor touches the
+// target's new lock
+test("MQ-4: a release after a restore under the holder is harmless", async () => {
+  const q = createMergeQueue();
+  const a = await q.acquire("main", "a");
+  assert.ok(a.ok);
+  q.restore([]);
+  const b = await q.acquire("main", "b");
+  assert.ok(b.ok);
+  assert.doesNotThrow(() => a.release());
+  assert.deepEqual(q.snapshot(), { main: { holder: "b", waiters: [] } });
+  b.release();
+  assert.deepEqual(q.snapshot(), {});
+});
 test("MQ-4 shell: a lock held at shutdown → released at session_start, one mqueue line aborted", async () => {
   const { harness } = await import("./harness.ts");
   const { MQUEUE_TYPE } = await import("../core/local/mqueue.ts");

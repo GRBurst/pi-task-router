@@ -43,14 +43,15 @@ export function createMergeQueue(deps: MergeQueueDeps = {}): MergeQueue {
   const locks = new Map<string, Lock>();
   const now = deps.now ?? Date.now;
   const record = (target: string, child: string, op: MQueueOp): void => { deps.append?.(MQUEUE_TYPE, { v: 1, target, child, op, at: now() }); };
-  const tidy = (target: string, lock: Lock): void => { if (lock.holder === undefined && lock.waiters.length === 0) locks.delete(target); };
-  /** The release of `target` by its current holding: once; the next live waiter holds before it returns. */
-  const releaser = (target: string): Release => {
+  const tidy = (target: string, lock: Lock): void => { if (lock.holder === undefined && lock.waiters.length === 0 && locks.get(target) === lock) locks.delete(target); };
+  /** The release of `target` by its current holding of `lock`: once; the next live waiter holds before it returns. A holding a
+   *  restore replaced (rv-lf11 N1: the restore released it) releases nothing. */
+  const releaser = (target: string, lock: Lock): Release => {
     let done = false;
     return () => {
-      if (done) return;
+      if (done || locks.get(target) !== lock) return;
       done = true;
-      const lock = locks.get(target)!, at = lock.waiters.findIndex((w) => w.grant), next = at < 0 ? undefined : lock.waiters.splice(at, 1)[0]!;
+      const at = lock.waiters.findIndex((w) => w.grant), next = at < 0 ? undefined : lock.waiters.splice(at, 1)[0]!;
       record(target, lock.holder!, "release");
       lock.holder = next?.node;
       if (next) { record(target, next.node, "acquire"); next.grant!(); } else tidy(target, lock);
@@ -66,7 +67,7 @@ export function createMergeQueue(deps: MergeQueueDeps = {}): MergeQueue {
         if (mine >= 0) lock.waiters.splice(mine, 1);
         lock.holder = node;
         record(target, node, "acquire");
-        return Promise.resolve({ ok: true, release: releaser(target) });
+        return Promise.resolve({ ok: true, release: releaser(target, lock) });
       }
       return new Promise<Acquired>((resolve) => {
         const onAbort = () => {
@@ -77,7 +78,7 @@ export function createMergeQueue(deps: MergeQueueDeps = {}): MergeQueue {
           tidy(target, lock);
           resolve({ ok: false, reason: "aborted" });
         };
-        const w: Waiter = { node, grant: () => { signal?.removeEventListener("abort", onAbort); resolve({ ok: true, release: releaser(target) }); } };
+        const w: Waiter = { node, grant: () => { signal?.removeEventListener("abort", onAbort); resolve({ ok: true, release: releaser(target, lock) }); } };
         if (mine >= 0) lock.waiters[mine] = w; else lock.waiters.push(w);
         record(target, node, "enqueue");
         signal?.addEventListener("abort", onAbort, { once: true });

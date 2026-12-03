@@ -1897,6 +1897,8 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   arrives as a message". A miss while the node holds or waits for its target's lock (`FitPorts.merging`, install: the merge
   queue's snapshot; `NodeDeps.mqueue` picks `snapshot` too) is its contact only, like one on a node no longer open: no op `fit`,
   no message. Test `lf-fit` "TREE-9: a miss while the node merges up → its contact only".
+- N1: a holding's release keeps its `Lock`; after a restore replaced the lock (and released the holding) it does nothing, and
+  `tidy` drops only the map's own lock. Test `lf-mqueue` "MQ-4: a release after a restore under the holder is harmless".
 
 ### LF12 — Thinking budget per request; context values (design §5.7; gaps 19, 20)
 
