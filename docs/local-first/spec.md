@@ -125,7 +125,7 @@ has its consumer-contract task in pi-economics (§2.7).
 | `node` (new) | `taskId = node`; `parent`, `depth`, `kind: leaf \| plan \| integration \| fix`, `fanout`, `outcome: started \| split \| merged \| blocked \| abandoned`, `tier`, `class?`, `profile` |
 | `split` (new) | `node`, `reason: estimate \| breaker \| check \| choice \| review` (`review` = a plan-review amendment), `children`, `depth`, `planLines` |
 | `crossing` (new) | `node`, `stage: 80 \| 100`, `lines`, `budget`, `estimate`, `tier`, `class`, `depth`, `kind`, `turn`, `call`, `sinceStartMs` |
-| `contact` (new) | `node`, `kind: review \| plan-review \| integration \| corrective \| handoff \| spot \| fit`, `shape: bounded \| open`, `member`, `model`, `class`, `tier`, `round`, `durationMs`, `reviewId?`, `outcome: approve \| revise \| amend \| invalid \| timeout \| error \| done` |
+| `contact` (new) | `node`, `kind: review \| plan-review \| integration \| corrective \| handoff \| spot \| fit \| worker` (`worker`: TREE-6's `t2` package card, `shape: open`, `outcome: done`; D116), `shape: bounded \| open`, `member`, `model`, `class`, `tier`, `round`, `durationMs`, `reviewId?`, `outcome: approve \| revise \| amend \| invalid \| timeout \| error \| done` |
 | `ladder` (new) | `node`, `step: retry-xhigh \| split \| corrective \| handoff \| steer \| stop` (S40's `LadderStep`), `reason: breaker \| check \| fit \| conflict`, `trip?`, `outcome` |
 | `lqueue` (new) | `waiter: main \| child \| review`, `holder: main \| child \| review`, `waitedMs`, `outcome: granted \| aborted \| timeout` |
 | `mqueue` (new) | `target`, `branch`, `waitMs`, `outcome: merged \| conflict \| red \| aborted \| left`, `rereview` |

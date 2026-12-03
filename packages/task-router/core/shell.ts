@@ -31,6 +31,7 @@ import { activeSet, componentOn, isLocal, opusLeft, statusText } from "./local/m
 import { installLocal } from "./local/install.ts";
 import { createTreeStore } from "./local/treestore.ts";
 import { createContacts } from "./local/contacts.ts";
+import { policyClass } from "./local/splittool.ts";
 import { createChildTrips } from "./local/childtrips.ts";
 import { createTickets, hasSpawnApi, NO_SPAWN_API } from "./local/overseer.ts";
 import { api3Of, requestHooks, requireApi3 } from "./local/api3.ts";
@@ -221,6 +222,8 @@ export function install(pi: PiLike, deps: Deps) {
     const r = await routed(args, caller);
     if ("reject" in r) return r;
     placed.add(args.name);
+    const meta = (r as { meta?: Record<string, unknown> }).meta;
+    if (meta?.contact === "open" && typeof meta.node === "string") workerContact(args.name, meta.node, r.model);
     const node = (r.meta as { node?: unknown } | undefined)?.node;
     const budget = r.thinkingLevel === "medium" && typeof node === "string" ? strategy.child(childArms(node)).budget : undefined;
     // rv-lf12 M4: a medium child whose E13 budget did not go out (an unverified or unsupported server, no room, no request hook at API 2)
@@ -461,6 +464,17 @@ export function install(pi: PiLike, deps: Deps) {
   };
   // CON-2 (LF8.T2): the node's contact counters, a view over the tree and the node log
   const contacts = createContacts(tree, nodeLog);
+  // D116 (review rv-lf8 M2; TREE-6): a t2 package card goes to the cloud as one open-ended contact, `worker`, counted when the
+  // policy accepts its spawn: the routed member, the class of its card's files by the settings' policy (never inert), `done`.
+  function workerContact(name: string, node: string, model: string): void {
+    const c = pd.children.get(name);
+    if (!c) return;
+    try {
+      const cls = policyClass(settings, strategy, c.card.files.map((path) => ({ path, added: 0, deleted: 0 })));
+      contacts.record({ node, kind: "worker", shape: "open", member: c.member, model, class: cls === "inert" ? "standard" : cls,
+        tier: strategy.sessionTier(armMap()), round: 1, durationMs: 0, outcome: "done" });
+    } catch { /* the counter is an instrument: it never fails a spawn */ }
+  }
   // LD3 (design §2.4): local mode replaces the nudge with hints; its steer messages would interrupt a local main mid-task.
   installNudge(pi, { settings, isChild, enabled: () => active && !isLocal(settings) });
   // Hints (design §3.1, plan S12): in local mode, or anywhere with hints "on"; the status line names the last hint (plan Q5).

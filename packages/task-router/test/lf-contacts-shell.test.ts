@@ -15,7 +15,7 @@ import { parseSettings } from "../core/settings.ts";
 const node = (id: string): Node => ({ id, depth: 0, kind: "plan", branch: `lm/${id}`, worktree: `/r/.worktrees/${id}`, base: "0".repeat(40),
   profile: "local-first", estimate: { lines: 0, kind: "plan" }, state: "active", started: [], merged: [], contacts: {}, ladder: [], effort: "xhigh" });
 
-const KINDS: ContactKind[] = ["review", "plan-review", "integration", "corrective", "handoff", "spot", "fit"];
+const KINDS: ContactKind[] = ["review", "plan-review", "integration", "corrective", "handoff", "spot", "fit", "worker"];
 const LF = { profile: "local-first", localFirst: { experimental: true } } as never;
 const ctx = (branch: unknown[]) => ({ sessionManager: { getSessionId: () => "s-con", getBranch: () => branch } });
 
@@ -23,13 +23,13 @@ test("CON-2", () => {
   const live = harness({ settings: LF });
   live.f.fire("session_start", { reason: "startup" }, ctx([]));
   assert.equal(live.router.tree.apply({ op: "add", node: node("req") }), undefined);
-  const contact = (kind: ContactKind, round = 1) => ({ node: "req", kind, shape: kind === "handoff" ? "open" as const : "bounded" as const,
+  const contact = (kind: ContactKind, round = 1) => ({ node: "req", kind, shape: kind === "handoff" || kind === "worker" ? "open" as const : "bounded" as const,
     member: "sonnet", model: "anthropic/claude-sonnet-5", class: "standard" as const, tier: "small" as const, round, durationMs: 1200,
     reviewId: `rv-${kind}`, outcome: "approve" as const });
   for (const kind of KINDS) assert.equal(live.router.contacts.record(contact(kind)), undefined, kind);
   assert.equal(live.router.contacts.record(contact("review", 2)), undefined);
   const counts = live.router.tree.tree().nodes.req!.contacts;
-  assert.deepEqual(counts, { review: 2, "plan-review": 1, integration: 1, corrective: 1, handoff: 1, spot: 1, fit: 1 });
+  assert.deepEqual(counts, { review: 2, "plan-review": 1, integration: 1, corrective: 1, handoff: 1, spot: 1, fit: 1, worker: 1 });
   for (const kind of KINDS) assert.equal(live.router.contacts.count("req", kind), kind === "review" ? 2 : 1);
   const lines = live.lines().filter((l) => l.event === "contact");
   assert.equal(lines.length, KINDS.length + 1, "one contact line per contact");

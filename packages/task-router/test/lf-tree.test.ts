@@ -10,7 +10,7 @@ import { TREE_TYPE } from "../core/local/treestore.ts";
 import { harness } from "./harness.ts";
 import type { ContactKind, LadderStep } from "../core/strategy/types.ts";
 
-const CONTACTS: ContactKind[] = ["review", "plan-review", "integration", "corrective", "handoff", "spot", "fit"];
+const CONTACTS: ContactKind[] = ["review", "plan-review", "integration", "corrective", "handoff", "spot", "fit", "worker"];
 const STEPS: LadderStep[] = ["retry-xhigh", "split", "corrective", "handoff", "steer", "stop"];
 const STATES: Node["state"][] = ["active", "split", "merged", "blocked", "abandoned"];
 const child = (slug: string) => ({ slug, goal: "g", files: ["src/a.ts"], estimate: { lines: 10, kind: "code" as const }, check: "true" });

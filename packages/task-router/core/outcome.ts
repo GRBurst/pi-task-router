@@ -229,7 +229,7 @@ const LQUEUE_OUTCOMES = ["granted", "aborted", "timeout"] as const;
 const CLASS_BY = ["risk", "ci", "policy-edit", "gate-config", "public-api", "weakened-tests", "coupled", "multi-component-config", "error"] as const;
 /** A contact's kind (spec §2.4, the strategy's `ContactKind`), its shape (a bounded ticket or an open-ended agent) and how it ended
  *  (`done`: a contact without a verdict, such as a hand-off, finished). */
-const CONTACT_KINDS = ["review", "plan-review", "integration", "corrective", "handoff", "spot", "fit"] as const satisfies readonly ContactKind[];
+const CONTACT_KINDS = ["review", "plan-review", "integration", "corrective", "handoff", "spot", "fit", "worker"] as const satisfies readonly ContactKind[];
 const CONTACT_SHAPES = ["bounded", "open"] as const;
 const CONTACT_OUTCOMES = ["approve", "revise", "amend", "invalid", "timeout", "error", "done"] as const;
 /** S40's `LadderStep` (`steer`: an E11 arm); why the ladder was entered; what taking the step did: its action `started`, its action

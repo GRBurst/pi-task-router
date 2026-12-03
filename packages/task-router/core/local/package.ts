@@ -1,6 +1,7 @@
 // Package children (local-first spec TREE-6, PRO-10 b; plan S34b, LF4.T12): where a card runs in a local-first session. A
 // `package` card is placed by the tree, whatever its kind: the start member in the node's worktree under the package contract;
-// a `t2` package card goes to the cloud (today's planning) as an open-ended contact, counted from LF8 on. A card without
+// a `t2` package card goes to the cloud (today's planning) as an open-ended contact (`meta.contact: "open"`; the shell counts it, one
+// `contact` line `kind: worker`, D116). A card without
 // `package` goes to the start member iff its kind's placement is `local`, ungated (a CON-8 (ii) unit); else today's planning.
 // Pure: the policy (core/policy.ts) applies the placement.
 import type { ChildTool } from "../api.ts";

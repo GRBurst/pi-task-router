@@ -197,3 +197,23 @@ test("TREE-15 submit_split", async () => {
   assert.deepEqual([ok.isError, ok.terminate], [undefined, true], ok.text);
   assert.deepEqual(s.h.router.tree.tree().nodes["auth.form"]!.split!.children.map((c) => c.forbidden), [["src/db/**"]]);
 });
+
+// Review rv-lf8 M2 (D116; spec TREE-6, CON-2): a `t2` package card goes to the cloud and counts as one open-ended contact,
+// `kind: worker`, when the policy accepts its spawn: `shape: open`, `outcome: done`, the routed member and model, the class of
+// the card's files by the settings' policy, the session's tier. A plain package card and a refused spawn count none.
+test("M2: a t2 package card counts one open worker contact", async () => {
+  const { s } = await packaged();
+  const contacts = () => s.h.lines().filter((l) => l.event === "contact");
+  accepted(await spawn(s.h, "p1", card({ kind: "implement", files: ["src/form/a.ts"], package: "auth.form" } as never)));
+  assert.deepEqual(contacts(), []);
+  const t2 = accepted(await spawn(s.h, "p2", card({ files: ["src/form/a.ts"], package: "auth.form", t2: ["security"] } as never))) as Placed;
+  const c = s.h.router.routing.children.get("p2")!;
+  assert.deepEqual(contacts().map((l) => [l.node, l.kind, l.shape, l.member, l.model, l.class, l.round, l.durationMs, l.outcome, l.sessionId]),
+    [["auth.form", "worker", "open", c.member, t2.model, "standard", 1, 0, "done", "s-main"]]);
+  assert.equal(typeof contacts()[0]!.tier, "string");
+  assert.equal(s.h.router.tree.tree().nodes["auth.form"]!.contacts.worker, 1);
+  // a refused t2 spawn (the node blocked) counts none
+  assert.equal(s.h.router.tree.apply({ op: "state", node: "auth.form", state: "blocked" }), undefined);
+  assert.ok("reject" in await spawn(s.h, "p3", card({ package: "auth.form", t2: ["security"] } as never)));
+  assert.equal(contacts().length, 1);
+});

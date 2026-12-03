@@ -10,7 +10,7 @@ export type ReviewerName = "haiku" | "sonnet" | "opus" | "qwen";
 /** factorId → level (enabled factors only). */
 export type Arms = Readonly<Record<string, string>>;
 export interface ReviewerChoice { reviewer: ReviewerName | "none"; binding: boolean; fresh: true; orthogonal: boolean; stratum?: "small" | "inert-like" }
-export type ContactKind = "review" | "plan-review" | "integration" | "corrective" | "handoff" | "spot" | "fit";
+export type ContactKind = "review" | "plan-review" | "integration" | "corrective" | "handoff" | "spot" | "fit" | "worker";
 
 /** A changed file of a diff (numstat). */
 export interface FileFact { path: string; added: number; deleted: number }

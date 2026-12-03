@@ -164,7 +164,7 @@ child's session is done there, anything larger is split first.
   node's worktree, and its brief carries the package contract: goal, files,
   budget (the estimate), check and forbidden globs. A card with `t2` triggers
   is routed to the cloud instead, still in the worktree under the contract and
-  marked an open-ended contact. Below the depth cap the child also gets the
+  counted as one open-ended contact (`kind: worker`). Below the depth cap the child also gets the
   tool `submit_split` and the do-or-split rule: it does its package, or it
   submits a split of it (`split`'s input without `node`, for its own node)
   and ends; the router tells the main, which starts the new children. Only
@@ -412,8 +412,8 @@ Every time the router asks a cloud model about a node on its own behalf is a
 *contact* (local-first plan LF8; the design: `docs/local-first/design.md`
 §5.5). The router decides when one happens; the main does not ask for them.
 
-- *Contacts.* A review round, a plan review, a corrective, a hand-off and a
-  spot-check each count on their node (the session entry `task-router/tree`
+- *Contacts.* A review round, a plan review, a corrective, a hand-off, a
+  spot-check and a `t2` package card the main spawns (a `worker`) each count on their node (the session entry `task-router/tree`
   keeps the counts, so a reload keeps them) and write one `contact` line:
   the node, its kind, `bounded` (one ticket with a fixed input and a
   structured answer) or `open` (an agent working on its own), the member and

@@ -270,7 +270,7 @@ test("contact, ladder", async () => {
     { v: SCHEMA_VERSION, ts: NOW.toISOString(), event: "ladder", taskId: "auth", node: "auth", step: "retry-xhigh", reason: "breaker",
       trip: "same-test", outcome: "started", sessionId: "s-main" });
   assert.deepEqual(lacking(EVENTS_V2, ["contact", "ladder"]), []);
-  assert.deepEqual(ENUMS_V2["contact.kind"], ["review", "plan-review", "integration", "corrective", "handoff", "spot", "fit"]);
+  assert.deepEqual(ENUMS_V2["contact.kind"], ["review", "plan-review", "integration", "corrective", "handoff", "spot", "fit", "worker"]);
   assert.deepEqual(ENUMS_V2["contact.shape"], ["bounded", "open"]);
   assert.deepEqual(ENUMS_V2["contact.outcome"], ["approve", "revise", "amend", "invalid", "timeout", "error", "done"]);
   // S40's LadderStep: `steer` in (an E11 arm), no `fix`

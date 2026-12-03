@@ -213,7 +213,7 @@ test("CON-7", async () => {
   // property: no later contact, ladder step or message for the node, whatever comes
   let seed = 7;
   const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) % 2 ** 31; return seed % n; };
-  const KINDS = ["review", "plan-review", "integration", "corrective", "handoff", "spot", "fit"] as const;
+  const KINDS = ["review", "plan-review", "integration", "corrective", "handoff", "spot", "fit", "worker"] as const;
   const REASONS = ["breaker", "check", "fit", "conflict"] as const;
   const lines0 = s.ladder().length;
   for (let i = 0; i < 40; i++) {
