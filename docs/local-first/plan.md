@@ -1449,9 +1449,10 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   is not sampled); the spot verdict reaches only the log and the review entry, never the main (it measures). Plant: the spot
   offered before the merge (red on "the spot-check after the merge").
 
-#### LF8.T17 Batch selection (CON-9 a) `[ ] todo`
+#### LF8.T17 Batch selection (CON-9 a) `[x] done`
 - Files: `core/local/batch.ts` (new); test `lf-batching` (new) "select".
 - RED: consecutive small/inert merged leaves of one parent accumulate until the E5 cap; an elevated leaf is never batched and closes the batch.
+- As built: `select(batches, leaf, cap)` is pure; a leaf is batchable when inert or of actual tier small (never elevated), and joins the open batch only when consecutive (its `base`, the parent tip before its fast-forward merge, is the batch `head`) and within the cap; anything else (an elevated or larger leaf, one above the cap, the parent moved in between) closes the open batch. `BATCH_CAP` 150 is the default the cap parameter takes until LF16.T1 reads E5. An inert leaf counts its lines toward the cap.
 
 #### LF8.T18 Batch merges and review (CON-9 b) `[ ] todo`
 - Files: `core/local/batch.ts`, `core/local/merge.ts`; test `lf-batching` "CON-9".
