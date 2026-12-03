@@ -1476,6 +1476,13 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   (D115, the owner's follow-up: first built bounding only a main without a signal, as LOC-6 then read; lf-lqueue "LOC-6 b
   mainHoldSec bounds the main's wait with a signal too (D115)" seen red against it). The handler returns `undefined` (the payload unchanged). Its assistant `message_end` (and `agent_end`) ends the
   main's request; an end of a main that holds nothing is ignored by the pure queue. RED: lf-lqueue "LOC-6 b" with manual timers.
+  Known limit (review rv-lf10 m3): the main's compaction and branch-summary requests go through `agent.streamFunction` without
+  `onPayload`, so they fire no `before_provider_request` and bypass the queue (a hooked child's are held by the actor's
+  `hookSummaryStream`); documented in `docs/task-router.md` and spec LOC-6. Later: hold on `session_before_compact`, end on
+  `session_compact` / `session_compact_failed`.
+- rv-lf10 fixes: an early affinity timer re-arms the deadline, capped at `MAX_TIMER_MS` (M1); `mainHoldSec` and `affinitySec`
+  validated (m1); an aborted assistant message of the holding main releases without affinity (m2); a session's role is
+  forgotten at its kill and at a spawn of its name (n1).
 
 #### LF10.T6 Children and qwen reviews in the queue (LOC-6 c) `[x] done`
 - Files: `core/local/package.ts`, `core/local/overseer.ts` (local-member tickets); test `lf-lqueue` "children".

@@ -323,7 +323,10 @@ pause or error of a child holder hands the stream over at once.
   request's model: a hooked child that a failover moved to the cloud passes
   at once. The main waits in pi's `before_provider_request` (registered at
   the first local-first start or switch); its assistant message ends its
-  request. The payload is never changed.
+  request. The payload is never changed. A known limit: the main's
+  compaction and branch-summary requests on a local model do not wait (pi
+  sends them without `before_provider_request`), so they can run beside
+  the holder; a child's are held like its other requests.
 - *Leaving.* A waiter whose turn stops (Esc on the main, a kill, a pause, a
   shutdown of a child) leaves the queue at once, and the next waiter moves
   up. A child's or review's wait ends after `hookTimeoutSec` (600, the
