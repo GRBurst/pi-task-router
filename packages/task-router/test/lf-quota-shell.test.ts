@@ -469,3 +469,26 @@ test("Q-4 the gate keys a member by its model's provider, not its failover group
   assert.deepEqual(out.ok && out.member, "sonnet");
   assert.deepEqual(s.quota().filter((l) => l.kind === "fallback").map((l) => [l.provider, l.outcome]), [["anthropic", "downgrade"]]);
 });
+
+// review rv-lf9 m5: an Esc while a review attempt waits in the fallback's queue ends the run `aborted` and still writes the attempt's
+// `review` line (`error`, as an aborted attempt's), so its `fallback` line joins one; the attempt never spawned.
+test("Q-4 an Esc while queued: the fallback line joins the attempt's review line (rv-lf9 m5)", async () => {
+  reset();
+  const s = session({ ...XP, localFirst: { ...XP.localFirst, quotaFallback: { maxCloud: 1 } } }, 3), r = reviews(s);
+  const esc = new AbortController();
+  let second: Promise<unknown> | undefined;
+  s.h.hooks.onSleep = () => {
+    if (second === undefined && r.spawns().length === 1) {
+      second = s.h.router.overseer.run({ role: "merge", input: "review this", cwd: "/work", submit: verdictSubmit(), choice: OPUS_CHOICE,
+        line: { class: "standard", reviewer: "opus" }, retryTransient: true, signal: esc.signal });
+    } else if (second !== undefined && !esc.signal.aborted && s.quota().length === 1) { esc.abort(); r.submit(0); }
+  };
+  const first = await r.run("standard");
+  assert.equal(first.ok, true);
+  assert.deepEqual(await second, { ok: false, outcome: "aborted" });
+  assert.equal(r.spawns().length, 1, "the queued attempt never spawned");
+  const [queued] = s.quota();
+  assert.equal(queued!.outcome, "queue");
+  const joined = s.h.lines().filter((l) => l.event === "review" && l.taskId === queued!.taskId).map((l) => [l.member, l.outcome, l.attempt]);
+  assert.deepEqual(joined, [["opus", "error", 1]]);
+});

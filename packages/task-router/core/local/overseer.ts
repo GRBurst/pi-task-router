@@ -394,12 +394,18 @@ export function createOverseer(d: OverseerDeps) {
         no: number, spent = false): Promise<Settled<T> & { reviewId: string; member: string; model: string }> => {
         const reviewId = `rv-${d.hex(4)}`;
         // Q-4 b (LF9.T7, D123): the quota fallback on a cloud member: a queue for a slot, a wait for the reset, or a tier down
-        const m0 = d.settings.models[p0.member], down = tierDown(d.settings, p0.member);
+        const m0 = d.settings.models[p0.member], down = tierDown(d.settings, p0.member), g0 = d.now();
         const adm = d.gate && m0 && m0.route !== "local" ? await d.gate.enter({ name: reviewId, provider: quotaProvider(m0.model), hold: true, signal: r.signal,
           ask: { kind: CONTACT_KIND[r.role], open: false, cls: (r.line?.class ?? "standard") as RiskClass, t2: false },
           canDrop: down !== undefined && !!d.settings.models[d.settings.localFirst.reviewers[down]]?.model }) : undefined;
-        if (adm?.decision === "aborted") return { kind: "aborted", reviewId, member: p0.member, model: model0 };
-        if (adm?.decision === "deny") return { kind: "error", why: "the quota fallback denied the contact", reviewId, member: p0.member, model: model0 };
+        if (adm?.decision === "aborted" || adm?.decision === "deny") {
+          // rv-lf9 m5: an attempt the fallback held and an Esc (or a deny) ended has its review line, `error` as an aborted attempt's,
+          // so its `fallback` line joins one; it never spawned
+          d.log.review({ reviewId, role: r.role, member: p0.member, model: model0, attempt: no, durationMs: d.now() - g0, fallback: p0.fallback, outcome: "error",
+            commit: r.commit, branch: r.branch, ...(r.overCap && { overCap: true }), ...r.line }, r.arms);
+          return adm.decision === "aborted" ? { kind: "aborted", reviewId, member: p0.member, model: model0 }
+            : { kind: "error", why: "the quota fallback denied the contact", reviewId, member: p0.member, model: model0 };
+        }
         const dropped = adm?.decision === "downgrade" ? down : undefined, lower = dropped && d.settings.localFirst.reviewers[dropped];
         const p = lower ? { ...p0, member: lower, effort: memberEffort(d.settings, lower) } : p0, model = lower ? d.settings.models[lower]!.model : model0;
         try {
