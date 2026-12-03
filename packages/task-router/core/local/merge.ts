@@ -318,7 +318,9 @@ export async function requestMerge(p: MergePorts, input: Input, cwd: string): Pr
   try { q = await enqueue(p, input, cwd); } catch { q = undefined; } // no lock: the pipeline reports what it cannot resolve
   // MQ-5 b (LF11.T7): a request aborted while it waits leaves the queue: `aborted-queue`, its `mqueue` line `left`
   if (q?.ok === false) Object.assign(seen, { branch: q.branch, node: q.node });
-  const r = q?.ok === false ? done("error", "aborted-queue", reasonText("aborted-queue", { main: q.target })) : await attempt(p, input, cwd, seen);
+  // rv-lf11 N6: one aborted before it queued never joined the queue: plain `aborted`, no `mqueue` line
+  const r = q?.ok === false ? (q.queued ? done("error", "aborted-queue", reasonText("aborted-queue", { main: q.target })) : done("error", "aborted", reasonText("aborted", {})))
+    : await attempt(p, input, cwd, seen);
   try {
     const named = seen.branch ?? (typeof input.branch === "string" ? input.branch : "");
     p.log?.({ branch: branchName(named) ? named : "", outcome: r.status === "error" ? "failed" : r.status,
@@ -326,7 +328,7 @@ export async function requestMerge(p: MergePorts, input: Input, cwd: string): Pr
       base: seen.base, target: seen.target, repo: seen.repo, repoId: seen.repoId,
       class: seen.class, classBy: seen.classBy, tier: seen.tier, actualTier: seen.actualTier, node: seen.node });
   } catch { /* the line is best effort */ }
-  if (q) {
+  if (q && (q.ok || q.queued)) {
     try {
       p.nodes!.log.mqueue({ node: q.node, target: q.target, branch: q.branch, waitMs: q.waitMs, outcome: q.ok ? mqueueOutcome(r, seen) : "left",
         ...(seen.rereview && { rereview: true }) });
@@ -345,8 +347,8 @@ export async function requestMerge(p: MergePorts, input: Input, cwd: string): Pr
   return r;
 }
 /** A queued request (MQ-1 b): its node, the target branch's name (the lock), how long it waited; `ok: false`: it left the queue
- *  (its signal aborted while it waited, MQ-5 b). */
-type Queued = { node: string; branch: string; target: string; waitMs: number } & ({ ok: true; release(): void } | { ok: false });
+ *  (its signal aborted while it waited, MQ-5 b), `queued: false`: aborted before it asked (N6). */
+type Queued = { node: string; branch: string; target: string; waitMs: number } & ({ ok: true; release(): void } | { ok: false; queued: boolean });
 /** The lock of a local-first node's request (S45): the branch resolved as step 1 does (given, else the active one), its node, the
  *  target's name (the parent node's branch, else the first main branch that exists); acquired before the pipeline reads any tip,
  *  so a waiter reads its target after the holder's merge. undefined: no lock (no queue, no local-first node, no target). */
@@ -364,9 +366,10 @@ async function enqueue(p: MergePorts, input: Input, cwd: string): Promise<Queued
   for (const name of p.settings.mergeGate.mainBranches) if (target === undefined && await p.git.sha(repo, name) !== undefined) target = name;
   if (target === undefined) return undefined;
   const clock = p.now ?? Date.now, t0 = clock();
+  if (p.signal?.aborted) return { node: node.id, branch, target, waitMs: 0, ok: false, queued: false };
   const got = await queue.acquire(target, node.id, p.signal);
   const at = { node: node.id, branch, target, waitMs: Math.max(0, clock() - t0) };
-  return got.ok ? { ...at, ok: true, release: got.release } : { ...at, ok: false };
+  return got.ok ? { ...at, ok: true, release: got.release } : { ...at, ok: false, queued: true };
 }
 /** rv-lf11 M2: what follows a merge that did not merge, after the lock's release (a ladder step may be a cloud contact the
  *  siblings would wait for): a red run's `verify` count (a trip: the ladder's detail, nothing else), MQ-3's fix or its ladder, a

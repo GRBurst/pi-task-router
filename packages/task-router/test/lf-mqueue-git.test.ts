@@ -289,3 +289,15 @@ test("MQ-2: a rebase moves the node's base to the target's tip", async () => {
   x.tree.restore(x.entries.map((e) => ({ type: "custom", customType: e.type, data: e.data }))); // the resume: the replay only
   assert.equal(x.tree.tree().nodes["auth.form"]!.base, moved);
 });
+
+// rv-lf11 N6: a request whose signal is aborted before it queues never joins the queue: `aborted`, no `mqueue` line or entry
+test("MQ-5: a request aborted before it queues → aborted, no mqueue line", async () => {
+  const x = nodeRig();
+  const { child } = await x.shape();
+  x.ports.signal = AbortSignal.abort();
+  const r = await x.merge({ branch: child.branch });
+  assert.deepEqual([r.status, r.reason], ["error", "aborted"], r.detail);
+  assert.deepEqual(x.mqueueLines, []);
+  assert.deepEqual(x.entries.filter((e) => e.type === MQUEUE_TYPE), []);
+  assert.deepEqual(x.lines.map((l) => [l.outcome, l.reason]), [["failed", "aborted"]]);
+});

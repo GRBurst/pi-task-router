@@ -1901,6 +1901,9 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   `tidy` drops only the map's own lock. Test `lf-mqueue` "MQ-4: a release after a restore under the holder is harmless".
 - N3: `dropSplitFiles` decides on the tracked split files (`Git.lsFiles` takes an optional path); an ignored stray alone is no
   split file (it was a permanent `git` error). Test `lf-mqueue-git` "split files: an ignored stray is none".
+- N6: a request whose signal is aborted before it asks for the lock is a plain `aborted` error with no `mqueue` line or entry
+  (`left` stays for a waiter that left). Test `lf-mqueue-git` "MQ-5: a request aborted before it queues → aborted, no mqueue
+  line".
 
 ### LF12 — Thinking budget per request; context values (design §5.7; gaps 19, 20)
 
