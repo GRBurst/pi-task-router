@@ -37,6 +37,6 @@ export function nodeRig(settings: Record<string, unknown> = {}) {
     m.r.commit("form.ts", "a\nb\n", "form", child.worktree);
     return { root, child };
   };
-  return { ...m, tree, nodes, nodeLines, contactLines, mqueueLines, lines, node, shape };
+  return { ...m, tree, nodes, mqueue, nodeLines, contactLines, mqueueLines, lines, node, shape };
 }
 

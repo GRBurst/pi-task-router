@@ -1871,6 +1871,11 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - M1: `Git.rebase` is one optional pair `{run, abort}`; an abort that fails is a `git` error (no new reason) naming the
   worktree, the conflicts and the abort's error, and asking for `git rebase --abort` there; no MQ-3 fix is spawned on it. Test
   `lf-mqueue-git` "MQ-2: a failed rebase --abort is a git error naming the worktree".
+- M2: no ladder step inside the merge lock. The pipeline records the entry (`Seen.ladder`: an integration revise, a leaf's rounds
+  used up, a batch revise) or the red run `verify` counts (`Seen.verify`); `requestMerge` takes them after `release()`
+  (`followUp`: a `verify` trip first and alone, then MQ-3's fix or its ladder, then the review's entry), the details as before. A
+  throw there keeps the refusal. The merge and `mqueue` lines now precede the ladder's. Test `lf-mqueue-git` "MQ-1: the ladder
+  is entered after the lock's release" (all four sites, red before).
 
 ### LF12 — Thinking budget per request; context values (design §5.7; gaps 19, 20)
 

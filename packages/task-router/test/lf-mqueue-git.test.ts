@@ -9,6 +9,7 @@ import { nodeRig } from "./node-rig.ts";
 import { startNode } from "../core/local/branchtool.ts";
 import { commitSplit } from "../core/local/split.ts";
 import { APPROVAL_TYPE } from "../core/local/merge.ts";
+import { REVISE, finding } from "./merge-rig.ts";
 import { createMergeQueue, MQUEUE_TYPE } from "../core/local/mqueue.ts";
 
 test("MQ-2", async () => {
@@ -179,4 +180,67 @@ test("MQ-2: a failed rebase --abort is a git error naming the worktree", async (
   // the worktree is mid-rebase as reported; an abort there restores the branch
   x.r.git(["rebase", "--abort"], child.worktree);
   assert.equal(x.r.git(["status", "--porcelain"], child.worktree), "");
+});
+
+// rv-lf11 M2: a ladder step is never taken inside the merge lock (its first step may be an awaited cloud contact): each site that
+// enters the ladder from a merge (an integration revise, a leaf's rounds used up, a batch revise, a `verify` trip) does so after
+// the target's lock is released, its detail unchanged
+test("MQ-1: the ladder is entered after the lock's release", async () => {
+  const body = (n: number, tag: string) => Array.from({ length: n }, (_, k) => `export const ${tag}${k} = ${k};`).join("\n") + "\n";
+  const watch = (x: ReturnType<typeof nodeRig>) => {
+    const held: Array<[string, string | null]> = [];
+    const holder = () => Object.values(x.mqueue.snapshot()).find((l) => l.holder !== undefined)?.holder ?? null;
+    x.ports.ladder = async (e) => { held.push([e.node, holder()]); return { detail: "the ladder: corrective" }; };
+    x.ports.verify = async (node) => { held.push([node, holder()]); return "the ladder: split"; };
+    return held;
+  };
+  // an integration revise (no rounds)
+  {
+    const x = nodeRig(), held = watch(x);
+    const { root, child } = await x.shape();
+    assert.equal((await x.merge({ branch: child.branch })).status, "merged");
+    x.r.commit("src/own.ts", body(160, "own"), "own", root.worktree);
+    x.verdicts.push({ ...REVISE, findings: [finding("F1", true, "src/own.ts:1")] });
+    const r = await x.merge({ branch: root.branch });
+    assert.equal(r.status, "revise", r.detail);
+    assert.ok(r.detail.endsWith("an integration review has no rounds: the ladder: corrective"), r.detail);
+    assert.deepEqual(held, [["auth", null]]);
+  }
+  // a leaf's review rounds used up
+  {
+    const x = nodeRig(), held = watch(x);
+    const n = await x.node({ slug: "feat", estimate: { kind: "code", lines: 40 } });
+    x.verdicts.push({ ...REVISE, findings: [finding("F1", true, "src/a.ts:1")] }, { ...REVISE, findings: [finding("F1", true, "src/b.ts:1")] });
+    x.r.commit("src/a.ts", body(20, "a"), "a", n.worktree);
+    assert.equal((await x.merge({ branch: n.branch })).status, "revise");
+    x.r.commit("src/b.ts", body(5, "b"), "b", n.worktree);
+    const r = await x.merge({ branch: n.branch });
+    assert.ok(r.detail.endsWith("the review rounds are used up (2): the ladder: corrective"), r.detail);
+    assert.deepEqual(held, [["feat", null]]);
+  }
+  // a batch revise (CON-9) with the parent's rounds used up
+  {
+    const x = nodeRig(), held = watch(x);
+    x.nodes.arms = () => ({ E4: "on" });
+    const app = await x.node({ slug: "app", estimate: { kind: "plan", lines: 0 } });
+    const a = await x.node({ parent: "app", slug: "a", estimate: { kind: "code", lines: 20 } });
+    x.r.commit("src/a.ts", body(20, "a"), "a", a.worktree);
+    assert.equal((await x.merge({ branch: a.branch })).status, "merged");
+    x.verdicts.push({ ...REVISE, findings: [finding("F1", true, "src/a.ts:1")] }, { ...REVISE, findings: [finding("F1", true, "src/a.ts:1")] });
+    assert.equal((await x.merge({ branch: app.branch })).status, "revise");
+    x.r.commit("src/a.ts", "export const fixed = 1;\n", "fix", app.worktree);
+    const r = await x.merge({ branch: app.branch });
+    assert.ok(r.detail.includes("the batch review of app.a") && r.detail.endsWith("the review rounds are used up (2): the ladder: corrective"), r.detail);
+    assert.deepEqual(held, [["app", null]]);
+  }
+  // a red check that trips `verify`
+  {
+    const x = nodeRig(), held = watch(x);
+    const n = await x.node({ slug: "feat", estimate: { kind: "code", lines: 40 }, check: "false" });
+    x.r.commit("src/a.ts", body(20, "a"), "a", n.worktree);
+    const r = await x.merge({ branch: n.branch });
+    assert.deepEqual([r.status, r.reason], ["refused", "check"], r.detail);
+    assert.ok(r.detail.endsWith("; the ladder: split"), r.detail);
+    assert.deepEqual(held, [["feat", null]]);
+  }
 });

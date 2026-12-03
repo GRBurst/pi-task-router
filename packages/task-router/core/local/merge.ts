@@ -262,7 +262,9 @@ type Seen = { branch?: string; nLines?: number; nFiles?: number; base?: string; 
   /** MQ-3: the conflict or red check a local-first node's fix (or its ladder) follows up, after the lock's release. */
   fix?: { node: string; target: string; kind: "conflict" | "red"; failure: string };
   /** TREE-9: the parent node whose split this merge completed (its fit check is due). */
-  fit?: string };
+  fit?: string;
+  /** rv-lf11 M2: the ladder entry (a review's revise) and the red run counted by `verify`, both taken after the lock's release. */
+  ladder?: LadderEntry; verify?: { node: string; failure: string } };
 /** A repository's id on the merge line (LOG-1): its root commit's first 12 hex, asked once per git port and repository. */
 const roots = new WeakMap<Git, Map<string, string>>();
 async function repoIdOf(git: Git, repo: string): Promise<string | undefined> {
@@ -331,7 +333,7 @@ export async function requestMerge(p: MergePorts, input: Input, cwd: string): Pr
     } catch { /* best effort */ }
     if (q.ok) q.release(); // the next waiter holds the lock before this returns
   }
-  if (seen.fix && p.mqfix) try { return await fixOrLadder(p, r, seen.fix, p.mqfix); } catch { /* the refusal stands */ }
+  if (r.status !== "merged") try { return await followUp(p, r, seen); } catch { return r; /* the refusal stands */ }
   // CON-8 (LF8.T16): the spot unit of a merge, offered once its merge line is written
   if (r.status === "merged" && seen.spot) try { p.spot?.(seen.spot); } catch { /* an instrument: never the merge's failure */ }
   // TREE-9 (LF11.T9): after the merge line, never in the merge's way
@@ -361,6 +363,18 @@ async function enqueue(p: MergePorts, input: Input, cwd: string): Promise<Queued
   const got = await queue.acquire(target, node.id, p.signal);
   const at = { node: node.id, branch, target, waitMs: Math.max(0, clock() - t0) };
   return got.ok ? { ...at, ok: true, release: got.release } : { ...at, ok: false };
+}
+/** rv-lf11 M2: what follows a merge that did not merge, after the lock's release (a ladder step may be a cloud contact the
+ *  siblings would wait for): a red run's `verify` count (a trip: the ladder's detail, nothing else), MQ-3's fix or its ladder, a
+ *  review's ladder entry (its detail after the refusal's). */
+async function followUp(p: MergePorts, r: MergeResult, seen: Seen): Promise<MergeResult> {
+  if (seen.verify && p.verify) {
+    const tripped = await p.verify(seen.verify.node, seen.verify.failure);
+    if (tripped !== undefined) return { ...r, detail: `${r.detail}; ${tripped}` };
+  }
+  if (seen.fix && p.mqfix) return await fixOrLadder(p, r, seen.fix, p.mqfix);
+  if (seen.ladder && p.ladder) return { ...r, detail: `${r.detail}: ${(await p.ladder(seen.ladder)).detail}` };
+  return r;
 }
 /** MQ-3 (LF11.T6): after a conflict or a red check, with the lock released: the node's one bounded fix by a fresh local child
  *  (recorded by the tree op `mqfix` before it spawns), else (the fix used, or it could not start) the ladder; the refusal's detail
@@ -633,8 +647,7 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     if (r.exit === 0) continue;
     seen.red = true;
     const no = refuse("check", { cmd: c.cmd, exit: String(r.exit), tail: tailOf(r.output) }, commit);
-    const tripped = lf && self && p.verify ? await p.verify(self.id, `\`${c.cmd}\` exit ${r.exit}\n${tailOf(r.output)}`) : undefined;
-    if (tripped !== undefined) return { ...no, detail: `${no.detail}; ${tripped}` };
+    if (lf && self) seen.verify = { node: self.id, failure: `\`${c.cmd}\` exit ${r.exit}\n${tailOf(r.output)}` }; // M2: after the release
     if (lf && self) seen.fix = { node: self.id, target: target.name, kind: "red", failure: reasonText("check", { cmd: c.cmd, exit: String(r.exit), tail: tailOf(r.output) }) }; // MQ-3
     return "of" in c && bound ? { ...no, detail: `${no.detail}\n(a regression of ${c.of}; trigger ${trigger(bound, "regression")} is open)` } : no;
   }
@@ -684,7 +697,7 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     // CON-9: a parent's batches not reviewed yet, one review each, before its own review and its merge up
     for (const b of (self!.batches ?? []).filter((x) => !x.reviewed)) {
       if (p.signal?.aborted) return aborted(commit);
-      const r = await reviewBatch(p, { repo, mainSha: main.sha, self: self!, batch: b, commit, worktree: wt.dir, rec, checks, extra: g.extraChecks.length > 0 });
+      const r = await reviewBatch(p, { repo, mainSha: main.sha, self: self!, batch: b, commit, worktree: wt.dir, rec, checks, extra: g.extraChecks.length > 0, seen });
       if (r) return r;
     }
   }
@@ -764,14 +777,14 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
         p.branches.update(rej);
         // S50 (LF11.T8b): an integration has no review rounds: its revise enters the ladder at once (no split: TREE-10)
         if (merging) {
-          const l = await p.ladder({ node: self!.id, reason: "check", failure: findings.join("\n"), reviewId: out.reviewId, commit });
-          return { status: "revise", detail: `${REVISE_TEXT}; an integration review has no rounds: ${l.detail}`, ...answer };
+          seen.ladder = { node: self!.id, reason: "check", failure: findings.join("\n"), reviewId: out.reviewId, commit }; // M2: after the release
+          return { status: "revise", detail: `${REVISE_TEXT}; an integration review has no rounds`, ...answer };
         }
         const n = self!, rounds = p.nodes!.strategy.points({ depth: n.depth, kind: n.kind, children: n.split?.children.length ?? 0,
           cls: counted.class, lines: z.lines }, p.nodes!.arms()).rounds;
         if (rej.rejections < rounds) return { status: "revise", detail: REVISE_TEXT, ...answer };
-        const l = await p.ladder({ node: n.id, reason: "check", failure: findings.join("\n"), reviewId: out.reviewId, commit });
-        return { status: "revise", detail: `${REVISE_TEXT}; the review rounds are used up (${rounds}): ${l.detail}`, ...answer };
+        seen.ladder = { node: n.id, reason: "check", failure: findings.join("\n"), reviewId: out.reviewId, commit }; // M2: after the release
+        return { status: "revise", detail: `${REVISE_TEXT}; the review rounds are used up (${rounds})`, ...answer };
       }
       // S28: a fixer round rejected again with fixerRounds used up blocks the branch; else the fixer after enough rejections.
       if (rej.fixerRuns >= g.fixerRounds && rej.fixerRuns > 0) {
@@ -862,7 +875,7 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
  *  Approved, advisory or without a reviewer (an inert batch): the batch is reviewed (undefined); a binding revise refuses the merge
  *  up as the parent's own review would (its rounds, then the ladder); a failed binding review is the merge's error. */
 async function reviewBatch(p: MergePorts, x: { repo: string; mainSha: string; self: Node; batch: Batch; commit: string; worktree: string;
-  rec: BranchRecord | undefined; checks: CheckRun[]; extra: boolean }): Promise<MergeResult | undefined> {
+  rec: BranchRecord | undefined; checks: CheckRun[]; extra: boolean; seen: Seen }): Promise<MergeResult | undefined> {
   const { repo, self: n, batch: b } = x, s = p.settings, nodes = p.nodes!, lfs = nodes.strategy, to = b.revised ? x.commit : b.head;
   const mark = (outcome: "approve" | "revise"): void => { nodes.tree.apply({ op: "batch-review", node: n.id, head: b.head, outcome }); };
   const st = await p.git.numstat(repo, b.base, to);
@@ -904,8 +917,8 @@ async function reviewBatch(p: MergePorts, x: { repo: string; mainSha: string; se
     if (rec) p.branches.update({ ...rec, rejections });
     const rounds = lfs.points({ depth: n.depth, kind: n.kind, children: n.split?.children.length ?? 0, cls: c.cls, lines }, nodes.arms()).rounds;
     if (p.ladder && rejections >= rounds) {
-      const l = await p.ladder({ node: n.id, reason: "check", failure: findings.join("\n"), reviewId: out.reviewId, commit: x.commit });
-      return { status: "revise", detail: `${REVISE_TEXT} (${what}); the review rounds are used up (${rounds}): ${l.detail}`, ...answer };
+      x.seen.ladder = { node: n.id, reason: "check", failure: findings.join("\n"), reviewId: out.reviewId, commit: x.commit }; // M2: after the release
+      return { status: "revise", detail: `${REVISE_TEXT} (${what}); the review rounds are used up (${rounds})`, ...answer };
     }
     return { status: "revise", detail: `${REVISE_TEXT} (${what})`, ...answer };
   }
