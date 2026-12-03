@@ -28,6 +28,12 @@ const lqueue = (): ((i: Record<string, unknown>) => Record<string, unknown>) => 
   assert.equal(typeof b, "function", "no lqueueEvent builder");
   return b as never;
 };
+/** LF9.T2's builder, looked up likewise. */
+const quota = (): ((i: Record<string, unknown>) => Record<string, unknown>) => {
+  const b = (outcome as Record<string, unknown>).quotaEvent;
+  assert.equal(typeof b, "function", "no quotaEvent builder");
+  return b as never;
+};
 /** One generated line per v2 builder. */
 const LINES: Array<(rnd: Rnd) => Record<string, unknown>> = [
   (rnd) => sessionEvent({
@@ -51,6 +57,15 @@ const LINES: Array<(rnd: Rnd) => Record<string, unknown>> = [
   (rnd) => lqueue()({
     ...stray(rnd), now: NOW, name: one(rnd, ["main", "c1", "rv-1-merge"]), waiter: one(rnd, ["main", "child", "review"]),
     holder: one(rnd, ["main", "child", "review"]), waitedMs: rnd(1e6), outcome: one(rnd, ["granted", "aborted", "timeout"]),
+    ...(rnd(2) ? { sessionId: `s-${rnd(1e6).toString(16)}` } : {}),
+  }),
+  // LF9.T2 (spec §2.4, D122, D123): a quota reading crossing its threshold, a quota-wait event seen, a fallback decision
+  (rnd) => quota()({
+    ...stray(rnd), now: NOW, name: one(rnd, ["main", "c1", "s-other"]), provider: one(rnd, ["anthropic", "openai"]),
+    ...(rnd(4) ? { window: one(rnd, ["5h", "7d"]) } : {}), source: one(rnd, ["headers", "quota-wait"]),
+    kind: one(rnd, ["start", "end", "skip", "threshold", "fallback"]), ...(rnd(2) ? { utilization: rnd(120) / 100 } : {}),
+    ...(rnd(2) ? { waitedMs: rnd(1e7) } : {}), ...(rnd(2) ? { resetAt: new Date(NOW.getTime() + rnd(1e7)).toISOString() } : {}),
+    ...(rnd(2) ? { outcome: one(rnd, ["queue", "deny", "wait", "downgrade"]) } : {}),
     ...(rnd(2) ? { sessionId: `s-${rnd(1e6).toString(16)}` } : {}),
   }),
 ];
@@ -299,5 +314,48 @@ test("contact, ladder", async () => {
         if (x.event === event && field in x) assert.ok(values.includes(x[field] as string), `${key}: ${String(x[field])}`);
       }
     }
+  }
+});
+
+// LF9.T2 (spec §2.4, Q-1, Q-3; D122, D123): the quota line. `taskId` is the session it concerns ("main", a child's name, else the
+// quota-wait event's session id); the provider and window (absent on a quota-wait `skip` without one and on a `queue` decision),
+// where it came from, what it records, the reading (`utilization`), the wait (`waitedMs`, whole ms), the window's reset (`resetAt`,
+// ISO), the fallback's decision (`outcome`, on `kind: fallback`); `sessionId` the main session's. Never a header or a model.
+test("quota", () => {
+  assert.deepEqual(quota()({ now: NOW, name: "c1", provider: "anthropic", window: "5h", source: "headers", kind: "threshold", utilization: 0.81,
+    resetAt: "2026-11-26T23:00:00.000Z", sessionId: "s-main", ...stray(seeded(5)), headers: { "retry-after": "5" }, model: "anthropic/claude-opus-5-5" }),
+  { v: SCHEMA_VERSION, ts: NOW.toISOString(), event: "quota", taskId: "c1", provider: "anthropic", window: "5h", source: "headers",
+    kind: "threshold", utilization: 0.81, resetAt: "2026-11-26T23:00:00.000Z", sessionId: "s-main" });
+  // a wait's end: waitedMs a whole number of ms, never negative
+  assert.deepEqual(quota()({ now: NOW, name: "main", provider: "anthropic", window: "7d", source: "quota-wait", kind: "end", waitedMs: 1234.6,
+    resetAt: "2026-11-30T20:00:00.000Z" }),
+  { v: SCHEMA_VERSION, ts: NOW.toISOString(), event: "quota", taskId: "main", provider: "anthropic", window: "7d", source: "quota-wait",
+    kind: "end", waitedMs: 1235, resetAt: "2026-11-30T20:00:00.000Z" });
+  assert.equal(quota()({ now: NOW, name: "main", provider: "anthropic", source: "quota-wait", kind: "end", waitedMs: -3 }).waitedMs, 0);
+  // resetAt is an ISO string: another time format is normalized, an unreadable one dropped
+  assert.equal(quota()({ now: NOW, name: "main", provider: "anthropic", window: "5h", source: "quota-wait", kind: "start",
+    resetAt: "2026-11-26T23:00:00Z" }).resetAt, "2026-11-26T23:00:00.000Z");
+  assert.equal("resetAt" in quota()({ now: NOW, name: "main", provider: "anthropic", window: "5h", source: "quota-wait", kind: "start",
+    resetAt: "soon" }), false);
+  // a fallback decision; a queue has no window
+  assert.deepEqual(quota()({ now: NOW, name: "auth.form", provider: "anthropic", source: "headers", kind: "fallback", outcome: "queue" }),
+    { v: SCHEMA_VERSION, ts: NOW.toISOString(), event: "quota", taskId: "auth.form", provider: "anthropic", source: "headers", kind: "fallback",
+      outcome: "queue" });
+  assert.ok((EVENTS_V2 as readonly string[]).includes("quota"));
+  assert.deepEqual(ENUMS_V2["quota.window"], ["5h", "7d"]);
+  assert.deepEqual(ENUMS_V2["quota.source"], ["headers", "quota-wait"]);
+  assert.deepEqual(ENUMS_V2["quota.kind"], ["start", "end", "skip", "threshold", "fallback"]);
+  assert.deepEqual(ENUMS_V2["quota.outcome"], ["queue", "deny", "wait", "downgrade"]);
+  // every generated line: text-free, its enumerated fields in their lists, resetAt an ISO string
+  const enums = new Set(Object.values(ENUMS_V2).flat().map(String));
+  const rnd = seeded(909), line = LINES.at(-1)!;
+  for (let i = 0; i < 300; i++) {
+    const l = line(rnd);
+    assert.deepEqual(textFree(l, enums), [], JSON.stringify(l));
+    for (const [key, values] of Object.entries(ENUMS_V2)) {
+      const [event, field] = key.split(".") as [string, string];
+      if (l.event === event && field in l) assert.ok(values.includes(l[field] as string), `${key}: ${String(l[field])}`);
+    }
+    if ("resetAt" in l) assert.equal(new Date(l.resetAt as string).toISOString(), l.resetAt);
   }
 });

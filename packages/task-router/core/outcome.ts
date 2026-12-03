@@ -5,7 +5,7 @@ import type { MergeReason } from "./local/merge.ts";
 import type { Role, TicketRole } from "./local/overseer.ts";
 import type { TriggerKind } from "./local/plan.ts";
 import { BREAKER_TRIPS, type BreakerTrip, type LoggedTrip } from "./local/tripwires.ts";
-import type { ContactKind, LadderStep } from "./strategy/types.ts";
+import type { ContactKind, LadderStep, QuotaDecision, QuotaWindow } from "./strategy/types.ts";
 import type { Card, LoggedPlan, Start, ThinkingLevel } from "./types.ts";
 
 export type OutcomeEvent = Record<string, string | number | boolean | string[]>;
@@ -58,6 +58,9 @@ const KEYS = [
   "waiter", "holder", "waitedMs",
   // the contact and ladder lines (LF8.T1, spec §2.4): a contact's shape and review round, a ladder step
   "shape", "round", "step",
+  // the quota line (LF9.T2, spec §2.4; D122, D123): the provider and window, the reading, the window's reset; `source`, `kind`,
+  // `waitedMs`, `outcome` above
+  "provider", "window", "utilization", "resetAt",
   // NOT listed: `arms` (RND-6, S33) is added by log.ts after the builders, and is not clipped to MAX_ITEMS: the registry has 21
   // factors, so a line can carry 21 `id=level` items, one more than the cap.
 ];
@@ -197,7 +200,7 @@ export const planEvent = (i: PlanLogInput & { now: Date }) =>
     sessionId: i.sessionId });
 
 /** The events v2 added (local-first spec §2.4, LOG-2); a consumer reads the event list from here. */
-export const EVENTS_V2 = ["session", "profile", "node", "split", "crossing", "refuse", "lqueue", "contact", "ladder"] as const;
+export const EVENTS_V2 = ["session", "profile", "node", "split", "crossing", "refuse", "lqueue", "contact", "ladder", "quota"] as const;
 /** The review line's `fallback` values (D86): `local-unavailable` = a local reviewer could not run, `transient` = the retries of a
  *  transient provider error ran out (REV-9). */
 export const FALLBACKS = ["budget", "error", "local-unavailable", "transient"] as const;
@@ -237,6 +240,13 @@ const CONTACT_OUTCOMES = ["approve", "revise", "amend", "invalid", "timeout", "e
 const LADDER_STEPS = ["retry-xhigh", "split", "corrective", "handoff", "steer", "stop"] as const satisfies readonly LadderStep[];
 const LADDER_REASONS = ["breaker", "check", "fit", "conflict"] as const;
 const LADDER_OUTCOMES = ["started", "error", "done"] as const;
+/** A quota line (spec §2.4; D122, D123): the window (S43's `QuotaWindow`), where it came from (the rate-limit headers the router
+ *  reads, or quota-wait's events), what it records (a wait's `start`, `end`, `skip`; a reading crossing its threshold; a fallback
+ *  decision) and, on `kind: fallback`, the rule's decision that was not `go`. */
+const QUOTA_WINDOWS = ["5h", "7d"] as const satisfies readonly QuotaWindow[];
+const QUOTA_SOURCES = ["headers", "quota-wait"] as const;
+const QUOTA_KINDS = ["start", "end", "skip", "threshold", "fallback"] as const;
+const QUOTA_OUTCOMES = ["queue", "deny", "wait", "downgrade"] as const satisfies readonly Exclude<QuotaDecision, "go">[];
 /** Every v2 enumerated field's values, by `"<event>.<field>"` (LOG-4); the lists only grow. A key in `ARRAY_FIELDS_V2` is a
  *  `string[]` field: each of its items is one of the values; every other key holds one value. */
 export const ENUMS_V2: Readonly<Record<string, readonly (string | number)[]>> = {
@@ -275,6 +285,10 @@ export const ENUMS_V2: Readonly<Record<string, readonly (string | number)[]>> = 
   "ladder.reason": LADDER_REASONS,
   "ladder.trip": BREAKER_TRIPS,
   "ladder.outcome": LADDER_OUTCOMES,
+  "quota.window": QUOTA_WINDOWS,
+  "quota.source": QUOTA_SOURCES,
+  "quota.kind": QUOTA_KINDS,
+  "quota.outcome": QUOTA_OUTCOMES,
 };
 /** The `ENUMS_V2` keys whose field is a `string[]` (review lf56 M3): its values apply per item. Append-only, like `ENUMS_V2`. */
 export const ARRAY_FIELDS_V2: readonly string[] = ["review.classBy", "merge.classBy"];
@@ -348,6 +362,21 @@ export type LadderInput = { now: Date; node: string; step: LadderStep; reason: L
 export const ladderEvent = (i: LadderInput) =>
   finish({ ...base("ladder", i.now, i.node), node: i.node, step: i.step, reason: i.reason, trip: i.trip, outcome: i.outcome,
     sessionId: i.sessionId });
+
+export type QuotaSource = (typeof QUOTA_SOURCES)[number];
+export type QuotaKind = (typeof QUOTA_KINDS)[number];
+export type QuotaOutcome = (typeof QUOTA_OUTCOMES)[number];
+export type QuotaInput = { now: Date; name: string; provider: string; window?: QuotaWindow; source: QuotaSource; kind: QuotaKind;
+  utilization?: number; waitedMs?: number; resetAt?: string; outcome?: QuotaOutcome; sessionId?: string };
+/** One quota line (spec §2.4, Q-1, Q-3; D122, D123): `taskId` is the session it concerns ("main", a child's name, else the quota-wait
+ *  event's session id); `window` absent on a `skip` without one and on a `queue`; `waitedMs` whole ms (≥ 0); `resetAt` an ISO string
+ *  (an unreadable time is dropped); `sessionId` the main session's. Never a header, a model or an error text. */
+export const quotaEvent = (i: QuotaInput) => {
+  const reset = i.resetAt === undefined ? undefined : new Date(i.resetAt);
+  return finish({ ...base("quota", i.now, i.name), provider: i.provider, window: i.window, source: i.source, kind: i.kind,
+    utilization: i.utilization, waitedMs: i.waitedMs === undefined ? undefined : Math.max(0, Math.round(i.waitedMs)),
+    resetAt: reset && !Number.isNaN(reset.getTime()) ? reset.toISOString() : undefined, outcome: i.outcome, sessionId: i.sessionId });
+};
 
 export const serializeEvent = (e: OutcomeEvent): string => `${JSON.stringify(e)}\n`;
 
