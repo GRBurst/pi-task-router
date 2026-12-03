@@ -83,9 +83,12 @@ export function createQuota(d: QuotaDeps) {
   const raw = (): unknown => (d.registry ? d.registry() : (globalThis as { __quotaWait_v1?: unknown }).__quotaWait_v1);
   let reg: QuotaWaitRegistryV1 | undefined, off: (() => void) | undefined;
   /** One quota-wait event: its line, the session named when known (else its id); a malformed one is dropped. */
+  /** REV-9 b (LF9.T8): who awaits quota-wait's next `end` event. */
+  let ends: (() => void)[] = [];
   const seen = (e: unknown): void => {
     try {
       const x = e as Partial<Record<string, unknown>> | null;
+      if (x?.type === "end") { const w = ends; ends = []; for (const f of w) f(); }
       if (!x || !["start", "end", "skip"].includes(x.type as string) || typeof x.provider !== "string" || typeof x.sessionId !== "string" || !d.on()) return;
       d.log.quota({ name: d.nameOf?.(x.sessionId) ?? x.sessionId, provider: x.provider, ...(isWindow(x.window) && { window: x.window }),
         source: "quota-wait", kind: x.type as "start" | "end" | "skip", ...(x.type === "end" && typeof x.waitedMs === "number" && { waitedMs: x.waitedMs }),
@@ -133,6 +136,8 @@ export function createQuota(d: QuotaDeps) {
     view: (provider: string): QuotaView => ({
       active: waits().filter((w) => w.provider === provider && isWindow(w.window)).map((w) => ({ provider: w.provider, window: w.window, resetAt: w.resetAt })),
       util: util(provider), cloudInFlight: 0, quotaWait: reg !== undefined }),
+    /** REV-9 b (LF9.T8): resolves at quota-wait's next `end` event (any session's wait). */
+    nextEnd: (): Promise<void> => new Promise<void>((res) => { ends.push(res); }),
     /** Q-3 (LF9.T5): session `sessionId` has an active wait (it is not stuck). */
     waiting: (sessionId: string): boolean => waits().some((w) => w.sessionId === sessionId),
     /** Unsubscribes (session_shutdown). */

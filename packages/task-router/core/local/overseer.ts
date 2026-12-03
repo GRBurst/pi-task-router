@@ -125,6 +125,8 @@ export type OverseerDeps = {
   force?: ForcePort;
   /** Q-4 b (LF9.T7): the quota fallback at the start of each attempt and hand-off on a cloud member; absent: every one goes. */
   gate?: ContactGate;
+  /** REV-9 b (LF9.T8): quota-wait's active waits and its next `end` (the shell's quota state); absent: no episode is ever waited out. */
+  episodes?: { waits(): readonly { provider: string }[]; nextEnd(): Promise<void> };
 };
 /** Q-4 b (LF9.T7): a role's contact kind for the quota fallback (S43's reviews: a leaf's or an integration's, a plan's, a spot-check). */
 const CONTACT_KIND: Record<RunRole, ContactKind> = { merge: "review", delta: "plan-review", "plan-review": "plan-review", spot: "spot",
@@ -194,6 +196,8 @@ const pause = (sleep: (ms: number) => Promise<void>, ms: number, signal?: AbortS
   const abort = new Promise<void>((res) => { stop = res; signal.addEventListener("abort", stop, { once: true }); });
   return Promise.race([sleep(ms), abort]).finally(() => signal.removeEventListener("abort", stop));
 };
+/** REV-9 b (LF9.T8): a wait for a quota-wait episode's end re-checks `waits()` this often. */
+export const EPISODE_RECHECK_MS = 60_000;
 /** The backoffs before the retries of a transient error (REV-9: at most two retries). */
 export const RETRY_MS = [5000, 20000] as const;
 
@@ -369,6 +373,15 @@ export function createOverseer(d: OverseerDeps) {
       const s = d.settings.overseer;
       let last: "timeout" | "error" | "invalid" = "error";
       const whys: string[] = [];
+      /** REV-9 b (LF9.T8): with `retryTransient`, quota-wait waits for `member`'s provider now. */
+      const episode = (member: string): boolean => {
+        const m = d.settings.models[member];
+        return !!r.retryTransient && !!m && !!d.episodes && d.episodes.waits().some((w) => w.provider === providerOf(m));
+      };
+      /** Until no wait for `member`'s provider is listed: re-checked at each `end` and every `EPISODE_RECHECK_MS`; an Esc ends it. */
+      const waitOut = async (member: string): Promise<void> => {
+        while (episode(member) && !r.signal?.aborted) await Promise.race([d.episodes!.nextEnd(), pause(d.sleep, EPISODE_RECHECK_MS, r.signal)]);
+      };
       /** One attempt on `p`'s member, held and charged against the Opus budget unless a fallback or chosen, and its line. */
       /** `spent`: the last retry of a run that ends with it; a transient error then gets `fallback: transient` on its line. */
       const once = async (p0: { member: string; effort: ThinkingLevel; fallback?: "budget" | "error" | "transient"; chosen?: true }, model0: string,
@@ -401,7 +414,7 @@ export function createOverseer(d: OverseerDeps) {
           const o = await attempt(a, r, no, p.member, model, p.effort, reviewId, charge).finally(unhold);
           // The line's outcome: a verdict's approval (V2), else how the attempt ended; an aborted attempt is an `error`.
           const v = o.kind === "ok" && r.submit.name === "submit_verdict" ? o.value as Verdict : undefined;
-          const fallback = spent && o.kind === "error" && o.transient ? "transient" as const : p.fallback;
+          const fallback = spent && o.kind === "error" && o.transient && !episode(p.member) ? "transient" as const : p.fallback;
           d.log.review({ reviewId, role: r.role, member: p.member, model, attempt: no, durationMs: d.now() - t0, fallback,
             outcome: o.kind === "ok" ? (v ? (approve(v.findings) ? "approve" : "revise") : r.submit.outcome?.(o.value) ?? "approve") : o.kind === "aborted" || o.kind === "unrouted" ? "error" : o.kind,
             ...(v && { findings: v.findings.length, blocking: v.findings.filter((f) => f.blocking).length, ...(inconsistent(v) && { inconsistent: true }) }),
@@ -411,7 +424,7 @@ export function createOverseer(d: OverseerDeps) {
         } finally { adm?.leave(); }
       };
       const backoff = r.retryTransient ? RETRY_MS : [];
-      let retries = 0, gaveUp = false;
+      let retries = 0, gaveUp = false, waited = 0;
       for (const step of r.role === "steer" ? [1] : [1, 2]) {
         if (r.signal?.aborted) return { ok: false, outcome: "aborted" };
         // local-first (LF6.T8): attempt 2 keeps the chosen member (never weaker than the class and size ask for), `fallback: error`
@@ -427,7 +440,15 @@ export function createOverseer(d: OverseerDeps) {
         let o: Settled<T> & { reviewId: string };
         for (;;) {
           const spent = backoff.length > 0 && retries === backoff.length;
-          o = await once(p, model, step + retries, spent && ends); // the step, then the retries (a skipped step keeps its number)
+          o = await once(p, model, step + retries + waited, spent && ends); // the step, then the retries (a skipped step keeps its number)
+          // REV-9 b (LF9.T8): an attempt that errs while quota-wait waits for its provider waits the episode out, then reruns its
+          // step: no retry spent, no fallback
+          if (o.kind === "error" && episode(p.member)) {
+            await waitOut(p.member);
+            if (r.signal?.aborted) return { ok: false, outcome: "aborted" };
+            waited += 1;
+            continue;
+          }
           if (o.kind !== "error" || !o.transient || !backoff.length) break;
           if (spent) { gaveUp = true; break; }
           await pause(d.sleep, backoff[retries++]!, r.signal);

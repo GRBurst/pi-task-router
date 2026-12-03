@@ -8,7 +8,9 @@ import { dirname, join } from "node:path";
 import { nodeRig } from "./node-rig.ts";
 import { REVISE } from "./merge-rig.ts";
 import { rig as overseerRig, VALID } from "./overseer-rig.ts";
-import { isTransient } from "../core/local/overseer.ts";
+import { isTransient, verdictSubmit } from "../core/local/overseer.ts";
+import { parseSettings } from "../core/settings.ts";
+import { harness } from "./harness.ts";
 import type { PolicyGit } from "../core/local/policyfile.ts";
 import type { ReviewerChoice } from "../core/strategy/types.ts";
 import { APPROVAL_TYPE, createApprovals } from "../core/local/merge.ts";
@@ -371,4 +373,46 @@ test("REV-2 E3 unit: a child's review and its parent's, at the same commit, are 
   assert.equal(a!.commit, b!.commit, "the fast-forward made the parent's tip the child's reviewed commit");
   assert.deepEqual(units, [`auth.form:${a!.commit}`, `auth:${a!.commit}`]);
   assert.deepEqual(x.reviews.map((r) => r.arms), [["E3=opus"], ["E3=sonnet"]], "each review has its own draw");
+});
+// LF9.T8 (spec REV-9 b; design §5.6; D121): a review attempt that errs while quota-wait's `waits()` lists its provider waits the
+// episode out (quota-wait's `end`, re-checked every 60 s), then reruns its step: no retry spent, never `fallback: error` for it.
+test("REV-9 wait", async () => {
+  const g = globalThis as { __quotaWait_v1?: unknown };
+  const fns = new Set<(e: unknown) => void>(), active: Record<string, unknown>[] = [];
+  g.__quotaWait_v1 = { version: 1, waits: () => [...active], subscribe(fn: (e: unknown) => void) { fns.add(fn); return () => void fns.delete(fn); } };
+  try {
+    const h = harness({ apiExt: true, policyApi: 3, extra: { argv: ["--model"], settings: parseSettings({ profile: "local-first",
+      localFirst: { experimental: true }, experiments: { cloudOnlyShare: 0 } }, "0.4.0").settings } as never });
+    const ctx = { hasUI: true, ui: { notify: () => {}, setStatus: () => {} }, model: { provider: "anthropic", id: "claude-opus-5-5" },
+      sessionManager: { getSessionId: () => "s-x", getBranch: () => [] } };
+    h.f.fire("session_start", { reason: "startup" }, ctx);
+    const spawns = () => h.a.apiSpawns.filter((x) => x.args.name.startsWith("ovs-"));
+    const at = new Date(h.clock.t + 3_600_000).toISOString();
+    let phase = 0, spawnsAtEnd = -1;
+    h.hooks.onSleep = () => {
+      const n = spawns().length;
+      if (phase === 0 && n === 1) {
+        phase = 1; // the main's quota-wait holds the provider; the reviewer (without quota-wait) fails on the same window
+        active.push({ waitId: "w1", sessionId: "s-x", provider: "anthropic", model: "claude-opus-5-5", window: "5h", resetAt: at, wakeAt: at,
+          since: new Date(h.clock.t).toISOString(), role: "lead", mode: "hold" });
+        h.a.emit({ type: "error", name: spawns()[0]!.args.name, reason: "Claude usage limit reached", ts: 0 });
+      } else if (phase === 1 && n === 1) {
+        phase = 2;
+        spawnsAtEnd = n;
+        active.length = 0;
+        for (const f of [...fns]) f({ v: 1, ts: at, type: "end", sessionId: "s-x", provider: "anthropic", model: "claude-opus-5-5", waitId: "w1",
+          window: "5h", resetAt: at, waitedMs: 1000, rearms: 0, role: "lead", mode: "hold", outcome: "resumed" });
+      } else if (phase === 2 && n === 2) {
+        phase = 3;
+        void (spawns()[1]!.policy as { childTools: { execute(v: unknown): unknown }[] }).childTools[0]!.execute(VALID);
+      }
+    };
+    const out = await h.router.overseer.run({ role: "merge", input: "review this", cwd: "/work", submit: verdictSubmit(), retryTransient: true,
+      choice: { reviewer: "opus", binding: true, fresh: true, orthogonal: false }, line: { class: "standard", reviewer: "opus" } });
+    assert.equal(out.ok, true, JSON.stringify(out));
+    assert.equal(spawnsAtEnd, 1, "the rerun waited for the end");
+    const reviews = h.lines().filter((l) => l.event === "review").map((l) => [l.attempt, l.member, l.outcome, l.fallback ?? null]);
+    assert.deepEqual(reviews, [[1, "opus", "error", null], [2, "opus", "approve", null]]);
+    assert.ok(h.sleeps.includes(60_000), JSON.stringify(h.sleeps.slice(0, 5)));
+  } finally { delete g.__quotaWait_v1; }
 });
