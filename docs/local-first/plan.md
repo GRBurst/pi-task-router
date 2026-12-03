@@ -2121,11 +2121,14 @@ gains E0b, `EVENTS_V2` `refuse`, `ENUMS_V2` `refuse.reason`), the commit message
 
 ### LF15 — Factors, stage 2: E12, E13 (after LF12)
 
-#### LF15.T1 E12 and E13 end to end `[ ] todo`
-- Files: `core/local/package.ts`; test `lf-arms-shell` "stage 2".
+#### LF15.T1 E12, E13 and E18 end to end `[ ] todo`
+- Files: `core/local/package.ts`, `core/policy.ts` (the child's `entry.arms`); test `lf-arms-shell` "stage 2" and `lf-lean` "spawn line".
 - RED: as LF14.T1 with E12, E13 enabled by settings; E13 drawn only for `E12=medium` children (unit = child),
-  never on an xhigh child's lines.
-- GREEN: `assign("E13", childId)` only inside the medium branch.
+  never on an xhigh child's lines. M1 (rv-lf13, option b): a package child's spawn line carries all its child arms
+  (`E12=`, `E13=` where drawn, `E18=`), sorted, from `armsFor("child", "<session>:<node>")` (the same draw as the placement).
+  Cases: a t2 cloud package child with `E18=lean` carries `E18=lean` on its line; a local one carries it too; `E18` absent
+  (off) carries no `E18=` line.
+- GREEN: `assign("E13", childId)` only inside the medium branch; the placement sets `entry.arms` from `childArms(node)`.
 
 ### LF16 — Factors, stage 3: E4, E5 (after LF8, LF11)
 
