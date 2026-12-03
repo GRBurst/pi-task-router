@@ -13,7 +13,7 @@ import type { Card, RouterSettings } from "../types.ts";
 import { BRANCH_TYPE, createBranchStore } from "./branches.ts";
 import type { BranchRecord } from "./branches.ts";
 import { startBranchTool } from "./branchtool.ts";
-import { setLiveSplit, SPLIT_MESSAGE_TYPE, splitTool, submitSplitTool } from "./splittool.ts";
+import { policyClass, setLiveSplit, SPLIT_MESSAGE_TYPE, splitTool, submitSplitTool } from "./splittool.ts";
 import { nodeOf, nodeOfBranch, openIn, openParents } from "./tree.ts";
 import type { Node } from "./tree.ts";
 import type { NodeDeps, RouterTool } from "./branchtool.ts";
@@ -42,7 +42,9 @@ import { runCheck } from "../gate.ts";
 import type { Runner } from "../gate.ts";
 import { tmpdir } from "node:os";
 import type { FixerPort, LadderEntry } from "./merge.ts";
-import { createLadderDrive, retryStep, splitStep } from "./ladderdrive.ts";
+import { correctedChild, createLadderDrive, retryStep, splitStep } from "./ladderdrive.ts";
+import { correctiveStep } from "./corrective.ts";
+import { createContacts } from "./contacts.ts";
 import { createBreakers } from "./childtrips.ts";
 import { api3Of } from "./api3.ts";
 import { STEER_RECORDS, STEER_TYPE, cmdOf, createSteer } from "./steer.ts";
@@ -128,15 +130,21 @@ export function installLocal(pi: Pi, d: LocalDeps) {
   });
   // CON-12 (LF8.T4b): the plan-review contact's ports, for the main's split and a child's submit_split
   const planReview = { overseer, now: d.now, base: () => base ?? process.cwd() };
+  const runner = gitRunner(), git = d.git ?? createGit(runner);
   // CON-4 (LF8.T8): the ladder driver of the nodes; its steps' actions on the package child (LF8.T9–T12 add theirs)
   const pkg = d.nodes && { api: d.api, children: (node: string) => d.packageChildren?.(node) ?? [], caps: d.nodes.caps, hex: d.hex, tree: d.nodes.tree };
-  const ladder = d.nodes && pkg && createLadderDrive({ tree: d.nodes.tree, strategy: d.nodes.strategy, arms: d.nodes.arms, log: d.nodes.log,
-    quotaWait: () => false, actions: { "retry-xhigh": retryStep(pkg), split: splitStep(pkg) } });
+  const nodes = d.nodes;
+  // CON-6 (LF8.T10): the corrective contact, then a fresh child with its revised card
+  const corrective = nodes && pkg && correctiveStep({ overseer, contacts: createContacts(nodes.tree, nodes.log), tree: nodes.tree, settings: d.settings, git,
+    classify: (files) => policyClass(d.settings, nodes.strategy, files), tier: () => nodes.strategy.sessionTier(nodes.arms()),
+    budget: () => { const tier = nodes.strategy.sessionTier(nodes.arms()); return { lines: nodes.strategy.tierBudget(tier, "standard"), tier }; },
+    cwd: () => base ?? process.cwd(), now: d.now, spawn: correctedChild(pkg) });
+  const ladder = nodes && pkg && createLadderDrive({ tree: nodes.tree, strategy: nodes.strategy, arms: nodes.arms, log: nodes.log,
+    quotaWait: () => false, actions: { "retry-xhigh": retryStep(pkg), split: splitStep(pkg), ...(corrective && { corrective }) } });
   // CON-5 (LF8.T7): the package children's breakers (API 3 events, the gate's red runs) enter the ladder
   const breakers = ladder && d.nodes && createBreakers({ strategy: d.nodes.strategy, level: () => api3Of(d.api()).level,
     limits: () => ({ ...d.settings.localFirst.breakers, uncached: d.settings.localFirst.context.uncachedBreakerTokens }),
     log: { hint: (taskId, trip, stage, n) => d.log.hint(taskId, trip, stage, n, d.sessionId()) }, enter: (x) => ladder.enter(x) });
-  const runner = gitRunner(), git = d.git ?? createGit(runner);
   /** CLS-2 (LF6.T7 obligation 4): the policy file's reader, over the runner `createGit` is built on. */
   const policy = d.policyGit ?? policyGit(runner);
   const branches = createBranchStore((type, data) => pi.appendEntry?.(type, data));

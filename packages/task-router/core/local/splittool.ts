@@ -7,10 +7,10 @@ import type { ChildTool } from "../api.ts";
 import type { Result, RouterSettings } from "../types.ts";
 import type { BranchStore } from "./branches.ts";
 import { errorReply, type NodeDeps, type RouterTool } from "./branchtool.ts";
-import type { Git } from "./git.ts";
+import type { Git, Stat } from "./git.ts";
 import { commitSplit, inheritForbidden, isSplitFile, normalizeSplit, renderSplit, validateSplit } from "./split.ts";
 import { globMatch } from "../glob.ts";
-import type { RiskClass } from "../strategy/types.ts";
+import type { RiskClass, Strategy } from "../strategy/types.ts";
 import { createContacts } from "./contacts.ts";
 import type { OverseerPort } from "./merge.ts";
 import { settingsPolicy } from "./policyfile.ts";
@@ -70,10 +70,14 @@ async function splitNode(d: SplitDeps, id: string | undefined, p: Record<string,
 /** S49: the class of a split for its review point and reviewer: its packages' files by the settings' policy (no diff exists yet;
  *  never inert: no configured check is read here, as for the size hints). */
 function splitClass(d: SplitDeps, plan: SplitPlan): Exclude<RiskClass, "inert"> {
-  const s = d.settings, plansDir = s.plans.dir, files = [...new Set(plan.children.flatMap((c) => c.files))].map((path) => ({ path, added: 0, deleted: 0 }));
-  const c = d.nodes.strategy.classify(files, settingsPolicy(s), { glob: globMatch, plansDir, isSplit: (x) => isSplitFile(plansDir, x),
-    policyFile: s.localFirst.policyFile, inertChecked: false });
-  return c.cls === "inert" ? "standard" : c.cls;
+  const c = policyClass(d.settings, d.nodes.strategy, [...new Set(plan.children.flatMap((c) => c.files))].map((path) => ({ path, added: 0, deleted: 0 })));
+  return c === "inert" ? "standard" : c;
+}
+/** The class of `files` by the settings' policy (no policy file is read, no configured check: never inert-checked); S49, CON-6. */
+export function policyClass(s: RouterSettings, strategy: Pick<Strategy, "classify">, files: Stat): RiskClass {
+  const plansDir = s.plans.dir;
+  return strategy.classify(files, settingsPolicy(s), { glob: globMatch, plansDir, isSplit: (x) => isSplitFile(plansDir, x),
+    policyFile: s.localFirst.policyFile, inertChecked: false }).cls;
 }
 async function splitNow(d: SplitDeps, n: Node | undefined, p: Record<string, unknown>): Promise<Result<Splitting>> {
   const plan = { summary: p.summary, children: p.children };

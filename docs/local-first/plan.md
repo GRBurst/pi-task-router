@@ -285,7 +285,7 @@ factors with `enabled` by settings.
 | `lf-contacts` / `-shell` | the counter not persisted | CON-2 after resume | [x] |
 | `lf-ladder` | split offered after a child merged | TREE-10 | [x] |
 | `lf-breakers` | diff-apply counts non-consecutive failures | CON-5 | [x] |
-| `lf-corrective` | the payload carries the full transcript | CON-6 (payload shape) | [ ] |
+| `lf-corrective` | the payload carries the full transcript | CON-6 (payload shape) | [x] |
 | `lf-ladder-shell` | steer spawned with E11 ≠ steer | CON-10 | [ ] |
 | `lf-spotcheck` | the spot verdict gates the merge | CON-8 | [ ] |
 | `lf-batching` | an elevated leaf batched | CON-9 | [ ] |
@@ -1373,9 +1373,13 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - RED: a medium child trips → a fresh child on the same package at `xhigh` (placement's `thinkingLevel`); an xhigh child trips → next step `split`.
 - As built: a node starts at `effort: "xhigh"` (was `medium`, which no child ran at: the policy placed every package child at xhigh, E12 off), so today's nodes skip the retry; LF12.T1 sets it from `child(arms)`. The placement's `effort` is the node's and the policy runs it; the tree op `ladder` with `retry-xhigh` sets the node's effort to xhigh, so the fresh child (`retryStep`: `respawn` with "do it again at full effort") runs at xhigh. The test makes a medium node by restoring the tree with its `add` op at medium.
 
-#### LF8.T10 Corrective contact (CON-6) `[ ] todo`
+#### LF8.T10 Corrective contact (CON-6) `[x] done`
 - Files: `core/local/corrective.ts` (new), `core/local/overseer.ts` (`ROLES` += `corrective`; ticket with `submit_correction`); test `lf-corrective` (new).
 - RED: payload = goal, check, the last failures (≤ 4 kB), the focal diff (≤ 8 kB); member Sonnet (standard) / Opus (elevated); `submit_correction` → a revised card, a fresh local child spawned with it.
+- As built: `correctiveStep(ports)` is the ladder's `corrective` action: one overseer run, role `corrective` (now a `RunRole` with its `PROMPT`), the reviewer chosen as the plan review's (`choice`: Sonnet, Opus for an elevated package; outside the Opus budget), `invalidEnds`, one counted contact (`kind: corrective`, `shape: bounded`, `round: 1`; `revise` with a card, else `timeout | invalid | error`), then `correctedChild` = `respawn` with the revised card (files, check, acceptance replace the last child's card's; the message names the root cause). A failed contact is the driver's `error` step: the ladder climbs on.
+- As built: the class is the settings' policy over the worktree's changed files against the node's base (`git.diffStat`), else over the contract's files (`policyClass`, shared with the split's review point); inert counts as standard.
+- As built: the payload's bounds are characters (4096, 8192): the failures keep their newest end (oldest first, joined by `---`), the diff its start (`git.diff` of the worktree against the node's base, 400 lines asked). The failures are those of the node's ladder entries this process saw (the driver keeps the last 8 per node and passes them to every action; not persisted).
+- As built (decision): `submit_correction`'s card is one package of the node's own: its slug, files inside the contract (TREE-14's scope check), the contract's check (the gate runs that one; changing it is the parent's amendment), S37's per-package rules; one resubmit.
 
 #### LF8.T11 Hand-off step `[ ] todo`
 - Files: `core/local/ladderdrive.ts`; test `lf-ladder-shell` "handoff".

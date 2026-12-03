@@ -14,9 +14,9 @@ import { approve, inconsistent, VERDICT_SCHEMA, validateVerdict, type Verdict } 
 /** The overseer roles; token-meter's contract keeps a copy (`ROLES`), compared by the log-contract check. */
 export const ROLES = ["merge", "plan-author", "delta", "plan-review", "steer", "spot", "fit", "corrective", "integration"] as const;
 export type Role = (typeof ROLES)[number];
-/** The roles a ticket runs with a prompt here; `spot`, `fit`, `corrective` and `integration` (LF6.T7) are logged roles of
- *  later local-first stages, which add their prompts. */
-export type RunRole = Exclude<Role, "spot" | "fit" | "corrective" | "integration">;
+/** The roles a ticket runs with a prompt here; `spot`, `fit` and `integration` (LF6.T7) are logged roles of later local-first
+ *  stages, which add their prompts (`corrective`: LF8.T10). */
+export type RunRole = Exclude<Role, "spot" | "fit" | "integration">;
 export type TicketRole = Role | "fixer";
 export type Ticket = { role: TicketRole; reviewId: string; member: string; model: string; effort: ThinkingLevel; cwd: string;
   tools?: string[]; childTools: ChildTool[]; toolGuard?: Guard; briefAppend?: string;
@@ -72,7 +72,7 @@ export const ticketPolicy = (t: Ticket): PolicyResult => ({
 // ── Running an overseer (plan S20, design §3.2.2) ──
 /** `resubmits`: the attempt's resubmits for invalid input, if not `overseer.resubmits` (`submit_plan`: `plans.rounds`, L7).
  *  `check` gets the attempt's number (1, the fallback 2): a spec that counts submissions counts them per attempt (review L7 F3). */
-export type SubmitSpec<T> = { name: "submit_verdict" | "submit_plan" | "submit_plan_review"; description: string; parameters: Schema; resubmits?: number;
+export type SubmitSpec<T> = { name: "submit_verdict" | "submit_plan" | "submit_plan_review" | "submit_correction"; description: string; parameters: Schema; resubmits?: number;
   check(input: unknown, attempt?: number): Promise<{ ok: true; value: T } | { ok: false; reasons: string[] }>;
   /** The review line's outcome of a submitted value that is no `Verdict` (CON-12: an amendment is `revise`); absent: `approve`. */
   outcome?(value: T): "approve" | "revise" };
@@ -131,6 +131,10 @@ export const PROMPT: Record<RunRole, string> = {
   delta: `${AUDITOR}\nReview the plan amendment below against its trigger and evidence. A finding is blocking when the amendment must not be applied as proposed.\n${start("submit_verdict")}`,
   "plan-review": `${AUDITOR}\nReview the whole plan below with the amendment applied. A finding is blocking when work must not continue on this plan.\n${start("submit_verdict")}`,
   steer: `${AUDITOR}\nA local model is stuck; the call records below show how. Name the cause and what to do next. Mark a finding blocking only when the current approach cannot work.\n${start("submit_verdict")}`,
+  corrective: `A local model could not finish one package of a task tree: its children failed the check or tripped a breaker, and
+a split did not help. Read the goal, the check, the failures and the focal diff below (and the worktree's files by their absolute paths),
+name the root cause, and write a revised card for a fresh local child: the package's own slug, files inside its contract, the contract's
+check, and a goal and an estimate a small model can do. Write no code. You cannot edit files or run commands.\n${start("submit_correction")}`,
   "plan-author": `You are the planner. Write the plan skeleton for the request below and submit it with submit_plan.
 Each task is small: few files, and one check command that fails before the task and passes after it. Write no code.\n${start("submit_plan")}`,
 };
