@@ -1717,8 +1717,11 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   gate composition, unreachable while PRO-9 answers first).
 - GREEN: drop the experimental requirement; `experimental` keeps only its API-2 preview meaning.
 
-#### LF12.T9 Docs `[ ] todo`
+#### LF12.T9 Docs `[x] done`
 - Files: `docs/task-router.md` (thinking arms, the budget field, context values). Then LF15 and release R3.
+- As built: `docs/task-router.md` "Thinking and context (local-first)" (the arms, the budget in the request and its verification, the context
+  values and the three hints); `docs/outcome-log.md` lists the `hint` trips `context-fold` and `uncached` (T7, T8). LF12.T10 (the gate) waits for
+  LF8, LF11 (owner's order).
 
 ### LF13 — Lean children (design §5.7, E18 mechanism; gap 28)
 

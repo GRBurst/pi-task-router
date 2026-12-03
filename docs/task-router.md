@@ -345,6 +345,58 @@ pause or error of a child holder hands the stream over at once.
   long, and whether it was granted, aborted or timed out); see
   `docs/outcome-log.md`.
 
+### Thinking and context (local-first)
+
+A local-first main runs at `xhigh`, set once with its start model and never
+changed afterwards. A package child's thinking level and its thinking budget
+are the router's own levers (local-first spec LOC-2, LOC-3, LOC-5); the
+default members table is unchanged (`qwen-local` offers `xhigh` only: the
+placement sets the child's level itself).
+
+- *Thinking arms.* Factor E12 (`xhigh`, `medium`, unit: a package child's
+  node) sets the effort of the node's child: `start_branch` writes it into the
+  node, and the placement runs it. E13 (`unbounded`, `16k`, `32k`) is the
+  thinking budget of a `medium` child, in tokens (16k = 16384); an `xhigh`
+  child has none. Both ship disabled and open from release 0.5.0; see
+  "Experiments".
+- *The budget in the request.* A `medium` child's every request to a local
+  model carries the model's budget field set to its E13 budget, after the
+  request has waited for the local stream (a request whose wait ended without
+  the stream goes out as it came). The field is the model's
+  `compat.thinkingTokenBudgetField` in pi's model registry
+  (`thinking_budget_tokens` for llama.cpp; the default when the model names
+  none). `unbounded` sends no field. A hooked child that a failover moved to
+  the cloud gets none.
+- *Verified build only.* The field goes out only to a server that reads it:
+  llama-server build b10964 or later whose chat template has a thinking end
+  tag (`</think>`); older builds and specialised templates ignore it
+  silently. The router reads the build and the template from the member's
+  `/props`, once per session, through the `fetch` the package injects
+  (`servingFetch`; without one, as in a test, nothing is read). On a server it
+  cannot verify, a `medium` child runs without a budget and the router says so
+  once per session (`budget-unsupported`, a notice, not a log line).
+- *Context values.* `localFirst.context` holds the defaults: a package
+  child's soft hint `childSoftTokens` (65536), the main's `mainSoftTokens`
+  (98304), the main's fold point `mainFoldTokens` (204800) and the uncached
+  breaker `uncachedBreakerTokens` (65536). The factors E14c (`64k`, `32k`),
+  E14m (`96k`, `64k`), E14f (`200k`, `150k`) and E14b (`64k`, `32k`) replace
+  one each per session once enabled (`<n>k` = n × 1024 tokens); they open
+  from release 0.8.0.
+- *Hints.* All are messages or annotations, never blocks; the `hint` line
+  carries the trip (`docs/outcome-log.md`). A package child gets one
+  `context-soft` hint when its context passes the child value at one of its
+  turns (armed again below it). The main's `context-soft` hint comes at the
+  main value (not at `hints.contextSoftTokens`, which the legacy local mode
+  keeps) and names no fold. The main's `context-fold` hint comes at a package
+  boundary (a node merged) while its context is above the main value, and at
+  the fold point wherever it is: a fold rewrites the local prefix, which costs
+  minutes of prefill, so the router names only those points. The router folds
+  nothing itself and depends on no folding extension. When a local request of
+  the main reads `input + cacheWrite` at or above the breaker value (the
+  server's uncached prefill), the next tool result carries an `uncached`
+  hint; the main has no ladder. A package child's own uncached breaker
+  (`usage` event, ladder) comes with the breakers of contact budgets.
+
 ## Local mode
 
 The milestones L1–L7 below, then a reference (switch, settings, tools, session
