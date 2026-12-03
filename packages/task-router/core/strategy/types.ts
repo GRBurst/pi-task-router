@@ -43,10 +43,16 @@ export type BreakerLimits = Counters;
 export type Trip = "same-test" | "diff-apply" | "verify" | "turns" | "uncached";
 export type QuotaWindow = "5h" | "7d";
 export interface ActiveWait { provider: string; window: QuotaWindow; resetAt: string }
+/** D127: the one place that says which models a scoped reading binds (the seam's types file, so the rule and the gate's quota line read the
+ *  same): `model` (`provider/id`) belongs to `family` (`opus`) when its id names it, in any case; the provider's name never does. */
+export const inFamily = (model: string, family: string): boolean => model.slice(model.indexOf("/") + 1).toLowerCase().includes(family.toLowerCase());
 /** `util`: the latest reading per unified window, only while its `resetAt > now` (S43: a reading leaves the view at its reset).
- *  `scoped` (D127): the same for a model family's own weekly window (`opus`), which binds that model alone. */
+ *  `scoped` (D127): the same for a model family's own weekly window (`opus`), which binds the models of that family alone. */
 export interface QuotaView { active: ActiveWait[]; util: ReadonlyMap<QuotaWindow, number>; scoped: ReadonlyMap<string, number>; cloudInFlight: number; quotaWait: boolean }
-export interface ContactAsk { kind: ContactKind; open: boolean; cls: RiskClass; t2: boolean }
+/** `models` (D127, a review's ask): the models it may run on, the reviewer's own first, then each tier below it in the order a downgrade
+ *  steps (`provider/id`); a scoped reading binds the reviewers of its family alone, and a downgrade lands on the first tier it does not
+ *  bind. Absent or empty: no scoped reading applies. */
+export interface ContactAsk { kind: ContactKind; open: boolean; cls: RiskClass; t2: boolean; models?: readonly string[] }
 export type QuotaDecision = "go" | "queue" | "deny" | "wait" | "downgrade";
 
 export interface Strategy {

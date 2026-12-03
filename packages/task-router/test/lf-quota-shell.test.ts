@@ -8,6 +8,7 @@ import type { PolicyResult } from "../core/api.ts";
 import { parseSettings } from "../core/settings.ts";
 import { verdictSubmit } from "../core/local/overseer.ts";
 import { createContactGate } from "../core/local/contacts.ts";
+import { createQuotaRule } from "../core/strategy/quota-rule.ts";
 import { accepted, card, harness, provideSkills } from "./harness.ts";
 import { LF, treeRig } from "./tree-rig.ts";
 import type { QuotaWindow } from "../core/strategy/types.ts";
@@ -212,7 +213,7 @@ test("Q-2 absent or version 2: one notice per process (two sessions, one notice)
       assert.equal(notes[0]!.length, 1, JSON.stringify(notes));
       assert.ok(notes[0]![0]!.startsWith("task-router: quota-wait"), notes[0]![0]);
       assert.ok(notes[0]![0]!.includes("the quota fallback is on"), notes[0]![0]);
-      assert.ok(notes[0]![0]!.includes("an exhausted window makes a review wait, except one model's weekly window, where a standard review drops a tier"), notes[0]![0]);
+      assert.ok(notes[0]![0]!.includes("an exhausted window makes a review wait, except one model's weekly window, which drops a standard review of that model a tier"), notes[0]![0]);
       assert.deepEqual(notes[1], [], "the second session: no notice");
       if (present) assert.deepEqual([present.calls(), present.fns.size], [0, 0], "a version-2 registry is not read");
     } finally { reset(); }
@@ -271,8 +272,8 @@ test("Q-3 a waiting child: a turn-budget overrun trips nothing, the ladder waits
 const OPUS_CHOICE = { reviewer: "opus", binding: true, fresh: true, orthogonal: false } as const;
 const VERDICT = { verdict: "APPROVE", summary: "fine", findings: [] };
 function reviews(s: ReturnType<typeof session>) {
-  const run = (cls: "standard" | "elevated") => s.h.router.overseer.run({ role: "merge", input: "review this", cwd: "/work", submit: verdictSubmit(),
-    choice: OPUS_CHOICE, line: { class: cls, reviewer: "opus" }, arms: ["E3=opus"], retryTransient: true });
+  const run = (cls: "standard" | "elevated", reviewer: "opus" | "sonnet" = "opus") => s.h.router.overseer.run({ role: "merge", input: "review this", cwd: "/work",
+    submit: verdictSubmit(), choice: { ...OPUS_CHOICE, reviewer }, line: { class: cls, reviewer }, arms: ["E3=opus"], retryTransient: true });
   const spawns = () => s.h.a.apiSpawns.filter((x) => x.args.name.startsWith("ovs-"));
   const submit = (i: number) => void (spawns()[i]!.policy as Placed).childTools![0]!.execute(VERDICT as never);
   const lines = () => s.h.lines().filter((l) => l.event === "review").map((l) => [l.taskId, l.member, l.reviewer, l.outcome, l.arms]);
@@ -364,6 +365,65 @@ test("Q-4 D127 a model-scoped exhaustion: a standard review on Sonnet, its E3 ar
   assert.deepEqual(s.quota().filter((l) => l.kind === "fallback").at(-1), { event: "quota", taskId: r.lines()[1]![0], sessionId: "s-x", provider: "anthropic",
     window: "7d", source: "headers", kind: "fallback", utilization: 1, outcome: "wait" });
   assert.deepEqual([...s.h.router.quota.view("anthropic").scoped], [], "the reading left the view at its reset");
+});
+
+// D127 (the main's refinement): a scoped reading binds the reviewers of its own family: an opus reading drops an opus reviewer, a sonnet or
+// haiku reviewer goes with no line; a downgraded tier that is itself exhausted steps further, or waits when none is left.
+test("Q-4 D127 a scoped reading applies to its own family's reviewers alone", async () => {
+  const MODEL = (r: ReturnType<typeof reviews>, i: number) => (r.spawns()[i]!.policy as Placed).model;
+  reset();
+  // a sonnet reading, an opus reviewer: no line, runs on Opus
+  const a = session(XP, 3), ra = reviews(a);
+  a.main(claim("sonnet"));
+  a.h.hooks.onSleep = () => { if (ra.spawns().length === 1) ra.submit(0); };
+  assert.equal((await ra.run("standard")).ok, true);
+  assert.deepEqual([MODEL(ra, 0), a.quota()], ["anthropic/claude-opus-5-5", []], "an opus reviewer under a sonnet reading");
+  // an opus reading, a sonnet reviewer: no line, runs on Sonnet; a sonnet reading drops it to Haiku
+  const b = session(XP, 3), rb = reviews(b);
+  b.main(claim("opus"));
+  b.h.hooks.onSleep = () => { if (rb.spawns().length === 1) rb.submit(0); };
+  assert.equal((await rb.run("standard", "sonnet")).ok, true);
+  assert.deepEqual([MODEL(rb, 0), b.quota()], ["anthropic/claude-sonnet-5-5", []], "a sonnet reviewer under an opus reading");
+  const c = session(XP, 3), rc = reviews(c);
+  c.main(claim("sonnet"));
+  c.h.hooks.onSleep = () => { if (rc.spawns().length === 1) rc.submit(0); };
+  const oc = await rc.run("standard", "sonnet");
+  assert.deepEqual([oc.ok && oc.member, MODEL(rc, 0), c.quota().map((l) => [l.outcome, l.window, l.utilization])], ["haiku", "anthropic/claude-haiku-5-5", [["downgrade", "7d", 1]]]);
+  // opus and sonnet exhausted: an opus reviewer steps down to Haiku, its line names haiku and keeps the arm
+  const d = session(XP, 3), rd = reviews(d);
+  d.main(claim("opus"));
+  d.main(claim("sonnet"));
+  d.h.hooks.onSleep = () => { if (rd.spawns().length === 1) rd.submit(0); };
+  const od = await rd.run("standard");
+  assert.deepEqual([od.ok && od.member, MODEL(rd, 0), rd.lines()[0]!.slice(1, 4)], ["haiku", "anthropic/claude-haiku-5-5", ["haiku", "haiku", "approve"]]);
+  assert.deepEqual(d.quota().map((l) => [l.outcome, l.window]), [["downgrade", "7d"]], "one line for the one contact");
+  // every tier exhausted: the standard review waits for the reset, then runs on its own reviewer
+  const e = session(XP, 3), re = reviews(e);
+  for (const f of ["opus", "sonnet", "haiku"]) e.main(claim(f));
+  const t0 = e.h.clock.t;
+  e.h.hooks.onSleep = () => { if (re.spawns().length === 1) re.submit(0); };
+  assert.equal((await re.run("standard")).ok, true);
+  assert.deepEqual([MODEL(re, 0), e.h.clock.t - t0 >= 3_600_000, e.quota().map((l) => [l.outcome, l.window])], ["anthropic/claude-opus-5-5", true, [["wait", "7d"]]]);
+});
+
+// The gate asks the rule again for the tiers below: the first tier the rule lets go is the one the attempt runs on (`tier`).
+test("Q-4 D127 the gate names the tier to run on: the first below the reviewer that the rule lets go", async () => {
+  const rule = createQuotaRule({ maxCloud: 2, q5hOpenEnded: 0.8 });
+  const OP = "anthropic/claude-opus-5-5", SO = "anthropic/claude-sonnet-5-5", HA = "anthropic/claude-haiku-5-5";
+  const enter = async (scoped: [string, number][], models: string[], cls: "standard" | "elevated" = "standard") => {
+    const told: { window?: string; utilization?: number; outcome: string }[] = [], m = new Map(scoped);
+    const g = createContactGate({ on: () => true, view: () => ({ active: [], util: new Map(), scoped: m, cloudInFlight: 0, quotaWait: false }), rule,
+      sleep: async () => void m.clear(), log: (i) => void told.push(i) });
+    const adm = await g.enter({ name: "rv", provider: "anthropic", ask: { kind: "review", open: false, cls, t2: false, models }, hold: false, canDrop: models.length > 1 });
+    return { decision: adm.decision, tier: (adm as { tier?: number }).tier, told: told.map(({ window, utilization, outcome }) => [window, utilization, outcome]) };
+  };
+  assert.deepEqual(await enter([["opus", 1]], [OP, SO, HA]), { decision: "downgrade", tier: 1, told: [["7d", 1, "downgrade"]] });
+  assert.deepEqual(await enter([["opus", 1.4], ["sonnet", 1]], [OP, SO, HA]), { decision: "downgrade", tier: 2, told: [["7d", 1.4, "downgrade"]] }, "the reviewer's own reading names the line");
+  assert.deepEqual(await enter([["sonnet", 1]], [SO, HA]), { decision: "downgrade", tier: 1, told: [["7d", 1, "downgrade"]] });
+  assert.deepEqual(await enter([["sonnet", 1]], [OP, SO, HA]), { decision: "go", tier: undefined, told: [] }, "another family's reading");
+  // every tier exhausted: a wait (re-checked each 60 s; here the reading leaves at the first), then go on the reviewer itself
+  assert.deepEqual(await enter([["opus", 1], ["sonnet", 1], ["haiku", 1]], [OP, SO, HA]), { decision: "go", tier: undefined, told: [["7d", 1, "wait"]] });
+  assert.deepEqual(await enter([["opus", 1.2]], [OP, SO, HA], "elevated"), { decision: "go", tier: undefined, told: [["7d", 1.2, "wait"]] });
 });
 
 // D127: the `quota` line names the reading that decided: a unified window first (a `wait`), the scoped one (a `downgrade`, or the `wait` of

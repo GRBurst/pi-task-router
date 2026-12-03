@@ -132,9 +132,13 @@ export type OverseerDeps = {
 /** Q-4 b (LF9.T7): a role's contact kind for the quota fallback (S43's reviews: a leaf's or an integration's, a plan's, a spot-check). */
 const CONTACT_KIND: Record<RunRole, ContactKind> = { merge: "review", delta: "plan-review", "plan-review": "plan-review", spot: "spot",
   corrective: "corrective", steer: "worker", "plan-author": "worker", integration: "integration", fit: "fit" };
-/** D123: a review a tier down by `localFirst.reviewers` (Opus → Sonnet → Haiku); none below Haiku or for another member. */
-const tierDown = (s: RouterSettings, member: string): Exclude<ReviewerName, "qwen" | "opus"> | undefined =>
-  member === s.localFirst.reviewers.opus ? "sonnet" : member === s.localFirst.reviewers.sonnet ? "haiku" : undefined;
+/** D123, D127: the tiers a review can drop to, by `localFirst.reviewers`, nearest first (Opus → Sonnet → Haiku); none below Haiku or for
+ *  another member; a tier whose member has no model ends the list. */
+const tiersBelow = (s: RouterSettings, member: string): Exclude<ReviewerName, "qwen" | "opus">[] => {
+  const names: Exclude<ReviewerName, "qwen" | "opus">[] = member === s.localFirst.reviewers.opus ? ["sonnet", "haiku"] : member === s.localFirst.reviewers.sonnet ? ["haiku"] : [];
+  const have = names.findIndex((n) => !s.models[s.localFirst.reviewers[n]]?.model);
+  return have < 0 ? names : names.slice(0, have);
+};
 /** The fixer's system prompt (Q18). */
 export const FIXER_PROMPT = "You fix a branch that a merge review rejected. Work only in the worktree you are given, change what the blocking findings name, commit there, and report to main. Nothing merges without a new review.";
 
@@ -400,10 +404,12 @@ export function createOverseer(d: OverseerDeps) {
         no: number, spent = false): Promise<Attempted> => {
         const reviewId = `rv-${d.hex(4)}`;
         // Q-4 b (LF9.T7, D123): the quota fallback on a cloud member: a queue for a slot, a wait for the reset, or a tier down
-        const m0 = d.settings.models[p0.member], down = tierDown(d.settings, p0.member), g0 = d.now();
+        const m0 = d.settings.models[p0.member], below = tiersBelow(d.settings, p0.member), g0 = d.now();
+        // D127: the models it may run on, its own first: a scoped reading binds the reviewers of its family, a downgrade steps past a tier exhausted itself
+        const models = [model0, ...below.map((n) => d.settings.models[d.settings.localFirst.reviewers[n]]!.model)];
         const adm = d.gate && m0 && m0.route !== "local" ? await d.gate.enter({ name: reviewId, provider: quotaProvider(m0.model), hold: true, signal: r.signal,
-          ask: { kind: CONTACT_KIND[r.role], open: false, cls: (r.line?.class ?? "standard") as RiskClass, t2: false },
-          canDrop: down !== undefined && !!d.settings.models[d.settings.localFirst.reviewers[down]]?.model }) : undefined;
+          ask: { kind: CONTACT_KIND[r.role], open: false, cls: (r.line?.class ?? "standard") as RiskClass, t2: false, models },
+          canDrop: below.length > 0 }) : undefined;
         try { // rv-lf9 nit: from the admission on, nothing can leak the slot
           if (adm?.decision === "aborted" || adm?.decision === "deny") {
             // rv-lf9 m5: an attempt the fallback held and an Esc (or a deny) ended has its review line, `error` as an aborted attempt's,
@@ -413,7 +419,7 @@ export function createOverseer(d: OverseerDeps) {
             return adm.decision === "aborted" ? { kind: "aborted", reviewId, member: p0.member, model: model0 }
               : { kind: "error", why: "the quota fallback denied the contact", reviewId, member: p0.member, model: model0 };
           }
-          const dropped = adm?.decision === "downgrade" ? down : undefined, lower = dropped && d.settings.localFirst.reviewers[dropped];
+          const dropped = adm?.decision === "downgrade" ? below[(adm.tier ?? 1) - 1] : undefined, lower = dropped && d.settings.localFirst.reviewers[dropped];
           const p = lower ? { ...p0, member: lower, effort: memberEffort(d.settings, lower) } : p0, model = lower ? d.settings.models[lower]!.model : model0;
           const steer = r.role === "steer" ? 1 : 0;
           const free = !!p.fallback || "chosen" in p || !capped(); // CON-11: a chosen reviewer and a local-first session are outside it

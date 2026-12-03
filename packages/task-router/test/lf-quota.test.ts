@@ -157,25 +157,52 @@ test("Q-4 S43's table", () => {
   assert.equal(rule(view({ q5h: 0.99 }), ask("review")), "go");
 });
 
-test("Q-4 D127 a model-scoped exhaustion: a standard review drops a tier, an elevated one waits; a unified one beside it waits", () => {
-  const w = { scoped: { opus: 1 } };
+// D127 (the main's refinement): a scoped reading binds the reviewers of its own family alone (the ask carries `models`: the reviewer's
+// model, then the tiers below it); a standard review drops to the first tier that is not exhausted itself, or waits when none is.
+const OPUS = "anthropic/claude-opus-5-5", SONNET = "anthropic/claude-sonnet-5-5", HAIKU = "anthropic/claude-haiku-5-5";
+const FULL = [OPUS, SONNET, HAIKU];
+const asked = (models: string[], cls: RiskClass = "standard", kind: ContactKind = "review"): ContactAsk => ask(kind, cls, { models } as Partial<ContactAsk>);
+const scopedView = (scoped: Record<string, number>, over: Parameters<typeof view>[0] = {}): QuotaView => view({ ...over, scoped });
+
+test("Q-4 D127 a model-scoped exhaustion binds that family's reviewers: a standard one drops a tier, an elevated one waits", () => {
   for (const kind of ["review", "integration", "plan-review", "spot"] as const) {
-    assert.equal(rule(view(w), ask(kind)), "downgrade", kind);
-    assert.equal(rule(view(w), ask(kind, "elevated")), "wait", kind);
+    assert.equal(rule(scopedView({ opus: 1 }), asked(FULL, "standard", kind)), "downgrade", kind);
+    assert.equal(rule(scopedView({ opus: 1 }), asked(FULL, "elevated", kind)), "wait", kind);
   }
-  // more than one family, above 1 as read
-  assert.equal(rule(view({ scoped: { opus: 1.3, sonnet: 0.2 } }), ask("review")), "downgrade");
+  // above 1 as read; more than one family
+  assert.equal(rule(scopedView({ opus: 1.3, sonnet: 0.2 }), asked(FULL)), "downgrade");
+  // another family's reading, or a reviewer of unknown model: go (no line)
+  for (const cls of ["standard", "elevated"] as const) {
+    assert.equal(rule(scopedView({ opus: 1 }), asked([SONNET, HAIKU], cls)), "go", `sonnet ${cls}`);
+    assert.equal(rule(scopedView({ opus: 1 }), asked([HAIKU], cls)), "go", `haiku ${cls}`);
+    assert.equal(rule(scopedView({ sonnet: 1 }), asked(FULL, cls)), "go", `opus reviewer, sonnet reading, ${cls}`);
+    assert.equal(rule(scopedView({ opus: 1 }), ask("review", cls)), "go", `no models, ${cls}`);
+    assert.equal(rule(scopedView({ opus: 1 }), asked([], cls)), "go", `empty models, ${cls}`);
+  }
+  // the family is the model id's (after the provider, any case), not the provider's name
+  assert.equal(rule(scopedView({ opus: 1 }), asked(["anthropic/Claude-OPUS-5-5"])), "wait", "no tier below: it waits");
+  assert.equal(rule(scopedView({ opus: 1 }), asked(["opus-proxy/claude-sonnet-5-5", HAIKU])), "go", "the provider's name is no family");
+  assert.equal(rule(scopedView({ opus: 1 }), asked(["llama/qwen3.8"])), "go");
   // below 1: go
-  assert.equal(rule(view({ scoped: { opus: 0.99 } }), ask("review")), "go");
-  assert.equal(rule(view({ scoped: { opus: 0.99 } }), ask("review", "elevated")), "go");
+  assert.equal(rule(scopedView({ opus: 0.99 }), asked(FULL)), "go");
+  assert.equal(rule(scopedView({ opus: 0.99 }), asked(FULL, "elevated")), "go");
+  // a downgraded tier that is itself exhausted: the next tier down, or a wait when none is left
+  assert.equal(rule(scopedView({ opus: 1, sonnet: 1 }), asked(FULL)), "downgrade", "haiku is free");
+  assert.equal(rule(scopedView({ opus: 1, sonnet: 1, haiku: 1 }), asked(FULL)), "wait", "every tier exhausted");
+  assert.equal(rule(scopedView({ opus: 1, sonnet: 1 }), asked([OPUS, SONNET])), "wait", "the only tier below is exhausted");
+  assert.equal(rule(scopedView({ opus: 1 }), asked([OPUS])), "wait", "no tier below");
+  assert.equal(rule(scopedView({ sonnet: 1 }), asked([SONNET, HAIKU])), "downgrade", "a sonnet reviewer drops to haiku");
+  assert.equal(rule(scopedView({ sonnet: 1, haiku: 1 }), asked([SONNET, HAIKU])), "wait");
+  assert.equal(rule(scopedView({ opus: 1, sonnet: 1 }), asked(FULL, "elevated")), "wait", "an elevated review never drops");
   // a unified window exhausted too: the lower tier lands on it, so wait (the unified reading decides)
-  for (const u of [{ q5h: 1 }, { q7d: 1 }]) assert.equal(rule(view({ ...w, ...u }), ask("review")), "wait", JSON.stringify(u));
+  for (const u of [{ q5h: 1 }, { q7d: 1 }]) assert.equal(rule(scopedView({ opus: 1 }, u), asked(FULL)), "wait", JSON.stringify(u));
+  assert.equal(rule(scopedView({ opus: 1 }, { q5h: 1 }), asked([SONNET, HAIKU])), "wait", "a unified window binds every reviewer");
   // not a review: go (D113); the 5h rule for open-ended contacts is the unified window's
-  for (const a of [ask("corrective"), ask("fit"), ask("handoff")]) assert.equal(rule(view(w), a), "go", JSON.stringify(a));
-  assert.equal(rule(view({ ...w, q5h: 0.9 }), ask("handoff")), "deny");
+  for (const k of ["corrective", "fit", "handoff"] as const) assert.equal(rule(scopedView({ opus: 1 }), asked(FULL, "standard", k)), "go", k);
+  assert.equal(rule(scopedView({ opus: 1 }, { q5h: 0.9 }), asked(FULL, "standard", "handoff")), "deny");
   // quota-wait present, or the queue full: as before
-  assert.equal(rule({ ...view(w), quotaWait: true }, ask("review")), "go");
-  assert.equal(rule(view({ ...w, inFlight: 2 }), ask("review")), "queue");
+  assert.equal(rule({ ...scopedView({ opus: 1 }), quotaWait: true }, asked(FULL)), "go");
+  assert.equal(rule(scopedView({ opus: 1 }, { inFlight: 2 }), asked(FULL)), "queue");
 });
 
 test("Q-4 exhausted, non-review ask → go (S43 literal)", () => {

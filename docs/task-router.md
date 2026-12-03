@@ -547,13 +547,15 @@ REV-9; design `docs/local-first/design.md` §5.6).
     every review waits until the reading resets (re-checked every 60 s),
     the standard one too: Anthropic's 5h window is unified across models,
     so a lower tier would land on the same window (D127);
-  - only a model-scoped window exhausted (one model's weekly limit): an
-    elevated review waits the same way; a standard review drops one
-    reviewer tier of `localFirst.reviewers` (Opus → Sonnet → Haiku). Its
-    `review` line names the reviewer that ran and keeps the review's E3
-    arm; its `quota` line has `window: "7d"`. The rule does not look at the
-    reviewer's own model: any standard review drops, whichever family
-    the reading names;
+  - a model-scoped window exhausted (one model's weekly limit) binds the
+    reviewers of that family alone (the model's id names it: an `opus`
+    reading binds an Opus reviewer; a Sonnet or Haiku reviewer goes, no
+    line). An elevated review of that family waits the same way; a standard
+    one drops to the first tier of `localFirst.reviewers` below it (Opus →
+    Sonnet → Haiku) that is not exhausted itself, or waits when none is
+    left. Its `review` line names the reviewer that ran and keeps the
+    review's E3 arm; its `quota` line has `window: "7d"` and the
+    utilization of its own family's reading;
   - the 5h window at `q5hOpenEnded` or above: no open-ended contact. The
     ladder's hand-off is the one: it is refused (unless its node's card
     claims a `t2` trigger), its step cannot run and the ladder stops the

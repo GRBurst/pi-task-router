@@ -3,7 +3,7 @@
 // node through one tree op `contact` (a `task-router/tree` entry: the count survives a resume, S36) and written as one `contact`
 // line. The counter is a view over the tree store and the log: it holds no state of its own.
 import type { ContactInput, QuotaOutcome } from "../outcome.ts";
-import type { ContactAsk, ContactKind, QuotaDecision, QuotaView, QuotaWindow } from "../strategy/types.ts";
+import { inFamily, type ContactAsk, type ContactKind, type QuotaDecision, type QuotaView, type QuotaWindow } from "../strategy/types.ts";
 import type { TreeStore } from "./treestore.ts";
 
 /** A contact as its caller knows it; the log adds the time and the main session's id. `commit`: the commit a review contact
@@ -37,8 +37,8 @@ export type GatePorts = {
   on(): boolean; view(provider: string): QuotaView; rule(q: QuotaView, ask: ContactAsk): QuotaDecision; sleep(ms: number): Promise<void>;
   log(i: { name: string; provider: string; outcome: QuotaOutcome; window?: QuotaWindow; utilization?: number }): void;
 };
-/** How a contact may start: `go`, `downgrade` (a tier down), `deny`, `aborted` (Esc while it waited); `leave` at its end. */
-export type Admission = { decision: "go" | "downgrade" | "deny" | "aborted"; leave(): void };
+/** How a contact may start: `go`, `downgrade` (`tier` tiers down, ≥ 1: D127), `deny`, `aborted` (Esc while it waited); `leave` at its end. */
+export type Admission = { decision: "go" | "downgrade" | "deny" | "aborted"; tier?: number; leave(): void };
 /** `name`: the contact's line id (a review attempt's review id, a hand-off's name); `hold`: it counts in flight until `leave`
  *  (D124: a hand-off does not, its life is open-ended); `canDrop`: a tier below exists (else a `downgrade` is a `go`, no line). */
 export type GateAsk = { name: string; provider: string; ask: ContactAsk; hold: boolean; canDrop: boolean; signal?: AbortSignal };
@@ -47,12 +47,13 @@ export type ContactGate = { enter(x: GateAsk): Promise<Admission>; inFlight(): n
 export const QUOTA_RECHECK_MS = 60_000;
 
 /** The reading that decided (D123, D127): the 5h window for `deny`; for `wait` and `downgrade` the exhausted unified window, else the
- *  exhausted scoped one (a `downgrade` only ever follows a scoped reading alone) as window 7d; none for `queue`. */
-const deciding = (o: QuotaOutcome, q: QuotaView): { window?: QuotaWindow; utilization?: number } => {
+ *  exhausted scoped one of the reviewer's own family (the first exhausted one when the ask names no model) as window 7d; none for `queue`. */
+const deciding = (o: QuotaOutcome, q: QuotaView, ask: ContactAsk): { window?: QuotaWindow; utilization?: number } => {
   if (o === "queue") return {};
-  const gone = (m: ReadonlyMap<unknown, number>): number | undefined => [...m.values()].find((u) => u >= 1);
+  const own = ask.models?.[0];
+  const gone = [...q.scoped].find(([family, u]) => u >= 1 && (own === undefined || inFamily(own, family)))?.[1];
   const at: [QuotaWindow, number | undefined] | undefined = o === "deny" ? ["5h", q.util.get("5h")]
-    : [...q.util].find(([, u]) => u >= 1) ?? ["7d", gone(q.scoped)];
+    : [...q.util].find(([, u]) => u >= 1) ?? ["7d", gone];
   return at?.[1] === undefined ? {} : { window: at[0], utilization: at[1] };
 };
 /** `p`, or the abort of `signal`, whichever comes first. */
@@ -64,6 +65,7 @@ const until = (p: Promise<unknown>, signal?: AbortSignal): Promise<unknown> => {
 };
 const NOTHING = (): void => undefined;
 
+
 /** S43 at a cloud contact's start: `queue` waits in one ordered queue (first come first served, rv-lf9 M3), `wait` re-checks every
  *  `QUOTA_RECHECK_MS`, `deny` and `downgrade` return; one `quota` line per contact and outcome the rule does not let go. Off: `go`.
  *  The rule sees the waiters ahead of a contact as in flight (an arrival queues behind them); a freed slot wakes the queue's head
@@ -71,13 +73,21 @@ const NOTHING = (): void => undefined;
 export function createContactGate(p: GatePorts): ContactGate {
   let inFlight = 0;
   const queue: { wake(): void }[] = [];
+  /** D127: how many tiers a `downgrade` steps: the first tier below the reviewer that the rule lets go (one that is exhausted itself
+   *  makes the rule downgrade again, from there). The rule saw a lower tier it does not bind, so the probe ends. */
+  const stepsDown = (q: QuotaView, ask: ContactAsk): number => {
+    const models = ask.models ?? [];
+    let n = 1;
+    while (n < models.length - 1 && p.rule(q, { ...ask, models: models.slice(n) }) !== "go") n++;
+    return n;
+  };
   const head = (): void => queue[0]?.wake();
   return {
     inFlight: () => inFlight,
     async enter(x) {
       const told = new Set<QuotaOutcome>();
       const tell = (o: QuotaOutcome, q: QuotaView): void => {
-        if (!told.has(o)) { told.add(o); p.log({ name: x.name, provider: x.provider, outcome: o, ...deciding(o, q) }); }
+        if (!told.has(o)) { told.add(o); p.log({ name: x.name, provider: x.provider, outcome: o, ...deciding(o, q, x.ask) }); }
       };
       const me = { wake: NOTHING };
       const out = (): void => { const i = queue.indexOf(me); if (i >= 0) { queue.splice(i, 1); if (i === 0) head(); } };
@@ -98,10 +108,11 @@ export function createContactGate(p: GatePorts): ContactGate {
         if (d === "deny") { tell(d, q); return { decision: d, leave: NOTHING }; }
         if (d === "downgrade" && !x.canDrop) d = "go";
         if (d === "downgrade") tell(d, q);
-        if (!x.hold) return { decision: d, leave: NOTHING };
+        const tier = d === "downgrade" ? stepsDown(q, x.ask) : undefined;
+        if (!x.hold) return { decision: d, ...(tier !== undefined && { tier }), leave: NOTHING };
         inFlight += 1;
         let left = false;
-        return { decision: d, leave: () => { if (!left) { left = true; inFlight -= 1; head(); } } };
+        return { decision: d, ...(tier !== undefined && { tier }), leave: () => { if (!left) { left = true; inFlight -= 1; head(); } } };
       }
     },
   };

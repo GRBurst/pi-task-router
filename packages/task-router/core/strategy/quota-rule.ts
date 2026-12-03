@@ -2,9 +2,10 @@
 // goes: quota-wait holds a request at an exhausted window itself). In order: `maxCloud` cloud contacts in flight → queue; the 5h
 // window at `q5hOpenEnded` or above → no open-ended contact (deny), except an elevated review and a `t2` card; a unified window
 // exhausted (utilization ≥ 1; the 5h window, or the unscoped 7d) → every review waits (D127: a lower tier would land on the same
-// window); only a model-scoped window exhausted (one model's weekly limit) lets a standard review drop a tier (Opus → Sonnet) while an
-// elevated one waits; else go. The limits are `localFirst.quotaFallback`, given by the composition (D60). Pure: no I/O.
-import type { ContactAsk, ContactKind, QuotaDecision, QuotaView } from "./types.ts";
+// window); a model-scoped window exhausted (one model's weekly limit) binds the reviewers of that family alone (`ask.models[0]`): a
+// standard review drops to the first tier below it that is not exhausted itself, or waits when none is, an elevated one waits; any other
+// reviewer goes; else go. The limits are `localFirst.quotaFallback`, given by the composition (D60). Pure: no I/O.
+import { inFamily, type ContactAsk, type ContactKind, type QuotaDecision, type QuotaView } from "./types.ts";
 
 export interface QuotaLimits { maxCloud: number; q5hOpenEnded: number }
 
@@ -16,8 +17,9 @@ export const createQuotaRule = (l: QuotaLimits) => (q: QuotaView, ask: ContactAs
   if (q.cloudInFlight >= l.maxCloud) return "queue";
   const review = REVIEWS.has(ask.kind), elevatedReview = review && ask.cls === "elevated";
   if ((q.util.get("5h") ?? 0) >= l.q5hOpenEnded && ask.open && !(elevatedReview || ask.t2)) return "deny";
-  const gone = (m: ReadonlyMap<unknown, number>): boolean => [...m.values()].some((u) => u >= 1);
-  const unified = gone(q.util), scoped = gone(q.scoped);
-  if (review && (unified || scoped)) return unified || elevatedReview ? "wait" : "downgrade";
-  return "go";
+  /** A scoped reading at 1 or more binds `model`. */
+  const bound = (model: string): boolean => [...q.scoped].some(([family, u]) => u >= 1 && inFamily(model, family));
+  const unified = [...q.util.values()].some((u) => u >= 1), tiers = ask.models ?? [];
+  if (!review || !(unified || (tiers.length > 0 && bound(tiers[0]!)))) return "go";
+  return unified || elevatedReview || tiers.slice(1).every(bound) ? "wait" : "downgrade";
 };

@@ -80,7 +80,7 @@ export const registryV1 = (x: unknown): QuotaWaitRegistryV1 | undefined => {
 export const quotaWaitNotice = (found: unknown, l: { maxCloud: number; q5hOpenEnded: number }): string => {
   const why = found === undefined ? "quota-wait is not installed or off" : `quota-wait's registry has version ${String((found as { version?: unknown }).version)}, the router reads 1`;
   return `task-router: ${why}; the quota fallback is on (at most ${l.maxCloud} cloud contacts at a time, no open-ended contact at q5h `
-    + `${Math.round(l.q5hOpenEnded * 100)} % or more, an exhausted window makes a review wait, except one model's weekly window, where a standard review drops a tier)`;
+    + `${Math.round(l.q5hOpenEnded * 100)} % or more, an exhausted window makes a review wait, except one model's weekly window, which drops a standard review of that model a tier)`;
 };
 const isWindow = (x: unknown): x is QuotaWindow => x === "5h" || x === "7d";
 
