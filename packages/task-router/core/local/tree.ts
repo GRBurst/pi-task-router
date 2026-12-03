@@ -27,13 +27,17 @@ export interface Node {
   mqfix?: true;
   /** TREE-9 (LF11.T9, D126): the slug of the fix package its fit check's miss added (op `fit`); started, a node of kind `fix`. */
   fitFix?: string;
+  /** rv-lf11 M4 (D120): the router's rebases of its branch (MQ-1 b), in order: its base before, its HEAD before (`from`) and after
+   *  (`to`). The history before each rebase still holds the batch ranges reviewed on it. */
+  rebases?: Rebase[];
 }
+export type Rebase = { base: string; from: string; to: string };
 export type TreeOp =
   | { op: "add"; node: Node } | { op: "state"; node: string; state: NodeState }
   | { op: "split"; node: string; plan: SplitPlan; review?: true; amend?: true } | { op: "contact"; node: string; kind: ContactKind; commit?: string }
   | { op: "ladder"; node: string; step: LadderStep } | { op: "fit"; node: string; child: SplitChild }
   | { op: "batch"; node: string; leaf: BatchLeaf; cap: number } | { op: "batch-review"; node: string; head: string; outcome: "approve" | "revise" }
-  | { op: "mqfix"; node: string };
+  | { op: "mqfix"; node: string } | { op: "rebase"; node: string; from: string; to: string; onto: string };
 export type Tree = { readonly nodes: Readonly<Record<string, Node>> };
 export const EMPTY_TREE: Tree = { nodes: {} };
 
@@ -100,6 +104,8 @@ export function step(t: Tree, o: TreeOp): { tree: Tree; problem?: string } {
     }
     // MQ-3 (LF11.T6): the node's one bounded fix is used
     case "mqfix": return { tree: put(t, { ...n, mqfix: true }) };
+    // rv-lf11 M4: the merge queue rebased the node's branch from `from` to `to` (onto its target's tip `onto`)
+    case "rebase": return { tree: put(t, { ...n, rebases: [...(n.rebases ?? []), { base: n.base, from: o.from, to: o.to }] }) };
     default: { const _: never = o; return keep(`tree: unknown op ${JSON.stringify(_)}`); }
   }
 }

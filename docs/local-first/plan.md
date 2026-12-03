@@ -1881,6 +1881,14 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 - M5 (a test only): `lf-integration` "contact: CON-9 (D120) on a rebased root: …": main moves after the batches, the root is
   rebased by its merge and its split file leaves in its own commit; the body still omits the batch-only file. Green on arrival
   (it pins T8b's behaviour); planted violation: `batchOnly` up to the rebased `commit` instead of the pre-rebase `tip` → red.
+- M4 (choice: recorded rebases, not patch-ids): each router rebase of a node appends the tree op `rebase` {node, from: its HEAD
+  before, to: after, onto: the target's tip}; `Node.rebases` = [{base (its base then), from, to}] (replayed on resume).
+  `batchOnly` reads the node's eras (`erasOf`: first base..first `from`, each `to`..next `from`, last `to`..the commit under
+  review) and runs T8b's segment rule in each; covered and other files are unions over the eras. A rebase's replayed commits
+  begin the next era, so they are not read twice. A rebase outside the router (the MQ-3 fix child resolving a conflict) is not
+  recorded: its batches lie on no era and cover nothing (more review, the safe direction). Test `lf-integration` "contact:
+  CON-9 (D120) after an earlier request's rebase: …" (a red root check after the first request's rebase, the integration in the
+  second).
 
 ### LF12 — Thinking budget per request; context values (design §5.7; gaps 19, 20)
 

@@ -8,6 +8,7 @@ import type { Arms, Classification, ClassifyContext, FileFact, Policy, ReviewerC
 import { linesOf } from "./size.ts";
 import type { Batch } from "./batch.ts";
 import type { Git, Stat } from "./git.ts";
+import type { Node } from "./tree.ts";
 import { fileHunks } from "./overcap.ts";
 
 /** The combined diff `target..node tip`: its numstat. */
@@ -24,13 +25,23 @@ export function integrationReviewer(d: CombinedDiff, policy: Policy, arms: Arms,
   return { choice: s.reviewer({ cls: c.cls, actual, inertLike: c.inertLike, review: arms }), class: c, lines, actual };
 }
 
+/** A stretch of a node's own history (`base..tip`) that no rebase of the router rewrote (rv-lf11 M4). */
+export type Era = { base: string; tip: string };
+/** The node's eras up to `commit` (its HEAD now): from its first base to the HEAD before the first rebase, from each rebase's
+ *  result to the HEAD before the next, from the last result to `commit`. Without a rebase: one era, `base..commit`. */
+export const erasOf = (n: Pick<Node, "base" | "rebases">, commit: string): Era[] => {
+  const rb = n.rebases ?? [];
+  return [rb[0]?.base ?? n.base, ...rb.map((r) => r.to)].map((base, i) => ({ base, tip: rb[i]?.from ?? commit }));
+};
+
 /** D120 (CON-9 against the integration contact; LF11.T8b): the files that only batch-reviewed commits touched, on the node's
- *  history before its rebase (`base`: where the node started, `tip`: its HEAD before the rebase). The reviewed batches' ranges
- *  `base..head` (in merge order) are segments of that history; every other commit is in the segments between them. Such a file
- *  is left out of the integration review's diff body (it stays in the numstat). A batch whose range is not on that history (an
- *  earlier rebase rewrote it) covers nothing; a git failure: nothing is left out. */
+ *  histories (`eras`: before, between and after the router's rebases, rv-lf11 M4). In each era the reviewed batches' ranges
+ *  `base..head` (in merge order) that lie on it are segments; every other commit of it is in the segments between them (a
+ *  rebase's result commits begin the next era: replayed, they are not read again). Such a file is left out of the integration
+ *  review's diff body (it stays in the numstat). A batch on no era (a rebase outside the router rewrote it) covers nothing; a git
+ *  failure: nothing is left out. */
 export async function batchOnly(git: Pick<Git, "numstat" | "isAncestor">, repo: string,
-  x: { base: string; tip: string; batches: readonly Batch[] }): Promise<Set<string>> {
+  x: { eras: readonly Era[]; batches: readonly Batch[] }): Promise<Set<string>> {
   const covered = new Set<string>(), other = new Set<string>();
   const paths = async (a: string, b: string, into: Set<string>): Promise<boolean> => {
     if (a === b) return true;
@@ -39,13 +50,15 @@ export async function batchOnly(git: Pick<Git, "numstat" | "isAncestor">, repo: 
     for (const f of st) into.add(f.path);
     return true;
   };
-  let prev = x.base;
-  for (const b of x.batches.filter((y) => y.reviewed)) {
-    if (!(await git.isAncestor(repo, prev, b.base)) || !(await git.isAncestor(repo, b.head, x.tip))) continue;
-    if (!(await paths(prev, b.base, other)) || !(await paths(b.base, b.head, covered))) return new Set();
-    prev = b.head;
+  for (const era of x.eras) {
+    let prev = era.base;
+    for (const b of x.batches.filter((y) => y.reviewed)) {
+      if (!(await git.isAncestor(repo, prev, b.base)) || !(await git.isAncestor(repo, b.head, era.tip))) continue;
+      if (!(await paths(prev, b.base, other)) || !(await paths(b.base, b.head, covered))) return new Set();
+      prev = b.head;
+    }
+    if (!(await paths(prev, era.tip, other))) return new Set();
   }
-  if (!(await paths(prev, x.tip, other))) return new Set();
   return new Set([...covered].filter((f) => !other.has(f)));
 }
 

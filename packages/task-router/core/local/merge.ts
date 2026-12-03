@@ -29,7 +29,7 @@ import { dropSplitFiles, isSplitFile } from "./split.ts";
 import type { MqFixPort } from "./mqfix.ts";
 import { fitDue } from "./fit.ts";
 import { checksFor } from "./levelchecks.ts";
-import { batchOnly, integrationReviewer, withoutFiles } from "./integration.ts";
+import { batchOnly, erasOf, integrationReviewer, withoutFiles } from "./integration.ts";
 import { createContacts, type ContactRecord } from "./contacts.ts";
 import { linesOf, withoutSplits } from "./size.ts";
 import { cutBytes, fileHunks, overCapInput } from "./overcap.ts";
@@ -573,6 +573,8 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     }
     const now = await git.sha(wt.dir, "HEAD");
     if (now === undefined) return gitError(`cannot read HEAD of ${wt.dir}`);
+    // rv-lf11 M4: the history before the rebase holds the batch ranges reviewed on it (D120 reads it, `rebases`)
+    if (self && p.nodes) p.nodes.tree.apply({ op: "rebase", node: self.id, from: tip, to: now, onto: target.sha });
     commit = now;
     rebased = true;
   }
@@ -734,10 +736,10 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
       return done("error", "review-unavailable", `${reasonText("review-unavailable", {})}: the diff ${target.name}..${commit.slice(0, 7)} is longer than the review's ${budget} lines`, commit);
     }
     if (diff === "" && dst.length > 0) return gitError(`cannot read the diff ${since ?? target.name}..${commit}`, commit);
-    // D120 (LF11.T8b; CON-9): an integration's diff leaves out the files only its batch-reviewed commits touched (on the history
-    // before the rebase); they stay in the numstat
+    // D120 (LF11.T8b; CON-9): an integration's diff leaves out the files only its batch-reviewed commits touched (on the histories
+    // before and between the router's rebases, rv-lf11 M4); they stay in the numstat
     const fresh = merging && since === undefined ? nodeOf(p.nodes!.tree.tree(), self!.id) : undefined;
-    const omit = fresh?.batches?.length ? await batchOnly(git, repo, { base: fresh.base, tip, batches: fresh.batches }) : new Set<string>();
+    const omit = fresh?.batches?.length ? await batchOnly(git, repo, { eras: erasOf(fresh, commit), batches: fresh.batches }) : new Set<string>();
     const batchedFiles = dst.map((f) => f.path).filter((f) => omit.has(f));
     if (batchedFiles.length) diff = withoutFiles(diff, dst, omit);
     const goal = bound ? (bound.tasks.length === 1 && bound.tasks[0]!.id === bound.id ? bound.tasks[0]!.goal : bound.milestone.goal) : rec?.goal;

@@ -236,6 +236,31 @@ test("contact: CON-9 (D120) on a rebased root: the body still omits a file only 
   assert.ok(!diff.includes("diff --git a/docs.ts"), "a file only the batch touched is not read again");
   assert.ok(input.includes("Batch-reviewed (CON-9: in the numstat, not in the diff): docs.ts"), input.slice(0, 800));
 });
+
+// rv-lf11 M4: an earlier request rebased the root (then its check was red): the batch ranges are on the history before that rebase,
+// which the tree op `rebase` records; the integration review of a later request still leaves out the batch-only file
+test("contact: CON-9 (D120) after an earlier request's rebase: the body still omits the batch-only file", async () => {
+  const x = nodeRig();
+  x.nodes.arms = () => ({ E4: "on" });
+  const root = await level(x, "test -f ok.txt", [{ slug: "form", check: "true", text: body(20) }, { slug: "docs", check: "true", text: body(20) }]);
+  x.r.commit("big.ts", body(150, "big"), "the root's own work", root.worktree);
+  x.r.commit("form.ts", body(21), "the root touches form.ts too", root.worktree);
+  const from = x.r.git(["rev-parse", "HEAD"], root.worktree);
+  const moved = x.r.commit("main.txt", "moved\n", "main moves");
+  const first = await x.merge({ branch: root.branch });
+  assert.deepEqual([first.status, first.reason], ["refused", "check"], first.detail);
+  const to = x.r.git(["rev-parse", "HEAD"], root.worktree);
+  assert.equal(x.r.git(["merge-base", "--is-ancestor", moved, to]), "", "the first request rebased the root");
+  assert.deepEqual(x.tree.tree().nodes.auth!.rebases?.map((b) => [b.from, b.to]), [[from, to]]);
+  x.r.commit("ok.txt", "ok\n", "the root's fix", root.worktree);
+  const r = await x.merge({ branch: root.branch });
+  assert.equal(r.status, "merged", r.detail);
+  assert.deepEqual(x.reviews.map((t) => t.role), ["merge", "integration"]);
+  const input = String(x.reviews[1]!.input), diff = input.slice(input.indexOf("\nDiff "));
+  assert.ok(diff.includes("diff --git a/form.ts") && diff.includes("diff --git a/big.ts") && diff.includes("diff --git a/ok.txt"), diff);
+  assert.ok(!diff.includes("diff --git a/docs.ts"), "a file only the batch touched is not read again");
+  assert.ok(input.includes("Batch-reviewed (CON-9: in the numstat, not in the diff): docs.ts"), input.slice(0, 800));
+});
 test("checks only: 90 combined lines, standard → merged after the level checks, no ticket, no review id", async () => {
   const x = nodeRig();
   const root = await level(x, "true", [{ slug: "form", check: "test -f form.ts", text: body(45) }, { slug: "docs", check: "true", text: body(44) }]);
