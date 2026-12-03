@@ -104,6 +104,19 @@ test("LOC-3 payload: 16k sets thinking_budget_tokens: 16384 on a verified build;
   for (const q of [null, undefined, "x", 3, [1]]) assert.equal(withBudget(q, "thinking_budget_tokens", 5), q);
 });
 
+test("LOC-3 payload: the budget leaves room for the answer like pi's: min(budget, max_tokens − 1024), no field when that is 0 (rv-lf12 M2)", async () => {
+  const x = thinking(GOOD), p = { model: "qwen3.8", stream: true };
+  assert.deepEqual(await x.t.rewrite({ ...p, max_tokens: 20000 }, QWEN, 32768), { ...p, max_tokens: 20000, thinking_budget_tokens: 18976 });
+  assert.deepEqual(await x.t.rewrite({ ...p, max_tokens: 20000 }, QWEN, 16384), { ...p, max_tokens: 20000, thinking_budget_tokens: 16384 }, "room enough: as asked");
+  assert.deepEqual(await x.t.rewrite({ ...p, max_tokens: 17408 }, QWEN, 16384), { ...p, max_tokens: 17408, thinking_budget_tokens: 16384 }, "exactly budget + 1024");
+  assert.deepEqual(await x.t.rewrite({ ...p, max_completion_tokens: 8192 }, QWEN, 16384), { ...p, max_completion_tokens: 8192, thinking_budget_tokens: 7168 }, "max_completion_tokens when there is no max_tokens");
+  assert.deepEqual(await x.t.rewrite({ ...p, max_tokens: 4096, max_completion_tokens: 8192 }, QWEN, 16384), { ...p, max_tokens: 4096, max_completion_tokens: 8192, thinking_budget_tokens: 3072 }, "max_tokens first");
+  for (const m of [1024, 1000, 1, 0]) assert.deepEqual(await x.t.rewrite({ ...p, max_tokens: m }, QWEN, 16384), { ...p, max_tokens: m }, `max_tokens ${m}: no room for a budget, none sent`);
+  assert.deepEqual(await x.t.rewrite({ ...p, max_tokens: "x" }, QWEN, 16384), { ...p, max_tokens: "x", thinking_budget_tokens: 16384 }, "a ceiling that is no number is none");
+  assert.deepEqual(x.notes, [], "a clamp tells nothing");
+  assert.deepEqual(withBudget({ max_tokens: 20000 }, "thinking_budget", 32768), { max_tokens: 20000, thinking_budget: 18976 });
+});
+
 test("LOC-3 payload: the field is the registry's compat.thinkingTokenBudgetField, else thinking_budget_tokens (X36)", async () => {
   const reg = (compat?: Record<string, unknown>) => budgetField(registryWith(compat), QWEN);
   assert.equal(reg(), "thinking_budget_tokens", "no compat: llama.cpp's");

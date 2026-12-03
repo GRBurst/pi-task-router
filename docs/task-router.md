@@ -365,7 +365,8 @@ placement sets the child's level itself).
   the stream goes out as it came). The field is the model's
   `compat.thinkingTokenBudgetField` in pi's model registry
   (`thinking_budget_tokens` for llama.cpp; the default when the model names
-  none). `unbounded` sends no field. A hooked child that a failover moved to
+  none). Like pi's own budget it leaves 1024 tokens of the request's
+  `max_tokens` for the answer (no field when nothing is left). `unbounded` sends no field. A hooked child that a failover moved to
   the cloud gets none.
 - *Verified build only.* The field goes out only to a server that reads it:
   llama-server build b10964 or later whose chat template has a thinking end

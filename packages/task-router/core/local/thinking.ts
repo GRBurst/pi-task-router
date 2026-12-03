@@ -19,9 +19,19 @@ export const BUDGET_UNSUPPORTED =
   "task-router: budget-unsupported: the local server does not support a per-request thinking budget (llama.cpp b" + BUDGET_BUILD
   + " or later, with a thinking end tag in the chat template); children at medium run without one";
 
-/** S46: the payload with `field` = `n`; anything but a plain object (never what pi sends) comes back as given. The input is not changed. */
-export const withBudget = (payload: unknown, field: string, n: number): unknown =>
-  payload !== null && typeof payload === "object" && !Array.isArray(payload) ? { ...(payload as Record<string, unknown>), [field]: n } : payload;
+/** S46: the payload with `field` = `n`; anything but a plain object (never what pi sends) comes back as given. The input is not changed.
+ *  Like pi's own budget (`clampThinkingBudgetToAnswerRoom`), `n` leaves 1024 tokens of the payload's `max_tokens` (else
+ *  `max_completion_tokens`) for the answer, or the field is left out when nothing is left (rv-lf12 M2: a budget at or above the ceiling lets
+ *  the model think the whole output away). */
+export const withBudget = (payload: unknown, field: string, n: number): unknown => {
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return payload;
+  const p = payload as Record<string, unknown>;
+  const ceiling = [p.max_tokens, p.max_completion_tokens].find((x): x is number => typeof x === "number");
+  const room = ceiling === undefined ? n : Math.min(n, Math.max(0, ceiling - ANSWER_TOKENS));
+  return room > 0 ? { ...p, [field]: room } : payload;
+};
+/** The tokens pi keeps for the answer under a thinking budget (`MIN_ANSWER_TOKENS`). */
+const ANSWER_TOKENS = 1024;
 
 /** What a rewrite reads: whether the model is a local member's, its server's facts (`serving.ts`), the model's budget field (X36,
  *  `budgetField`), and where the note goes. */
