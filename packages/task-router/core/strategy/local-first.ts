@@ -6,6 +6,7 @@ import { createTiers, sessionTier } from "./tiers.ts";
 import { classify } from "./classify.ts";
 import { reviewer } from "./reviewer.ts";
 import { points } from "./points.ts";
+import { ladder } from "./ladder.ts";
 
 /** SIZE-9: the budgets line (`brief.ts`), re-exported here: the mechanism reaches strategy files only through this one (NR-6). */
 export { budgetLine } from "./brief.ts";
@@ -24,7 +25,7 @@ export const localFirst = (settings: RouterSettings): Strategy => {
     classify,
     reviewer,
     points,
-    ladder: notYet("ladder"),
+    ladder,
     breaker: notYet("breaker"),
     quota: notYet("quota"),
     child: notYet("child"),

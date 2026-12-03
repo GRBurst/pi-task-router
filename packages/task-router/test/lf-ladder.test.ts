@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import { ladder } from "../core/strategy/ladder.ts";
 import type { Arms, LadderState, LadderStep } from "../core/strategy/types.ts";
 import { FACTORS } from "../core/strategy/arms.ts";
+import { localFirst } from "../core/strategy/local-first.ts";
+import { defaults } from "../core/settings.ts";
 import { seeded } from "./rand.ts";
 
 const state = (over: Partial<LadderState> = {}): LadderState =>
@@ -87,5 +89,12 @@ test("CON-4 property over random failure sequences", () => {
     assert.deepEqual(contacts, want.slice(0, contacts.length), JSON.stringify({ run, steps, variant }));
     if (steps.includes("stop")) assert.deepEqual(contacts, want, JSON.stringify({ run, steps }));
     if (first === "xhigh") assert.ok(!steps.includes("retry-xhigh"));
+  }
+});
+
+test("CON-4 the composition's ladder (localFirst, D92)", () => {
+  const s = localFirst(defaults());
+  for (const st of [state(), state({ effort: "xhigh", taken: ["split"] }), state({ quotaWait: true })]) {
+    for (const a of [{}, { E11: "steer" }] as Arms[]) assert.equal(s.ladder(st, a), ladder(st, a));
   }
 });
