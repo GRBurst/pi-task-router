@@ -437,3 +437,23 @@ test("Q-2 shutdown is final until the next session start (rv-lf9 m2)", async () 
     assert.equal(q.fns.size, 1, "the next session start subscribes again");
   } finally { reset(); }
 });
+
+// review rv-lf9 m3: a child session that loads the router never subscribes to quota-wait (the main's instance logs every session's
+// events; a child's would log them again, its own as "main").
+test("Q-2 a child session that loads the router does not subscribe (rv-lf9 m3)", () => {
+  reset();
+  const q = registry();
+  g.__quotaWait_v1 = q.r;
+  try {
+    const h = harness({ apiExt: true, policyApi: 3,
+      extra: { settings: parseSettings({ experiments: { cloudOnlyShare: 0 }, ...XP }, "0.4.0").settings, argv: ["--model"] } as never });
+    h.a.agents.push({ name: "c1", parent: "main", sessionId: "s-c1", model: "m", thinkingLevel: undefined, state: "running" } as never);
+    const ctx = { hasUI: true, ui: { notify: () => {}, setStatus: () => {} }, model: { provider: "anthropic", id: "claude-opus-5-5" },
+      sessionManager: { getSessionId: () => "s-c1", getBranch: () => [] } };
+    h.f.fire("session_start", { reason: "startup" }, ctx);
+    h.f.fire("before_agent_start", {}, ctx);
+    h.router.quota.view("anthropic");
+    h.router.quota.waits();
+    assert.equal(q.fns.size, 0);
+  } finally { reset(); }
+});

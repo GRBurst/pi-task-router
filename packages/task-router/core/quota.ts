@@ -69,9 +69,10 @@ const isWindow = (x: unknown): x is QuotaWindow => x === "5h" || x === "7d";
 /** What the state writes: the `quota` line without its time (the shell adds the main session's id). */
 export type QuotaLog = { quota(i: Omit<QuotaInput, "now">): void };
 /** `threshold`: the level a reading crosses (`quotaFallback.q5hOpenEnded`); `on`: the session writes quota lines (local-first);
- *  `registry`: quota-wait's (default `globalThis.__quotaWait_v1`); `nameOf`: a session id's name ("main", a child's), else undefined. */
+ *  `registry`: quota-wait's (default `globalThis.__quotaWait_v1`); `nameOf`: a session id's name ("main", a child's), else undefined;
+ *  `main`: the instance runs in the main session (rv-lf9 m3: only it reads quota-wait; absent: yes). */
 export type QuotaDeps = { now(): number; threshold(): number; on(): boolean; log: QuotaLog; registry?(): unknown;
-  nameOf?(sessionId: string): string | undefined };
+  nameOf?(sessionId: string): string | undefined; main?(): boolean };
 
 /** One state per provider and window: the last reading each session's responses gave (the main's `after_provider_response`, a
  *  child's `afterResponse`). A reading at or above the threshold after one below it (or none, or an expired one) writes one
@@ -99,7 +100,7 @@ export function createQuota(d: QuotaDeps) {
   };
   /** quota-wait v1 now (subscribed once per registry), else undefined. */
   const detect = (): QuotaWaitRegistryV1 | undefined => {
-    const r = closed ? undefined : registryV1(raw());
+    const r = closed || d.main?.() === false ? undefined : registryV1(raw());
     if (r !== reg) {
       off?.();
       off = undefined;

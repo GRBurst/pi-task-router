@@ -223,7 +223,7 @@ export function install(pi: PiLike, deps: Deps) {
   // Q-1 b (LF9.T3, D122): the quota state from the main's and the children's response headers; a local-first session's lines
   const quota = createQuota({ now: nowMs, threshold: () => settings.localFirst.quotaFallback.q5hOpenEnded,
     on: () => profile.current() === "local-first", log: { quota: (i) => log.quota({ ...i, sessionId }) },
-    nameOf: (sid) => (sid === sessionId ? "main" : listedSafe().find((a) => a.sessionId === sid)?.name) });
+    nameOf: (sid) => (sid === sessionId ? "main" : listedSafe().find((a) => a.sessionId === sid)?.name), main: () => !isChild(undefined) });
   // Q-4 b (LF9.T7, D123, D124): the quota fallback at the overseer's cloud contacts in a local-first session (S43 decides; with
   // quota-wait every contact goes); a contact it does not let go: one `quota` line `kind: fallback`, `taskId` the contact's id
   const contactGate = createContactGate({ on: () => profile.current() === "local-first", view: (p) => quota.view(p), rule: (q, a) => strategy.quota(q, a),
