@@ -1954,6 +1954,9 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
 #### LF13.T3 Docs `[x] done`
 - Files: `docs/task-router.md` (lean children).
 - As built: a "Lean children (local-first)" section before "Contacts, the ladder and spot-checks".
+- rv-lf13: m1 (lean tools narrowed to toolsFor's list, `policy.ts` `leaned`), m2 (tests a, b, d in `lf-lean`), n2/n3 (docs);
+  M1 (the spawn line's arms) is LF15.T1, option (b); m3 is the G15 live line. The file guard is the profile's: a card of
+  profile `all` has none (full too), so the write-guard test uses a `read-only+files` card.
 
 ### LF14 — Factors, stage 1: E2, E3 (after LF6)
 
