@@ -153,13 +153,15 @@ paths; `repo` is a basename).
   `after_provider_response` (`status`, `headers`), `message_end` (usage), `agent_settled`, `model_select`,
   `session_start`, `pi.registerCommand`, `pi.appendEntry`, `pi.setActiveTools`, the model registry
   (`ctx.modelRegistry.find`). Facts the builder verifies first are listed in the plan (X33–X36).
-- quota-wait (router-proposed, plan D91 and QW-1: no quota-wait design exists yet; design §5.6 names its
-  `quota-wait:*` events): events on `pi.events` channel `quota-wait:v1` with `QuotaWaitEvent = {type: "start"
-  | "end" | "skip", waitId, sessionId, provider, model, window: "5h" | "7d", resetAt, wakeAt?, outcome?,
-  reason?}`, and `globalThis.__quotaWait_v1 = {version: 1, waits(): ActiveWait[]}` (the active waits, for a
-  session that starts during one). The router keeps the type (`core/quota.ts`); `__quotaWait_v1.version ===
-  1` at `session_start` switches the fallback off. Until quota-wait publishes exactly this, the router runs
-  its fallback.
+- quota-wait (its published v1, `docs/events.md` of its repository; plan D121, QW-1, which amend the router-proposed D91;
+  design §5.6 names its `quota-wait:*` events): the process registry `globalThis.__quotaWait_v1 = {version: 1, waits():
+  ActiveWait[], subscribe(fn): () => void}`, present only while quota-wait is on and from its own `session_start`
+  (load order is not fixed); `subscribe` delivers every session's events of channel `quota-wait:v1` (`start`, `end`,
+  `skip`, each with `sessionId`, `provider`, `model`; `start`, `end` with `waitId`, `window: "5h" | "7d"`, `resetAt`;
+  `end` with `waitedMs`, `outcome`; `skip` with `reason` and optional window fields); a session's own bus carries only
+  its own events, so the router reads `subscribe`, never also the bus. The router keeps a subset of the types
+  (`core/quota.ts`); the registry found with `version === 1` (at `session_start`, `before_agent_start` or a view)
+  switches the fallback off; without it the router runs its fallback.
 
 ### 2.6 Cross-repository: pi-setup's actor API (spawn policy API 3)
 
@@ -411,7 +413,7 @@ design's review points (CON-3), E10 `2` its leaf rounds.
 | REQ | Requirement | Acceptance | Check |
 |---|---|---|---|
 | Q-1 | Header reader | parse Anthropic unified 5h/7d utilization and reset headers (a window's status `rejected` → utilization ≥ 1) from the main's `after_provider_response` and children's `afterResponse`; others → unknown; state per provider and window | `test/lf-quota.test.ts › "Q-1"` (fixture headers) |
-| Q-2 | quota-wait detection | `__quotaWait_v1.version === 1` at `session_start` → subscribe, fallback off; absent → one notice per process, fallback on | `test/lf-quota-shell.test.ts › "Q-2"` |
+| Q-2 | quota-wait detection | `__quotaWait_v1.version === 1` found (at `session_start`, `before_agent_start` or a view, D121) → its `subscribe`, fallback off; absent at the first `before_agent_start` → one notice per process, fallback on | `test/lf-quota-shell.test.ts › "Q-2"` |
 | Q-3 | Waiting is not stuck | a session with an active wait trips no breaker, gets no hand-off and no parent alarm; `start`/`end` events seen → `quota` lines | `test/lf-quota-shell.test.ts › "Q-3"` |
 | Q-4 | Fallback | without quota-wait: ≤ `maxCloud` concurrent cloud contacts; q5h ≥ `q5hOpenEnded` → no open-ended contact except elevated reviews and `t2` cards; exhausted → an elevated review waits, a standard review drops a tier (Opus → Sonnet) | `test/lf-quota.test.ts › "Q-4"` |
 

@@ -30,19 +30,84 @@ export function parseQuota(provider: string, headers: Readonly<Record<string, st
   });
 }
 
-// ── the state (LF9.T3, spec Q-1 b; D122) ──
+// ── quota-wait v1 (LF9.T4, spec Q-2; plan D121, QW-1) ──
+
+// The consumed contract: a subset of quota-wait's published v1 (its `docs/events.md`, `core/events.ts`), the fields the router reads;
+// a field it does not know is ignored. The router watches the whole process, so it reads the registry's `subscribe` (every
+// session's events, a child's too) and never also the session bus (the main's events would count twice).
+export type QuotaWaitWindow = "5h" | "7d";
+type QwBase = { v: 1; ts: string; sessionId: string; provider: string; model: string };
+export type QuotaWaitEvent =
+  | (QwBase & { type: "start"; waitId: string; window: QuotaWaitWindow; scope?: string; resetAt: string; wakeAt: string })
+  | (QwBase & { type: "end"; waitId: string; window: QuotaWaitWindow; scope?: string; resetAt: string; waitedMs: number;
+    outcome: "resumed" | "cancelled"; reason?: string })
+  | (QwBase & { type: "skip"; reason: string; window?: QuotaWaitWindow; scope?: string; resetAt?: string });
+export type ActiveWaitV1 = { waitId: string; sessionId: string; provider: string; model: string; window: QuotaWaitWindow; scope?: string;
+  resetAt: string; wakeAt: string; since: string };
+/** `globalThis.__quotaWait_v1`: present only while quota-wait is on, from its own `session_start` (load order is not fixed). */
+export interface QuotaWaitRegistryV1 {
+  readonly version: 1;
+  waits(): readonly ActiveWaitV1[];
+  subscribe(fn: (e: QuotaWaitEvent) => void): () => void;
+}
+/** The registry if it is quota-wait's v1, else undefined. */
+export const registryV1 = (x: unknown): QuotaWaitRegistryV1 | undefined => {
+  const r = x as Partial<QuotaWaitRegistryV1> | null | undefined;
+  return typeof r === "object" && r !== null && r.version === 1 && typeof r.waits === "function" && typeof r.subscribe === "function"
+    ? r as QuotaWaitRegistryV1 : undefined;
+};
+/** The notice of a session without quota-wait v1 (Q-2): absent, or another version. */
+export const quotaWaitNotice = (found: unknown, l: { maxCloud: number; q5hOpenEnded: number }): string => {
+  const why = found === undefined ? "quota-wait is not installed or off" : `quota-wait's registry has version ${String((found as { version?: unknown }).version)}, the router reads 1`;
+  return `task-router: ${why}; the quota fallback is on (at most ${l.maxCloud} cloud contacts at a time, no open-ended contact at q5h `
+    + `${Math.round(l.q5hOpenEnded * 100)} % or more, an exhausted window makes an elevated review wait and a standard one drop a tier)`;
+};
+const isWindow = (x: unknown): x is QuotaWindow => x === "5h" || x === "7d";
+
+// ── the state (LF9.T3, T4; spec Q-1 b, Q-2; D122) ──
 
 /** What the state writes: the `quota` line without its time (the shell adds the main session's id). */
 export type QuotaLog = { quota(i: Omit<QuotaInput, "now">): void };
-/** `threshold`: the level a reading crosses (`quotaFallback.q5hOpenEnded`); `on`: the session writes quota lines (local-first). */
-export type QuotaDeps = { now(): number; threshold(): number; on(): boolean; log: QuotaLog };
+/** `threshold`: the level a reading crosses (`quotaFallback.q5hOpenEnded`); `on`: the session writes quota lines (local-first);
+ *  `registry`: quota-wait's (default `globalThis.__quotaWait_v1`); `nameOf`: a session id's name ("main", a child's), else undefined. */
+export type QuotaDeps = { now(): number; threshold(): number; on(): boolean; log: QuotaLog; registry?(): unknown;
+  nameOf?(sessionId: string): string | undefined };
 
 /** One state per provider and window: the last reading each session's responses gave (the main's `after_provider_response`, a
  *  child's `afterResponse`). A reading at or above the threshold after one below it (or none, or an expired one) writes one
- *  `threshold` line naming the session whose response carried it. `util` holds a window's reading until its `resetAt` (S43). */
+ *  `threshold` line naming the session whose response carried it. `util` holds a window's reading until its `resetAt` (S43).
+ *  quota-wait (D121) is looked for at each `detect` and view until found; its events are `quota` lines (`source: quota-wait`). */
 export function createQuota(d: QuotaDeps) {
   const readings = new Map<string, QuotaReading>(), above = new Set<string>();
   const live = (r: QuotaReading): boolean => Date.parse(r.resetAt) > d.now();
+  const raw = (): unknown => (d.registry ? d.registry() : (globalThis as { __quotaWait_v1?: unknown }).__quotaWait_v1);
+  let reg: QuotaWaitRegistryV1 | undefined, off: (() => void) | undefined;
+  /** One quota-wait event: its line, the session named when known (else its id); a malformed one is dropped. */
+  const seen = (e: unknown): void => {
+    try {
+      const x = e as Partial<Record<string, unknown>> | null;
+      if (!x || !["start", "end", "skip"].includes(x.type as string) || typeof x.provider !== "string" || typeof x.sessionId !== "string" || !d.on()) return;
+      d.log.quota({ name: d.nameOf?.(x.sessionId) ?? x.sessionId, provider: x.provider, ...(isWindow(x.window) && { window: x.window }),
+        source: "quota-wait", kind: x.type as "start" | "end" | "skip", ...(x.type === "end" && typeof x.waitedMs === "number" && { waitedMs: x.waitedMs }),
+        ...(typeof x.resetAt === "string" && { resetAt: x.resetAt }) });
+    } catch { /* an observer: never throws into quota-wait */ }
+  };
+  /** quota-wait v1 now (subscribed once per registry), else undefined. */
+  const detect = (): QuotaWaitRegistryV1 | undefined => {
+    const r = registryV1(raw());
+    if (r !== reg) {
+      off?.();
+      off = undefined;
+      reg = r;
+      if (r) { try { off = r.subscribe(seen); } catch { off = undefined; } }
+    }
+    return reg;
+  };
+  /** The active waits (empty without quota-wait, or when `waits()` throws). */
+  const waits = (): readonly ActiveWaitV1[] => { const r = detect(); try { return r?.waits() ?? []; } catch { return []; } };
+  function util(provider: string): Map<QuotaWindow, number> {
+    return new Map(WINDOWS.flatMap((w) => { const r = readings.get(`${provider} ${w}`); return r !== undefined && live(r) ? [[w, r.utilization] as const] : []; }));
+  }
   return {
     /** The headers of one response of session `name` ("main" or a child's name) on `provider`. */
     read(name: string, provider: string, headers: Readonly<Record<string, string>>): void {
@@ -58,11 +123,17 @@ export function createQuota(d: QuotaDeps) {
     },
     /** The provider's live readings by window (S43's `util`). */
     util,
-    /** S43's view for a contact on `provider`. */
-    view: (provider: string): QuotaView => ({ active: [], util: util(provider), cloudInFlight: 0, quotaWait: false }),
+    /** Looks for quota-wait v1 (Q-2, D121): true when found (the fallback is off). */
+    detect: (): boolean => detect() !== undefined,
+    /** What the process registry holds now (the notice names another version). */
+    found: raw,
+    waits,
+    /** S43's view for a contact on `provider`: its live readings, its active waits, whether quota-wait is there. */
+    view: (provider: string): QuotaView => ({
+      active: waits().filter((w) => w.provider === provider && isWindow(w.window)).map((w) => ({ provider: w.provider, window: w.window, resetAt: w.resetAt })),
+      util: util(provider), cloudInFlight: 0, quotaWait: reg !== undefined }),
+    /** Unsubscribes (session_shutdown). */
+    close(): void { off?.(); off = undefined; reg = undefined; },
   };
-  function util(provider: string): Map<QuotaWindow, number> {
-    return new Map(WINDOWS.flatMap((w) => { const r = readings.get(`${provider} ${w}`); return r !== undefined && live(r) ? [[w, r.utilization] as const] : []; }));
-  }
 }
 export type Quota = ReturnType<typeof createQuota>;

@@ -1505,15 +1505,23 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   `quota.source`, `quota.kind` and `quota.outcome` (`queue | deny | wait | downgrade`, D123). Consumers: PE-3 (pi-economics'
   `log-contract` renders `EVENTS_V2`/`ENUMS_V2`; a `LINE` template for `quota` there).
 
-#### LF9.T3 Reading the headers (Q-1 b) `[ ] todo`
+#### LF9.T3 Reading the headers (Q-1 b) `[x] done`
 - Files: `core/shell.ts`, `core/local/package.ts` (children's `afterResponse`); test `lf-quota-shell` (new) "Q-1".
 - Depends: LF7.T2; XR PS-1 (children's `afterResponse`; under API 2 only the main's headers are read).
 - RED: the main's `after_provider_response` and a child's `afterResponse` update the state; crossing 0.8 writes one `quota` line `kind: "threshold"`;
   a 1.0 reading past its `resetAt` → absent from the view (S43).
 - Note: API 3 `afterResponse(info)` carries no provider (spec §2.6): the child's provider comes from its placement (the
   member it runs), and `parseQuota` gets that provider (review rv-lfb3 M3).
+- As built: `createQuota({now, threshold, on, log})` in `core/quota.ts` keeps the last reading per provider and window; `util(provider)`
+  holds a reading until its `resetAt` (S43), `view(provider)` is S43's `QuotaView` (its other fields come with T4, T7). A reading at or
+  above `quotaFallback.q5hOpenEnded` after one below it, none or an expired one writes one `quota` line `kind: threshold`,
+  `source: headers` (D122: both windows; `taskId` the session whose response carried it). The main's `after_provider_response` is
+  registered at the first local-first start or switch, like the main's hold (AC-N3: the default mode's hooks stay); its provider is
+  the session model's. At API 3 every spawn of a local-first session gets `afterResponse` (`package.ts` unchanged: the shell's policy
+  wrapper covers the router's own tickets too), its provider the prefix of the model the child runs; a cloud child gets no
+  `beforeRequest`, so it keeps its cache warming (PS-1). A cloud-first session reads none and writes no `quota` line.
 
-#### LF9.T4 quota-wait detection (Q-2) `[ ] todo`
+#### LF9.T4 quota-wait detection (Q-2) `[x] done`
 - Files: `core/quota.ts`, `core/shell.ts`; test `lf-quota-shell` "Q-2".
 - Depends: XR QW-1 only for the live path; the router side is built against its own proposal (D91).
 - RED: a fake `globalThis.__quotaWait_v1 = {version: 1, waits()}` present at `session_start` → fallback off,
@@ -1522,6 +1530,16 @@ attempt map it is given and returns it (M3), so a v2 dry plan can build on it.
   notice), fallback on.
 - GREEN: the router-proposed contract (spec §2.5, D91) as types in `core/quota.ts`; QW-1 asks quota-wait to
   publish exactly it.
+- As built (D121: quota-wait's published v1 replaces the proposal): `core/quota.ts` copies a subset of its types
+  (`QuotaWaitEvent`, `ActiveWaitV1`, `QuotaWaitRegistryV1`); `registryV1(x)` accepts `version === 1` with `waits` and `subscribe`.
+  The state's `detect()` reads `globalThis.__quotaWait_v1` (a port in tests) at each local-first start, each `before_agent_start` and
+  each view until found, subscribes once per registry object (a new object: the old subscription ends), and `close()` at
+  `session_shutdown` unsubscribes; the session bus is not read. `view(provider)` gains `active` (`waits()` live, the provider's,
+  as S43's `ActiveWait`) and `quotaWait`. Each `start`, `end`, `skip` event is one `quota` line `source: quota-wait` (`taskId`: "main"
+  for the main session's id, a listed child's name, else the event's `sessionId`; `waitedMs` on `end`; `window`, `resetAt` when
+  present), in a local-first session; a malformed event is dropped and nothing throws into quota-wait. Absent (or another
+  version) at a local-first main's `before_agent_start`: one notice per process (`warnOnce`, key `quota-wait:task-router`;
+  `quotaWaitNotice` names the fallback's limits); a cloud-first session tells nothing. Spec §2.5 and Q-2 follow D121.
 
 #### LF9.T5 Waiting is not stuck (Q-3) `[ ] todo`
 - Files: `core/local/ladderdrive.ts`, `core/local/childtrips.ts`; test `lf-quota-shell` "Q-3".

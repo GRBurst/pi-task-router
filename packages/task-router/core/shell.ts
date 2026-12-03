@@ -53,7 +53,7 @@ import type { SessionProfile, SkillPort, StartModel } from "./profile.ts";
 import type { ThinkingLevel } from "./types.ts";
 import type { FsPort } from "./verify.ts";
 import { outcomeFile, profileEvent, serializeEvent, sessionEvent } from "./outcome.ts";
-import { createQuota } from "./quota.ts";
+import { createQuota, quotaWaitNotice } from "./quota.ts";
 import type { OutcomeEvent } from "./outcome.ts";
 import { UNROUTED_CARD, unroutedPlan } from "./unrouted.ts";
 import { actorMissing, hasSubagentsApiV1, warnOnce } from "./runtime-guard.ts";
@@ -221,7 +221,8 @@ export function install(pi: PiLike, deps: Deps) {
     note: (text) => { try { ui?.notify?.(text, "warning"); } catch { /* a note is advisory */ } } });
   // Q-1 b (LF9.T3, D122): the quota state from the main's and the children's response headers; a local-first session's lines
   const quota = createQuota({ now: nowMs, threshold: () => settings.localFirst.quotaFallback.q5hOpenEnded,
-    on: () => profile.current() === "local-first", log: { quota: (i) => log.quota({ ...i, sessionId }) } });
+    on: () => profile.current() === "local-first", log: { quota: (i) => log.quota({ ...i, sessionId }) },
+    nameOf: (sid) => (sid === sessionId ? "main" : listedSafe().find((a) => a.sessionId === sid)?.name) });
   /** API 3 (rv-lfb3 M3): a local-first child's `afterResponse` reads its headers, its provider the one of the model it runs (a
    *  cloud child keeps its cache warming: no `beforeRequest`). */
   const quotaHook = (model: string) => (profile.current() === "local-first" && api3Of(api()).level === 3 ? {
@@ -464,8 +465,14 @@ export function install(pi: PiLike, deps: Deps) {
   // the first local-first start or switch, as the main's hold (AC-N3: the default mode's hooks stay)
   let quotaOn = false;
   const attachQuota = (): void => {
+    quota.detect(); // Q-2 (LF9.T4, D121): quota-wait v1 now, else again at before_agent_start and at each view
     if (quotaOn) return;
     quotaOn = true;
+    pi.on("before_agent_start", (_e, ctx) => {
+      if (profile.current() !== "local-first" || isChild(ctx) || quota.detect()) return;
+      warnOnce(ctx, "quota-wait:task-router", quotaWaitNotice(quota.found(), settings.localFirst.quotaFallback)); // one per process
+    });
+    pi.on("session_shutdown", () => quota.close());
     pi.on("after_provider_response", (e, ctx) => {
       const provider = ctx?.model?.provider;
       if (typeof provider === "string" && e?.headers && typeof e.headers === "object" && !isChild(ctx)) quota.read("main", provider, e.headers);

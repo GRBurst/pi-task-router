@@ -107,3 +107,111 @@ test("Q-1 below API 3 only the main's headers are read; a cloud-first session wr
   c.main(hdr("5h", 0.9));
   assert.deepEqual(c.quota(), []);
 });
+
+// LF9.T4 (spec Q-2; plan D121): quota-wait's published v1 (its docs/events.md). `globalThis.__quotaWait_v1` with `version: 1` → the
+// fallback off and the active waits read from `waits()`; its events through `subscribe` (never the session bus) → `quota` lines,
+// `source: "quota-wait"`; read lazily (load order is not fixed); absent or another version at the first `before_agent_start` → one
+// notice per process, the fallback on.
+type Ev = Record<string, unknown>;
+const g = globalThis as { __quotaWait_v1?: unknown; __piEconomicsWarned_v1?: Set<string> };
+/** A fake registry: `waits()` returns `active`; `emit` delivers to the subscribers. */
+function registry(version: number = 1) {
+  const fns = new Set<(e: Ev) => void>(), active: Ev[] = [];
+  let calls = 0;
+  const r = { version, waits: () => { calls++; return Object.freeze([...active]); },
+    subscribe(fn: (e: Ev) => void) { fns.add(fn); return () => void fns.delete(fn); } };
+  return { r, active, fns, calls: () => calls, emit: (e: Ev) => { for (const f of [...fns]) f(e); } };
+}
+const WAIT = { waitId: "w1", sessionId: "s-k2", provider: "anthropic", model: "claude-opus-5-5", window: "5h", resetAt: iso(), wakeAt: iso(60_000 + 3_600_000),
+  since: new Date(T0).toISOString(), role: "lead", mode: "hold" };
+const base = { v: 1, ts: new Date(T0).toISOString(), provider: "anthropic", model: "claude-opus-5-5" };
+const reset = (): void => { delete g.__quotaWait_v1; g.__piEconomicsWarned_v1?.delete("quota-wait:task-router"); };
+
+test("Q-2 present at session_start: fallback off, waits() is the active set, events through subscribe → quota lines", async () => {
+  reset();
+  const q = registry();
+  q.active.push(WAIT);
+  g.__quotaWait_v1 = q.r;
+  try {
+    const s = session(XP, 3);
+    const notes: string[] = [];
+    s.h.f.fire("before_agent_start", {}, { ...s.ctx, ui: { notify: (t: string) => void notes.push(t), setStatus: () => {} } });
+    assert.deepEqual(notes, []);
+    assert.equal(q.fns.size, 1, "one subscription");
+    const v = s.h.router.quota.view("anthropic");
+    assert.equal(v.quotaWait, true);
+    assert.deepEqual(v.active, [{ provider: "anthropic", window: "5h", resetAt: iso() }]);
+    assert.deepEqual(s.h.router.quota.view("openai").active, []);
+    // a child's wait and the main's: start, end and skip lines; `taskId` the session's name (else its id)
+    assert.equal((await s.h.a.api.spawn!({ name: "k2", systemPrompt: "s", message: "m", task: card({ kind: "scout" }) } as never)).ok, true);
+    q.emit({ ...base, type: "start", sessionId: "s-k2", waitId: "w1", window: "5h", resetAt: iso(), wakeAt: iso(3_660_000), source: "failure-headers",
+      role: "lead", mode: "hold" });
+    q.emit({ ...base, type: "end", sessionId: "s-k2", waitId: "w1", window: "5h", resetAt: iso(), waitedMs: 3_660_000.4, rearms: 0, role: "lead",
+      mode: "hold", outcome: "resumed" });
+    q.emit({ ...base, type: "skip", sessionId: "s-x", reason: "no-reset" });
+    q.emit({ ...base, type: "skip", sessionId: "s-other", reason: "beyond-max-wait", window: "7d", resetAt: iso(86_400_000) });
+    const l = { event: "quota", provider: "anthropic", source: "quota-wait", sessionId: "s-x" };
+    assert.deepEqual(s.quota(), [
+      { ...l, taskId: "k2", window: "5h", kind: "start", resetAt: iso() },
+      { ...l, taskId: "k2", window: "5h", kind: "end", waitedMs: 3_660_000, resetAt: iso() },
+      { ...l, taskId: "main", kind: "skip" },
+      { ...l, taskId: "s-other", window: "7d", kind: "skip", resetAt: iso(86_400_000) },
+    ]);
+    // the session bus is not read (D121: the main's events would count twice)
+    s.h.f.emit("quota-wait:v1", { ...base, type: "start", sessionId: "s-x", waitId: "w2", window: "5h", resetAt: iso(), wakeAt: iso() });
+    assert.equal(s.quota().length, 4);
+    // an unknown event or a malformed one writes nothing and throws nothing
+    q.emit({ ...base, type: "other", sessionId: "s-x" });
+    q.emit(null as never);
+    assert.equal(s.quota().length, 4);
+    // shutdown unsubscribes
+    s.h.f.fire("session_shutdown", {}, s.ctx);
+    assert.equal(q.fns.size, 0);
+  } finally { reset(); }
+});
+
+test("Q-2 read lazily: a registry that appears after the router's session_start is found at before_agent_start", () => {
+  reset();
+  const q = registry();
+  try {
+    const s = session(XP, 3);
+    assert.equal(s.h.router.quota.view("anthropic").quotaWait, false);
+    g.__quotaWait_v1 = q.r; // quota-wait's own session_start ran after the router's
+    const notes: string[] = [];
+    s.h.f.fire("before_agent_start", {}, { ...s.ctx, ui: { notify: (t: string) => void notes.push(t), setStatus: () => {} } });
+    assert.deepEqual([notes, q.fns.size, s.h.router.quota.view("anthropic").quotaWait], [[], 1, true]);
+    // and at a view, before any before_agent_start
+    reset();
+    const t = session(XP, 3), r = registry();
+    g.__quotaWait_v1 = r.r;
+    assert.equal(t.h.router.quota.view("anthropic").quotaWait, true);
+    assert.equal(r.fns.size, 1);
+  } finally { reset(); }
+});
+
+test("Q-2 absent or version 2: one notice per process (two sessions, one notice), the fallback on", () => {
+  for (const present of [undefined, registry(2)]) {
+    reset();
+    if (present) g.__quotaWait_v1 = present.r;
+    try {
+      const notes: string[][] = [];
+      for (const n of [0, 1]) {
+        const s = session(XP, 3);
+        notes[n] = [];
+        s.h.f.fire("before_agent_start", {}, { ...s.ctx, ui: { notify: (t: string) => void notes[n]!.push(t), setStatus: () => {} } });
+        s.h.f.fire("before_agent_start", {}, { ...s.ctx, ui: { notify: (t: string) => void notes[n]!.push(t), setStatus: () => {} } });
+        assert.equal(s.h.router.quota.view("anthropic").quotaWait, false);
+      }
+      assert.equal(notes[0]!.length, 1, JSON.stringify(notes));
+      assert.ok(notes[0]![0]!.startsWith("task-router: quota-wait"), notes[0]![0]);
+      assert.ok(notes[0]![0]!.includes("the quota fallback is on"), notes[0]![0]);
+      assert.deepEqual(notes[1], [], "the second session: no notice");
+      if (present) assert.deepEqual([present.calls(), present.fns.size], [0, 0], "a version-2 registry is not read");
+    } finally { reset(); }
+  }
+  // a cloud-first session tells nothing (the fallback is local-first's)
+  const c = session({}, 3), notes: string[] = [];
+  c.h.f.fire("before_agent_start", {}, { ...c.ctx, ui: { notify: (t: string) => void notes.push(t), setStatus: () => {} } });
+  assert.deepEqual(notes, []);
+  reset();
+});
