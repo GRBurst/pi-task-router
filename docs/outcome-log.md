@@ -129,6 +129,8 @@ fields must also take the optional `arms` (on `session` lines from 0.3.0).
   `review` lines (role `plan-author`) carry `E16=…`; while the plans component is not active it is
   neither drawn nor listed, and a request whose author was unavailable keeps `E16=opus` (the main wrote
   its root plan: the author's lines, outcome other than `approve`, say so).
+  E7 has no effect on a request whose E16 is `opus` (the author's root plan is never plan-reviewed), though both arms stay on its lines: read E7
+  on `E16=local` requests. A shadow's line carries the shadowed review's arms, its node's unit arms (E6–E10, E16) with its E17.
 - **Task chain (E0b).** E0b's unit is a task chain: the first spawn of a
   task and every re-spawn of it (`attemptOf`, followed to its first
   attempt) within one main session, `<sessionId of the main>:<root taskId>`.

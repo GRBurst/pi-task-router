@@ -260,7 +260,7 @@ predates 0.5.0 keeps E0's per-session draw (MEAS-2).
 | E4 | session | `off`, `on` | 0.6.0 |
 | E5 | session | `150`, `300` | 0.6.0 |
 | E6 | request (`<sessionId>:<root node id>`, D131) | `recursive`, `flat` | 0.7.0 |
-| E7 | request | `on`, `off` | 0.7.0 |
+| E7 | request | `on`, `off` | 0.7.0; no effect where E16 = `opus` (the author's root plan is never plan-reviewed, D134) |
 | E8 | node | `on`, `off` | 0.7.0 |
 | E9 | request | `on`, `off` | 0.7.0 |
 | E10 | package (`<sessionId>:<node id>`, D131) | `2`, `1` | 0.7.0 |
