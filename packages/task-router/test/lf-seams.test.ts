@@ -55,7 +55,7 @@ test("the mechanism reads the tree caps with the session's arms (review lf56 nit
 // LF19 (spec RET-1 f, D59): no code path keys on the legacy `isLocal(settings)`; the session's profile decides. A call of
 // `componentOn(s, c)` or `activeSet(s)` without its `local` argument takes the default `local = isLocal(s)`, so it is flagged too
 // (LF3 review, open decision 2). The scanned files grow with LF19.T6a–T6c.
-const RET1_FILES = ["core/shell.ts", "core/policy.ts"];
+const RET1_FILES = ["core/shell.ts", "core/policy.ts", "core/local/install.ts", "core/local/settings.ts"];
 /** The calls of `name` in `src` with their top-level argument count (comments stripped; `name` not part of a longer name). */
 const callsOf = (src: string, name: string): { at: number; args: number }[] => {
   const code = src.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " ")).replace(/\/\/[^\n]*/g, (c) => " ".repeat(c.length));

@@ -2,7 +2,7 @@
 // owns their rules. An invalid value gets its default back, reported as "<path>: <why>; default kept".
 import { EFFORTS } from "../members.ts";
 import type { RouterSettings, ThinkingLevel } from "../types.ts";
-import { LOCAL_COMPONENTS, componentOn, isLocal } from "./mode.ts";
+import { LOCAL_COMPONENTS, componentOn } from "./mode.ts";
 
 type Obj = Record<string, unknown>;
 const get = (o: unknown, path: string): unknown => path.split(".").reduce<unknown>((x, k) => (x as Obj | undefined)?.[k], o);
@@ -62,8 +62,9 @@ const MEMBERS: [string, string][] = [
 ];
 
 /** Called at the end of `validate()` (core/settings.ts); `s` is the merged settings, `base` the defaults. A wrong-typed value
- *  never gets here: `merge()` keeps the default for it. */
-export function validateLocal(s: RouterSettings, base: RouterSettings, problems: string[]): void {
+ *  never gets here: `merge()` keeps the default for it. `local`: the settings start a local session (RET-1 f: their profile, read
+ *  by `validate()`), so the components' "auto" is on. */
+export function validateLocal(s: RouterSettings, base: RouterSettings, problems: string[], local: boolean): void {
   const reset = (path: string, why: string): void => {
     set(s, path, structuredClone(get(base, path)));
     problems.push(`${path}: ${why}; default kept`);
@@ -103,13 +104,13 @@ export function validateLocal(s: RouterSettings, base: RouterSettings, problems:
   const writer = s.overseer.tools.find((t) => WRITERS.includes(t));
   if (writer !== undefined) reset("overseer.tools", `${writer} can write`);
   // Plan D40: plans switched on need worktrees and mergeGate active; else they are switched off (auto is silently inactive).
-  if (s.plans.enabled === "on" && !(componentOn(s, "worktrees") && componentOn(s, "mergeGate"))) {
+  if (s.plans.enabled === "on" && !(componentOn(s, "worktrees", local) && componentOn(s, "mergeGate", local))) {
     s.plans.enabled = "off";
     problems.push("plans: needs worktrees and mergeGate; off");
   }
-  // Plan D2: member references only matter when a component that uses them can run; in default mode with every component
+  // Plan D2: member references only matter when a component that uses them can run; in a cloud-first start with every component
   // "auto" a blank Opus or Sonnet must not add a problem (G6, AC-N2).
-  if (!isLocal(s) && !LOCAL_COMPONENTS.some((c) => s[c].enabled === "on")) return;
+  if (!local && !LOCAL_COMPONENTS.some((c) => s[c].enabled === "on")) return;
   const live = (n: string): boolean => s.models[n] !== undefined && s.models[n].model !== "";
   for (const [mp, ep] of MEMBERS) {
     // A default that is itself invalid (a blank Opus) is reported and kept; its effort cannot be checked then.

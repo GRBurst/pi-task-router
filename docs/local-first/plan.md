@@ -2421,7 +2421,7 @@ commit: "local mode retired (D59); superseded by REQ-…".
   delegation nudge (`core/shell.ts:343`, `!isLocal(settings)`) keeps telling the coordinator to use task cards, which contradicts
   S41's coordinator section.
 
-#### LF19.T6b No `isLocal` in the local install and settings (RET-1 f) `[ ] todo`
+#### LF19.T6b No `isLocal` in the local install and settings (RET-1 f) `[x] done`
 - Files: `core/local/install.ts`, `core/local/settings.ts`; test `lf-seams` "RET-1 no isLocal" (+ the two files).
 - RED/GREEN: as T6a; `validateLocal` runs for `profile: local-first`.
 

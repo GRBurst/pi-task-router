@@ -251,3 +251,16 @@ test("gate paths and tiers", () => {
     assert.ok(r.problems[0]!.startsWith("localFirst.tiers: "), r.problems[0]);
   }
 });
+
+// LF19.T6b (spec RET-1 f, D59): the local-mode rules (core/local/settings.ts, plan D2) run for a session that starts local-first,
+// as they do for the legacy `mode: "local"` and for a component switched on; a cloud-first start with every component "auto"
+// checks no member reference (G6, AC-N2). D40's plans rule reads the components as the start profile has them.
+test("RET-1 f validateLocal", () => {
+  const overseer = (raw: Record<string, unknown>) => parseSettings(raw).problems.filter((l) => l.startsWith("overseer."));
+  const blank = { models: { opus: { model: "" } } };
+  assert.deepEqual(overseer({ profile: "local-first", ...blank }), ['overseer.member: "opus" is not an enabled member; default kept']);
+  assert.deepEqual(overseer({ profile: "cloud-first", ...blank }), []);
+  assert.deepEqual(overseer(blank), []);
+  const plans = parseSettings({ profile: "local-first", plans: { enabled: "on" } });
+  assert.deepEqual([plans.problems, plans.settings.plans.enabled], [[], "on"], "worktrees and mergeGate are auto-on in a local-first start");
+});

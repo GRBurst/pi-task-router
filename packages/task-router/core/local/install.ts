@@ -26,7 +26,7 @@ import { contextFold, EMPTY_FOLD } from "./foldhint.ts";
 import { awayFromLocal, EMPTY_UNCACHED, uncachedHint } from "./uncachedhint.ts";
 import { createChildSizes, createSizeHints, sizeBlock } from "./sizehints.ts";
 import type { Delivery } from "./hints.ts";
-import { activeSet, componentOn, isLocal } from "./mode.ts";
+import { activeSet, componentOn } from "./mode.ts";
 import type { Active, LocalComponent } from "./mode.ts";
 import { gitGuard } from "./childguards.ts";
 import { packageGuard } from "./package.ts";
@@ -88,7 +88,8 @@ export type LocalDeps = {
   detect?: typeof callTrips;
   /** The status suffix (plan Q5): the trip of the last hint, undefined at the next progress. */
   onTrip?(trip: Trip | undefined): void;
-  /** The session is local (PRO-7): the legacy local mode, or local-first; the components' "auto" follows it. Default: the mode. */
+  /** The session is local (PRO-7): its profile is not cloud-first (RET-1 f: never the settings' `mode`); the components' "auto"
+   *  follows it. Default: no. */
   local?(): boolean;
   /** The work tree's ports (local-first, TREE-1): given outside the legacy local mode (LF12.T10 ended the `localFirst.experimental` gate). */
   nodes?: NodeDeps;
@@ -118,7 +119,7 @@ const textOf = (content: unknown): string =>
  *  branches from the session branch (the shell's session_start). The hints are a no-op unless on (`hints.enabled`: "on", or "auto"
  *  in local mode); `start_branch` is registered when worktrees are on. */
 export function installLocal(pi: Pi, d: LocalDeps) {
-  const local = (): boolean => d.local?.() ?? isLocal(d.settings);
+  const local = (): boolean => d.local?.() ?? false;
   /** The components on in the session's profile now (PRO-7). */
   const act = (): Active => activeSet(d.settings, local());
   /** PRO-6 (review m1): the merge gate is on in the profile now, or an open local-first node keeps it (request_merge and the git

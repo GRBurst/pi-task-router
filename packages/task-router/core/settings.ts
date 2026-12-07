@@ -438,14 +438,16 @@ function validate(s: Settings, base: Settings, problems: string[], raw: Record<s
     problems.push("experiments.factors: must be an object; default kept");
   } else if (isObj(ex.factors)) s.experiments.factors = validateFactors(ex.factors, problems, version);
   validatePlanning(s, base, problems, raw);
-  validateLocal(s, base, problems);
   validateProfile(s, problems, raw);
+  // RET-1 f: the local-mode rules follow the start profile (the legacy `mode: "local"` too, until LF19.T1 aliases it)
+  validateLocal(s, base, problems, s.profile === "local-first" || s.mode === "local");
+  // `breakers.turns` follows `plans.taskTurns` (validated above) unless set
+  if (!(isObj(raw.localFirst) && isObj(raw.localFirst.breakers) && "turns" in raw.localFirst.breakers)) s.localFirst.breakers.turns = s.plans.taskTurns;
 }
 
 /** PRO-1 (spec §2.1): `profile` wins over `mode` when set; an invalid value is dropped (then `mode` decides). Local-first has no gate
  *  (PRO-9 b, D81: `localFirst.experimental` only allows the API-2 preview, XR-2). */
 function validateProfile(s: Settings, problems: string[], raw: Record<string, unknown>): void {
-  if (!(isObj(raw.localFirst) && isObj(raw.localFirst.breakers) && "turns" in raw.localFirst.breakers)) s.localFirst.breakers.turns = s.plans.taskTurns;
   if (!("profile" in raw)) return;
   const p = raw.profile;
   if (isObj(p)) return void problems.push("profile takes cloud-first | local-first; card-kind profiles go under profiles.<kind>");
