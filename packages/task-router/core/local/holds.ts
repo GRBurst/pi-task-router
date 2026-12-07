@@ -81,6 +81,8 @@ export function createHolds(d: HoldsDeps) {
   };
   return {
     hold,
+    /** rv-lf18 M1: `sid` has a request waiting in the queue now (not granted, not left). */
+    queued: (sid: string): boolean => waits.has(sid),
     /** The request of `sid` ended (the main's `message_end`): its affinity starts. */
     end: (sid: string): void => step({ type: "end", sid }),
     drop,

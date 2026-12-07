@@ -549,7 +549,7 @@ export function install(pi: PiLike, deps: Deps) {
     api, tickets, hex, now: nowMs, sleep: pd.sleep, onBudget: render, force: force.port, run: deps.run, policyOn: () => off.length > 0,
     placed: (n) => placed.has(n), local: () => profile.current() !== "cloud-first", childCalls: (n) => childTrips.calls(n),
     packageChildren: (node) => [...[...pd.children].filter(([, c]) => c.card.package === node).map(([name, c]) => ({ name, card: c.card })),
-      ...listedSafe().filter((x) => restoredPackage(x.name) === node).map((x) => ({ name: x.name }))], waiting, contactGate, episodes: quota,
+      ...listedSafe().filter((x) => restoredPackage(x.name) === node).map((x) => ({ name: x.name }))], waiting, queued: holds.queued, contactGate, episodes: quota,
     // LF12.T10 (PRO-9 b, D81): the work tree needs no `localFirst.experimental`; every session has one (RET-1 a: no legacy local mode)
     nodes: { tree, localFirst: () => profile.current() === "local-first", caps: (node) => strategy.treeCaps(nodeArms(node)),
       strategy, arms: nodeArms, units: (node) => armsToMap(unitLines(node)), log: nodeLog, mqueue,

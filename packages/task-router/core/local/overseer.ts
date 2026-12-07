@@ -130,6 +130,8 @@ export type OverseerDeps = {
   episodes?: { waits(): readonly { provider: string; waitId: string; model: string; scope?: string }[]; nextEnd(): Promise<void> };
   /** D125 (review rv-lf9 M1): quota-wait holds the child `name` now (its `waits()` lists the child's session); absent: never. */
   waiting?(name: string): boolean;
+  /** rv-lf18 M1 (REV-6): the child `name`'s request waits in the local queue now (`holds`); absent: never. */
+  queued?(name: string): boolean;
 };
 /** Q-4 b (LF9.T7): a role's contact kind for the quota fallback (S43's reviews: a leaf's or an integration's, a plan's, a spot-check). */
 const CONTACT_KIND: Record<RunRole, ContactKind> = { merge: "review", delta: "plan-review", "plan-review": "plan-review", spot: "spot",
@@ -223,7 +225,9 @@ export function budgetOf(branch: readonly unknown[]): Budget {
   return last ? { opusUsed: last.data.opusUsed, steerUsed: last.data.steerUsed } : { opusUsed: 0, steerUsed: 0 };
 }
 /** `unrouted` (review F1): the spawn succeeded, but not through the router's policy; logged as an `error`, never retried. */
-type Settled<T> = { kind: "ok"; value: T } | { kind: "timeout" | "invalid" | "aborted" | "unrouted" } | { kind: "error"; why?: string; transient?: true };
+type Settled<T> = { kind: "ok"; value: T } | { kind: "invalid" | "aborted" | "unrouted" } | { kind: "timeout"; queued?: true }
+  /** `down` (rv-lf18 M1, REV-6): the member could not run it (a refused spawn, a provider error): an outage, not the model's own result. */
+  | { kind: "error"; why?: string; transient?: true; down?: true };
 type SpawnApi = SubagentsApiV1 & Required<Pick<SubagentsApiV1, "spawn" | "kill">>;
 /** `dir` is `root` or below it (both absolute). */
 const inside = (dir: string, root: string): boolean => { const p = relative(root, dir); return p !== ".." && !p.startsWith("../") && !isAbsolute(p); };
@@ -268,7 +272,7 @@ export function createOverseer(d: OverseerDeps) {
       if (!("name" in e) || e.name !== name) return;
       if (e.type === "turn") busy = true;
       if (e.type === "kill") finish({ kind: "error" });
-      if (e.type === "error") finish({ kind: "error", ...(isTransient(e.reason) && { transient: true as const }) });
+      if (e.type === "error") finish({ kind: "error", down: true, ...(isTransient(e.reason) && { transient: true as const }) });
     });
     const abort = (): void => finish({ kind: "aborted" });
     r.signal?.addEventListener("abort", abort, { once: true });
@@ -278,7 +282,7 @@ export function createOverseer(d: OverseerDeps) {
         toolGuard: overseerGuard([...s.tools, tool.name]) });
       const sp = await a.spawn({ name, systemPrompt: r.prompt ?? PROMPT[r.role], message: r.input, task: { ticket } }, { by: "main", quiet: true })
         .catch((err: Error) => ({ ok: false as const, reason: err.message }));
-      if (!sp.ok) { d.tickets.forget(name); return settled?.kind === "aborted" ? settled : { kind: "error", why: sp.reason }; }
+      if (!sp.ok) { d.tickets.forget(name); return settled?.kind === "aborted" ? settled : { kind: "error", why: sp.reason, down: true }; }
       // Review F1: only the router's policy takes a ticket. A child it did not route (a foreign policy, none) may run with
       // every default tool and no guard, so it is killed before its first turn can act (fail closed), and nothing is charged.
       if (d.tickets.owner(name) === undefined) {
@@ -299,7 +303,7 @@ export function createOverseer(d: OverseerDeps) {
         if (state === undefined) finish({ kind: "error" });
         else if (d.now() - t0 - held >= s.timeoutSec * 1000) {
           if (checking) await Promise.race([done, checking]).catch(() => undefined); // a submission made in time is judged first
-          else finish({ kind: "timeout" });
+          else finish({ kind: "timeout", ...(d.queued?.(name) && { queued: true as const }) }); // rv-lf18 M1: the request still waits for the local stream
         }
         else if (busy && state === "idle") {
           busy = false;
@@ -457,6 +461,9 @@ export function createOverseer(d: OverseerDeps) {
       };
       const backoff = r.retryTransient ? RETRY_MS : [];
       let retries = 0, gaveUp = false, waited = 0;
+      /** REV-6 (rv-lf18 M1): the attempt of a qwen choice that its server could not run: a refused spawn, a provider error, a timeout while
+       *  its request still waited in the local queue. An idle child without a verdict, a run timeout, a kill are qwen's own result (as `invalid`). */
+      const outage = (o: Attempted): boolean => (o.kind === "error" && o.down === true) || (o.kind === "timeout" && o.queued === true);
       /** REV-6: qwen could not run: the step reruns on its stratum's cloud reviewer (a step of its own to the attempt numbers). */
       const unavailable = (): boolean => {
         if (choice?.reviewer !== "qwen") return false;
@@ -500,7 +507,7 @@ export function createOverseer(d: OverseerDeps) {
         if (o.kind === "aborted") return { ok: false, outcome: "aborted" };
         if (o.kind === "unrouted") return { ok: false, outcome: "error" }; // a second attempt would meet the same policy
         if (o.kind === "invalid" && r.invalidEnds) return { ok: false, outcome: "invalid" };
-        if ((o.kind === "error" || o.kind === "timeout") && unavailable()) { i--; continue; } // REV-6: the same step, on the cloud reviewer
+        if (outage(o) && unavailable()) { i--; continue; } // REV-6: the same step, on the cloud reviewer
         if (o.kind !== "ok") { last = o.kind; if (o.kind === "error" && o.why) whys.push(o.why); continue; }
         d.append(REVIEW_TYPE, { reviewId: o.reviewId, role: r.role, member: o.member, ...(r.commit && { commit: r.commit }), verdict: o.value,
           ...(r.submit.name === "submit_verdict" && { approved: approve((o.value as Verdict).findings) }), ts: d.now() });

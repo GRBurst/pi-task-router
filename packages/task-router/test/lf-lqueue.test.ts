@@ -384,6 +384,25 @@ test("rv-lf10 M1 the affinity's sleep is capped at node's largest timer", async 
   assert.deepEqual(sleeps, [MAX_TIMER_MS]);
 });
 
+// rv-lf18 M1 (REV-6): the overseer asks whether a qwen review's request still waits in the queue (a timeout then is a slot timeout).
+test("LOC-6 `queued`: a session's request waits in the queue now; not once granted or left", async () => {
+  let t = 0;
+  const h = createHolds({ now: () => t, sleep: () => new Promise(() => {}), affinityMs: () => 1000, queued: () => true, roleOf: () => "child", log: () => {} });
+  assert.equal(await h.hold("a"), "held");
+  assert.equal(h.queued("a"), false, "a holder waits for nothing");
+  const ac = new AbortController(), w = h.hold("b", ac.signal);
+  assert.equal(h.queued("b"), true);
+  assert.equal(h.queued("a"), false);
+  ac.abort();
+  assert.equal(await w, "aborted");
+  assert.equal(h.queued("b"), false, "a waiter that left");
+  const w2 = h.hold("b");
+  assert.equal(h.queued("b"), true);
+  h.drop("a");
+  assert.equal(await w2, "held");
+  assert.equal(h.queued("b"), false, "granted");
+});
+
 // rv-lf10 m2 (LOC-6: "a holder releases without affinity"): Esc on a main that holds the stream ends its request with an aborted
 // assistant message; the stream goes to the next waiter at once, not after the affinity.
 test("LOC-6 b an aborted assistant message of the holding main releases at once (rv-lf10 m2)", async () => {

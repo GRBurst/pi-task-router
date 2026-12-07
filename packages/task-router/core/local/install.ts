@@ -99,6 +99,8 @@ export type LocalDeps = {
   packageChildren?(node: string): { name: string; card?: Card }[];
   /** Q-3 (LF9.T5): the routed child `child` has an active quota wait; default never. */
   waiting?(child: string): boolean;
+  /** rv-lf18 M1 (REV-6): the overseer child `child` has a request waiting in the local queue; default never. */
+  queued?(child: string): boolean;
   /** Q-4 b (LF9.T7): the quota fallback at the overseer's cloud contacts; absent: none. */
   contactGate?: ContactGate;
   /** REV-9 b (LF9.T8): quota-wait's waits for the overseer's wait-outs; absent: none. */
@@ -145,6 +147,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     ...(d.contactGate && { gate: d.contactGate }),
     ...(d.episodes && { episodes: d.episodes }),
     ...(d.waiting && { waiting: d.waiting }),
+    ...(d.queued && { queued: d.queued }),
   });
   // CON-12 (LF8.T4b): the plan-review contact's ports, for the main's split and a child's submit_split
   const planReview = { overseer, now: d.now, base: () => base ?? process.cwd() };

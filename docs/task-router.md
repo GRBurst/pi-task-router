@@ -303,11 +303,12 @@ and fallback member.
   advisory) go to the local model at the same strength. Never `standard` and above,
   never an elevated change, never a batch's review (E4), and it never changes
   whether a review happens; the E17 arm is on the lines of those strata's reviews
-  alone. A qwen review its server cannot run (down, no free slot, no answer in time)
-  goes to the stratum's cloud reviewer, Sonnet or Haiku, at once and without a
+  alone. A qwen review its server cannot run (down, no free slot, a provider error, no
+  answer while its request still waits in the local queue) goes to the stratum's cloud reviewer, Sonnet or Haiku, at once and without a
   retry on qwen: that attempt's line has `fallback: local-unavailable` and the
   reviewer that ran, and every line of the review keeps `E17=qwen` (the unit is
-  analysed as assigned). A qwen verdict that is invalid is qwen's own result: no fallback.
+  analysed as assigned). A qwen verdict that is invalid, a qwen child that idles twice without a verdict
+  and one that times out while running are qwen's own result: no fallback.
   A qwen review is as bounded as any: the same payload (goal, checks with the red
   run, numstat, diff), read-only tools, the verdict tool, a fresh child (never the
   author's session), and its requests wait in the local queue like a local child's.

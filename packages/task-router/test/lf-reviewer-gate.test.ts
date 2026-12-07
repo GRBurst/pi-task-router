@@ -600,9 +600,10 @@ test("REV-6 qwen's server is down or has no free slot → the stratum's cloud re
   }
 });
 
-test("REV-6 qwen answers too late (the slot timeout) → Sonnet; a transient error is no retry on qwen", async () => {
+test("REV-6 qwen answers too late (the slot timeout: its request still waits in the local queue) → Sonnet; a transient error is no retry on qwen", async () => {
   const x = qwenRig("small");
   x.only((model) => model !== "llama/qwen3.8"); // the qwen child never submits: attempt 1 times out
+  x.d.queued = (name) => name === "ovs-merge-1"; // rv-lf18 M1: ... while its request waits for the stream (`holds`)
   const out = await x.run();
   assert.equal(out.ok && out.member, "sonnet");
   assert.deepEqual(x.reviews().map((l) => [l.attempt, l.member, l.outcome, l.fallback]),
@@ -621,6 +622,69 @@ test("REV-6 qwen answers too late (the slot timeout) → Sonnet; a transient err
   const b = await y.run();
   assert.deepEqual([b.ok && b.member, slept], ["sonnet", []]);
   assert.deepEqual(y.reviews().map((l) => [l.attempt, l.member, l.outcome, l.fallback]), [[1, "qwen-local", "error", null], [2, "sonnet", "approve", "local-unavailable"]]);
+});
+
+// rv-lf18 M1 (REV-6, RND-7): only an outage falls back: a refused spawn, a provider error, a timeout while the request still waits in
+// the local queue. A qwen child that idles twice without a verdict, or that runs out of time on the stream, is qwen's own result (as
+// `invalid` is): attempt 2 stays on qwen, so the cloud reviewer's verdict never masks the treatment effect.
+test("REV-6 idle twice without a verdict is qwen's own result: attempt 2 on qwen, no local-unavailable", async () => {
+  const x = qwenRig("small");
+  const turn = () => x.h.a.emit({ type: "turn", name: "ovs-merge-1", ts: 0 });
+  x.script.push(turn, turn); // busy, idle (the reminder), busy, idle: the second idle ends the attempt
+  x.only(() => x.h.a.apiSpawns.length >= 2); // qwen answers its second attempt
+  const out = await x.run();
+  assert.equal(out.ok && out.member, "qwen-local");
+  assert.deepEqual(x.h.a.sent.map((m) => m.text), ["Submit with submit_verdict."]);
+  assert.deepEqual(x.reviews().map((l) => [l.attempt, l.member, l.outcome, l.fallback, l.reviewer, l.arms]), [
+    [1, "qwen-local", "error", null, "qwen", ["E17=qwen"]],
+    [2, "qwen-local", "approve", "error", "qwen", ["E17=qwen"]],
+  ]);
+  assert.deepEqual(x.spawns().map(([, model]) => model), ["llama/qwen3.8", "llama/qwen3.8"]);
+});
+
+test("REV-6 a run timeout outside the local queue is qwen's own result: both attempts on qwen, the run times out", async () => {
+  const x = qwenRig("small");
+  x.only(() => false); // qwen never submits, and its request never waited (`queued` is absent)
+  const out = await x.run();
+  assert.deepEqual(out, { ok: false, outcome: "timeout" });
+  assert.deepEqual(x.reviews().map((l) => [l.attempt, l.member, l.outcome, l.fallback]),
+    [[1, "qwen-local", "timeout", null], [2, "qwen-local", "timeout", "error"]]);
+  assert.deepEqual(x.spawns().map(([, model]) => model), ["llama/qwen3.8", "llama/qwen3.8"]);
+});
+
+test("REV-6 any provider error of the qwen child (not only a transient one) is an outage → the cloud reviewer", async () => {
+  const x = qwenRig("small");
+  const on = x.on.each!;
+  x.on.each = async () => {
+    if (x.h.a.apiSpawns.length === 1 && !x.reviews().length) x.h.a.emit({ type: "error", name: "ovs-merge-1", reason: "model failed to load", ts: 0 });
+    await on();
+  };
+  const out = await x.run();
+  assert.equal(out.ok && out.member, "sonnet");
+  assert.deepEqual(x.reviews().map((l) => [l.attempt, l.member, l.outcome, l.fallback]), [[1, "qwen-local", "error", null], [2, "sonnet", "approve", "local-unavailable"]]);
+});
+
+test("REV-6 the shell tells the overseer when a qwen review's request waits in the local queue: the timeout there falls back", async () => {
+  const h = harness({ apiExt: true, policyApi: 3, extra: { argv: ["--model"], settings: parseSettings({ profile: "local-first",
+    localFirst: { experimental: true }, experiments: { cloudOnlyShare: 0 } }, "0.4.0").settings } as never });
+  h.f.fire("session_start", { reason: "startup" }, { hasUI: true, ui: { notify: () => {}, setStatus: () => {} },
+    model: { provider: "anthropic", id: "claude-opus-5-5" }, sessionManager: { getSessionId: () => "s-x", getBranch: () => [] } });
+  h.router.settings.models["qwen-local"]!.slots = 4;
+  // a local child holds the stream and never ends its request: the review's request waits behind it for the whole run
+  const c1 = accepted(await h.a.spawn({ name: "c1", task: card({ kind: "scout" }) } as never)) as Placed;
+  await h.a.request("c1", c1, {});
+  const spawns = () => h.a.apiSpawns.filter((x) => x.args.name.startsWith("ovs-"));
+  h.hooks.onSleep = () => {
+    const [first, second] = spawns();
+    if (first?.result.ok && !h.a.held().length && !second) void h.a.request(first.args.name, first.policy as Placed, { n: 1 });
+    if (second?.result.ok) void (second.policy as { childTools: { execute(v: unknown): unknown }[] }).childTools[0]!.execute(VALID);
+  };
+  const out = await h.router.overseer.run({ role: "merge", input: "review this", cwd: "/work", submit: verdictSubmit(), retryTransient: true,
+    choice: { reviewer: "qwen", binding: true, fresh: true, orthogonal: false, stratum: "small" }, arms: ["E17=qwen"],
+    line: { class: "standard", tier: "small", actualTier: "small", reviewer: "qwen", binding: true } });
+  assert.equal(out.ok && out.member, "sonnet", JSON.stringify(out));
+  assert.deepEqual(h.lines().filter((l) => l.event === "review").map((l) => [l.attempt, l.member, l.outcome, l.fallback ?? null]),
+    [[1, "qwen-local", "timeout", null], [2, "sonnet", "approve", "local-unavailable"]]);
 });
 
 test("REV-6 the inert-like stratum falls back to Haiku, advisory", async () => {
