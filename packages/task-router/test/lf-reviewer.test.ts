@@ -103,3 +103,36 @@ test("REV-2 E3 reaches no other cell: small, large, over, elevated and inert ign
   assert.deepEqual(pick("standard", "standard", false, { E2: "large", E17: "qwen", E3: "sonnet" }), pick("standard", "standard", false, { E3: "sonnet" }));
   assert.deepEqual(pick("standard", "standard", false, { E2: "large", E17: "qwen" }), pick("standard", "standard"));
 });
+
+// LF18.T5 (spec REV-5, §2.8 E17; design §5.4): E17 = `qwen` replaces the cloud reviewer in two strata only: the small stratum
+// (Sonnet, binding) and the inert-like stratum (Haiku, advisory), at the strength it replaces; never standard or above, never
+// elevated, never the inert class, and never decides whether a review happens (that is the class's and the size's). A level
+// `cloud` and an absent E17 are the same table.
+test("REV-5", () => {
+  const rnd = seeded(6105);
+  for (let i = 0; i < 600; i++) {
+    const c = CLASSES[rnd(3)]!, a = ACTUALS[rnd(5)]!, inertLike = rnd(2) === 1, e3 = rnd(2) === 1 ? "sonnet" : "opus";
+    const base = pick(c, a, inertLike, { E3: e3 }), q = pick(c, a, inertLike, { E3: e3, E17: "qwen" });
+    const key = JSON.stringify([c, a, inertLike, e3]);
+    assert.deepEqual(pick(c, a, inertLike, { E3: e3, E17: "cloud" }), base, `cloud is the table: ${key}`);
+    // a review happens, or not, exactly as without E17; the shape (fresh, orthogonal) is the table's
+    assert.equal(q.reviewer === "none", base.reviewer === "none", key);
+    assert.deepEqual([q.fresh, q.orthogonal], [base.fresh, base.orthogonal], key);
+    // the strength is the replaced reviewer's, whoever it is
+    assert.equal(strength(q.reviewer, q.binding), strength(base.reviewer, base.binding), key);
+    if (q.reviewer === "qwen") {
+      // only (small, binding) and (inert-like, advisory)
+      assert.ok((q.stratum === "small" && q.binding) || (q.stratum === "inert-like" && !q.binding), key);
+      assert.equal(c !== "elevated" && c !== "inert", true, `never elevated, never inert: ${key}`);
+      assert.equal(effective(c, a), "small", `never standard or above: ${key}`);
+      assert.deepEqual({ ...q, reviewer: base.reviewer }, base, `qwen is the only change: ${key}`);
+    } else assert.deepEqual(q, base, `outside the strata nothing changes: ${key}`);
+  }
+  // the two strata, by hand
+  assert.deepEqual(pick("standard", "small", false, { E17: "qwen" }), { reviewer: "qwen", binding: true, fresh: true, orthogonal: false, stratum: "small" });
+  assert.deepEqual(pick("standard", "small", true, { E17: "qwen" }), { reviewer: "qwen", binding: false, fresh: true, orthogonal: false, stratum: "inert-like" });
+  // everything else keeps its cloud reviewer
+  for (const a of ["standard", "large", "over"] as const) assert.equal(pick("standard", a, false, { E17: "qwen" }).reviewer, "opus", a);
+  for (const a of ACTUALS) assert.equal(pick("elevated", a, true, { E17: "qwen" }).reviewer, "opus", a);
+  for (const a of ACTUALS) assert.equal(pick("inert", a, true, { E17: "qwen" }).reviewer, "none", a);
+});

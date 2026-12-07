@@ -16,17 +16,27 @@ const OPUS: Part = { reviewer: "opus", binding: true };
 /** The reviewer the class asks for: elevated needs Opus; every other class asks for nothing by itself. */
 const byClass = (cls: RiskClass): Part => (cls === "elevated" ? OPUS : NONE);
 
-/** The reviewer the actual size asks for. Small: Sonnet binding, or Haiku advisory for an inert-like standard-class change;
- *  standard: the E3 level of the review's arms. */
+/** The reviewer the actual size asks for. Small: Sonnet binding, or Haiku advisory for an inert-like standard-class change, either
+ *  of them qwen (at its strength) when the review's E17 is `qwen` (REV-5: these two strata only); standard: the E3 level of the review's arms. */
 const byTier = (actual: Tier | "over", advisory: boolean, review: Arms): Part => {
   switch (actual) {
     case "inert": return NONE;
-    case "small": return advisory ? { reviewer: "haiku", binding: false, stratum: "inert-like" } : { reviewer: "sonnet", binding: true, stratum: "small" };
+    case "small": {
+      const qwen = review.E17 === "qwen";
+      return advisory ? { reviewer: qwen ? "qwen" : "haiku", binding: false, stratum: "inert-like" } : { reviewer: qwen ? "qwen" : "sonnet", binding: true, stratum: "small" };
+    }
     // REV-2: the standard tier is randomized per review (E3, default Opus)
     case "standard": return review.E3 === "sonnet" ? { reviewer: "sonnet", binding: true } : OPUS;
     case "large": case "over": return OPUS;
     default: { const _: never = actual; return _; }
   }
+};
+
+/** REV-5 (RND-1: no draw, no arm): a review's arms for its lines: E17 only when the review is in an E17 stratum (small, inert-like). */
+export const reviewLineArms = (arms: Arms, c: Pick<ReviewerChoice, "stratum">): Arms => {
+  if (c.stratum !== undefined || arms.E17 === undefined) return arms;
+  const { E17: _, ...rest } = arms;
+  return rest;
 };
 
 export function reviewer(i: { cls: RiskClass; actual: Tier | "over"; inertLike: boolean; review: Arms }): ReviewerChoice {

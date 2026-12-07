@@ -298,6 +298,12 @@ and fallback member.
   check may be vacuous" note. A `small` diff gets Sonnet (Haiku, advisory, when
   it holds only tests and inert files); `standard` gets Opus or Sonnet as
   the E3 factor draws it for each review (Opus while E3 is off); `large` and above get Opus.
+  E17 (`qwen`, drawn per review) replaces the cloud reviewer in the two cheap
+  strata only: a `small` review (Sonnet, binding) and an inert-like one (Haiku,
+  advisory) go to the local model at the same strength. Never `standard` and above,
+  never an elevated change, never a batch's review (E4), and it never changes
+  whether a review happens; the E17 arm is on the lines of those strata's reviews
+  alone.
   `localFirst.reviewers` names the member for each (`haiku`, `sonnet`,
   `opus`, `local`); a chosen reviewer does not spend the Opus budget, and
   its second attempt keeps the member. An advisory verdict never blocks, nor

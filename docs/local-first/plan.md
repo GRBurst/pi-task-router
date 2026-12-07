@@ -2396,9 +2396,15 @@ gains E0b, `EVENTS_V2` `refuse`, `ENUMS_V2` `refuse.reason`), the commit message
   ready, the ticket failing) answers `error` `author-unavailable`; the main's `split` of that root stays refused (no fallback: E16 has no REV-6-like
   rule; the user retries or switches the arm off). The grounding refusals are the legacy ones (`reason: grounding`).
 
-#### LF18.T5 E17 strata (REV-5) `[ ] todo`
+#### LF18.T5 E17 strata (REV-5) `[x] done`
 - Files: `core/strategy/reviewer.ts`; test `lf-reviewer` "REV-5".
 - RED: property: qwen only for (small, binding) and (inert-like, advisory); never standard+, never elevated, never for whether a cloud contact happens; a batched unit (E4) is never in E17: no `E17` draw, no `E17` arm.
+- As built (lf18): `byTier`'s small cell returns qwen (at the replaced strength: binding in the `small` stratum, advisory in `inert-like`) when the review's
+  `E17` is `qwen`; the class's Opus (elevated) wins the max, the standard tier and above and the inert class never read it. `reviewLineArms(arms, choice)`
+  (`strategy/reviewer.ts`, re-exported by `local-first.ts`: NR-6) drops E17 from a review's arms unless the choice has a stratum (RND-1: no draw, no
+  arm outside); `merge.ts` applies it to the leaf and integration reviews' lines (a batch's review already filtered E17 out of its draw: LF16). Tests:
+  `lf-reviewer` "REV-5" (a 600-case property + the strata by hand), `lf-reviewer-gate` "REV-5 the arm is in-stratum only" (small → qwen with the arm;
+  standard and elevated → Opus, no E17 arm; plant seen: the filter off → red). Red seen: the table ignored E17. The qwen review's availability and bounds are T6, T7.
 
 #### LF18.T5a E17 shadow reviews (REV-11, D87) `[ ] todo`
 - Files: `core/local/spot.ts`; test `lf-spotcheck` "REV-11".

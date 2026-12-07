@@ -7,7 +7,7 @@ import type { Card, RouterSettings } from "../types.ts";
 import type { LadderReason, MergeInput, MQueueOutcome, ReviewFields } from "../outcome.ts";
 import type { Arms, Classification, ClassifyContext, Policy, ReviewerChoice, ReviewerName } from "../strategy/types.ts";
 import { armsToLines } from "../strategy/arms.ts";
-import { localFirst, strength } from "../strategy/local-first.ts";
+import { localFirst, reviewLineArms, strength } from "../strategy/local-first.ts";
 import { type PolicyGit, readPolicy, settingsPolicy } from "./policyfile.ts";
 import type { Finding } from "./verdict.ts";
 import type { BranchRecord, BranchStore } from "./branches.ts";
@@ -691,6 +691,7 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     // S50 (LF11.T8a): an integration's reviewer from its combined diff (the leaf table's, by construction the same choice)
     choice = merging && at ? integrationReviewer({ files: st }, at.policy, drawn, { strategy: lfs, ctx: at.ctx }).choice
       : lfs.reviewer({ cls: c.cls, actual: actualTier, inertLike: c.inertLike, review: drawn });
+    drawn = reviewLineArms(drawn, choice); // REV-5: E17 is an arm of the strata's reviews only
     if (merging) {
       const n = self!;
       checksOnly = !lfs.points({ depth: n.depth, kind: n.kind, children: n.split?.children.length ?? 0, cls: c.cls, lines: z.lines }, p.nodes!.arms(n.id)).integrationReview;

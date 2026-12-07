@@ -534,3 +534,27 @@ test("REV-9 wait scope", async () => {
     assert.deepEqual(x.reviews(), [[1, "sonnet", "error", null], [2, "sonnet", "approve", "error"]]);
   } finally { x.close(); }
 });
+
+// LF18.T5 (spec REV-5): the E17 arm is on the lines of a review in an E17 stratum only (small, inert-like): a standard-tier or
+// elevated review has neither the arm nor qwen, whatever the draw of its unit says.
+test("REV-5 the arm is in-stratum only", async () => {
+  const x = await gate();
+  x.nodes.reviewArms = () => ({ E17: "qwen" });
+  x.put({ "src/a.ts": 30 });
+  assert.equal((await x.mergeIt()).status, "merged");
+  assert.deepEqual([x.reviews[0]!.choice!.reviewer, x.reviews[0]!.choice!.stratum, x.reviews[0]!.arms], ["qwen", "small", ["E17=qwen"]]);
+  // 100 lines: the standard tier (Opus): no qwen, no E17 arm although the unit drew it
+  const y = await gate();
+  y.nodes.reviewArms = () => ({ E3: "opus", E17: "qwen" });
+  y.put({ "src/a.ts": 100 });
+  assert.equal((await y.mergeIt()).status, "merged");
+  assert.deepEqual([y.reviews[0]!.choice!.reviewer, y.reviews[0]!.arms], ["opus", ["E3=opus"]]);
+  // an elevated change (a risk glob of main's policy) of 5 lines, small: Opus, no E17 arm
+  const z = await gate();
+  z.nodes.reviewArms = () => ({ E17: "qwen" });
+  z.put({ ".pi/task-router-policy.json": JSON.stringify({ riskGlobs: ["src/pay/**"] }) }, z.r.dir);
+  const n = await z.node({ slug: "pay", check: "test -f src/pay/a.ts", estimate: { kind: "code", lines: 10 } });
+  z.put({ "src/pay/a.ts": 5 }, n.worktree);
+  assert.equal((await z.merge({ branch: n.branch })).status, "merged");
+  assert.deepEqual([z.reviews[0]!.line!.class, z.reviews[0]!.choice!.reviewer, z.reviews[0]!.arms], ["elevated", "opus", undefined]);
+});
