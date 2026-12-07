@@ -140,7 +140,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
   const overseer = createOverseer({
     api: d.api, settings: d.settings, tickets: d.tickets, hex: d.hex, now: d.now, sleep: d.sleep, budget, log: gateLog,
     policyOn: d.policyOn, force: d.force, warn: (text) => console.warn(text), base: () => base ?? process.cwd(),
-    capped: () => !d.nodes?.localFirst(), // CON-11: a local-first session has no session cap
+    capped: () => !local(), // CON-11 (RET-1 d): a local session has no session cap; a cloud-first one with a component on keeps it
     append: (type, data) => { pi.appendEntry?.(type, data); if (type === BUDGET_TYPE) d.onBudget?.(); },
     ...(d.contactGate && { gate: d.contactGate }),
     ...(d.episodes && { episodes: d.episodes }),
@@ -506,8 +506,8 @@ export function installLocal(pi: Pi, d: LocalDeps) {
   };
   // The hint engine (design §3.1): its state is built here; `attach` registers its hooks while the component is on.
   // A persistent trip runs a steer overseer instead of the escalation block while one can run (design §3.1.2, AC-H4); in a
-  // local-first session only as the experiment arm E11 = `steer` (CON-10; the arms the ladder reads).
-  const steer = createSteer({ settings: s, overseer, git, allowed: () => !nodes?.localFirst() || nodes.arms().E11 === "steer",
+  // local session only as the experiment arm E11 = `steer` (CON-10, RET-1 d; the arms the ladder reads).
+  const steer = createSteer({ settings: s, overseer, git, allowed: () => !local() || nodes?.arms().E11 === "steer",
     branch: () => { const a = branches.active(); return a && { worktree: a.worktree, base: a.base, goal: a.goal, check: a.check }; },
     send: (content) => pi.sendMessage?.({ customType: STEER_TYPE, content, display: true }, { deliverAs: "steer" }) });
   const hash = d.hash ?? fileHash, detect = d.detect ?? callTrips;

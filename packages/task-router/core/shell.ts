@@ -27,7 +27,7 @@ import type { Runner } from "./gate.ts";
 import { createGuards } from "./guards.ts";
 import { createOutcomeLog } from "./log.ts";
 import { cardSection, coordinatorSection } from "./prompt.ts";
-import { componentOn, opusLeft, statusText } from "./local/mode.ts";
+import { componentOn, statusText } from "./local/mode.ts";
 import { installLocal } from "./local/install.ts";
 import { createTreeStore } from "./local/treestore.ts";
 import { createMergeQueue } from "./local/mqueue.ts";
@@ -362,7 +362,8 @@ export function install(pi: PiLike, deps: Deps) {
   let ui: any, main: string | undefined, shown = false, hint: Trip | undefined;
   const render = (): void => {
     const f = force.port.active(), p = profile.current(), local = p === "local-mode";
-    const s = statusText({ local, main, localModels, force: f && describeForce(f), opusLeft: local ? opusLeft(settings, lm.budget) : undefined, hint });
+    // CON-11 (RET-1 d): a local session has no Opus budget to show; a cloud-first one never showed it
+    const s = statusText({ local, main, localModels, force: f && describeForce(f), hint });
     const t = p === "local-first" ? ["local-first", ...(s === undefined ? [] : [s])].join(" · ") : s; // PRO-2
     if (t !== undefined) { ui?.setStatus?.("task-router", t); shown = true; }
     else if (shown) { ui?.setStatus?.("task-router", undefined); shown = false; }

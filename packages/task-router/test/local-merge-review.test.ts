@@ -188,17 +188,20 @@ test("AC-O5: both attempts fail to spawn → error review-unavailable, main unch
   assert.equal(m.h.router.branches.get(m.r.dir, "lm/x")!.rejections, 0, "no rejection either");
 });
 
-test("AC-O4: with the Opus budget spent the merge review runs on fallbackMember at fallbackEffort, logged fallback budget", async () => {
+// LF19.T4 (spec RET-1 d; local mode retired, D59; superseded by REQ-CON-11): a local session has no session cap; with the Opus
+// budget spent its merge review still runs on the overseer member, nothing is charged, no `fallback: budget`. The cap itself
+// (AC-O4) stays the cloud-first gate's (mergeGate on), tested on the overseer (local-overseer "AC-O4").
+test("RET-1 d: with the Opus budget spent a local session's merge review still runs on the overseer member, uncharged", async () => {
   const m = await committed();
   m.h.router.budget.opusUsed = m.h.router.settings.overseer.budget;
   const res = await m.merge();
   assert.equal(res.status, "merged", JSON.stringify(res));
   assert.equal(m.h.a.apiSpawns.length, 1);
   const p = m.h.a.apiSpawns[0]!.policy as Ok;
-  assert.deepEqual([p.model, p.thinkingLevel], [m.h.router.settings.models.sonnet!.model, "xhigh"]);
+  assert.deepEqual([p.model, p.thinkingLevel], [m.h.router.settings.models.opus!.model, "high"]);
   const lines = m.h.lines().filter((l) => l.event === "review");
-  assert.deepEqual(lines.map((l) => [l.role, l.member, l.fallback, l.outcome]), [["merge", "sonnet", "budget", "approve"]]);
-  assert.equal(m.h.router.budget.opusUsed, m.h.router.settings.overseer.budget, "a fallback is not charged");
+  assert.deepEqual(lines.map((l) => [l.role, l.member, l.fallback, l.outcome]), [["merge", "opus", undefined, "approve"]]);
+  assert.equal(m.h.router.budget.opusUsed, m.h.router.settings.overseer.budget, "nothing charged");
 });
 
 test("no spawn API (design §3.0.4): review-unavailable without a spawn, main unchanged", async () => {

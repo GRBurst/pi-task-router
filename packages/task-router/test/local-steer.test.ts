@@ -1,6 +1,8 @@
 // Local mode L4.T13 (design §3.1.2, §3.2; plan D31, D32; AC-H4): a persistent trip runs a `steer` overseer while its budget
 // has room; its findings reach the main session as a steer message. Without room, with `hints.steer: off`, or while one
 // runs, the L3 escalation block stays; a failed steer sends the escalation as the steer message (D31).
+// LF19.T4 (spec RET-1 d; local mode retired, D59; superseded by REQ-CON-10): a local session steers only as the arm E11 = steer,
+// so the steer cases run in a cloud-first session with the hints switched on (`HINTS_ON`, the steer default "on").
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ESCALATION, block } from "../core/local/hints.ts";
@@ -22,7 +24,8 @@ const STUCK: Verdict = { verdict: "REVISE", summary: "The file is read again and
   { ...finding("F2"), category: "correctness", fix: "the check passes." },
 ] };
 
-function rig(settings: Record<string, unknown> = { mode: "local" }, entries: Array<{ type: string; data: unknown }> = [], o: Partial<Deps> & { active?: BranchRecord } = {}) {
+const HINTS_ON = { hints: { enabled: "on" } };
+function rig(settings: Record<string, unknown> = HINTS_ON, entries: Array<{ type: string; data: unknown }> = [], o: Partial<Deps> & { active?: BranchRecord } = {}) {
   const { active, ...extra } = o;
   const h = harness({ settings: settings as never, apiExt: true, extra });
   h.f.entries.push(...entries);
@@ -68,6 +71,14 @@ test("AC-H4: the fifth identical call spawns one steer overseer instead of the e
   assert.match(input[6]!, /^read key [0-9a-f]{8}: ok$/);
 });
 
+test("RET-1 d: a local session spawns no steer overseer (E11 is no steer arm): the escalation block, nothing spawned or sent", async () => {
+  const { h, pair, settle } = rig({ mode: "local" });
+  for (let i = 0; i < 4; i++) pair(...READ_A);
+  assert.deepEqual(pair(...READ_A)!.content[1], { type: "text", text: block("identical-call", 3, ESCALATION) });
+  await settle();
+  assert.deepEqual([h.a.apiSpawns.length, h.f.sent.length], [0, 0]);
+});
+
 test("the steer input names a bash call by its command's first 200 characters (D32)", async () => {
   const { h, pair, settle } = rig();
   const command = `echo ${"y".repeat(300)}`;
@@ -78,7 +89,7 @@ test("the steer input names a bash call by its command's first 200 characters (D
 });
 
 test("budget exhausted: steerUsed = steerBudget → the escalation block, nothing spawned", async () => {
-  const { h, pair, settle } = rig({ mode: "local" }, [{ type: "task-router/budget", data: { opusUsed: 3, steerUsed: 3 } }]);
+  const { h, pair, settle } = rig(HINTS_ON, [{ type: "task-router/budget", data: { opusUsed: 3, steerUsed: 3 } }]);
   for (let i = 0; i < 4; i++) pair(...READ_A);
   assert.deepEqual(pair(...READ_A)!.content[1], { type: "text", text: block("identical-call", 3, ESCALATION) });
   await settle();
@@ -98,7 +109,7 @@ test("failure (D31): a steer whose spawn fails sends the escalation as the steer
 test("review F1: another extension's spawn policy holds the API (the router's did not register) → the escalation block, nothing spawned", async () => {
   const foreign = fakeApi({ ext: true });
   foreign.api.registerSpawnPolicy(() => ({ model: "x/any", thinkingLevel: "low" }));
-  const { h, pair, settle } = rig({ mode: "local" }, [], { api: () => foreign.api });
+  const { h, pair, settle } = rig(HINTS_ON, [], { api: () => foreign.api });
   for (let i = 0; i < 4; i++) pair(...READ_A);
   assert.deepEqual(pair(...READ_A)!.content[1], { type: "text", text: block("identical-call", 3, ESCALATION) });
   await settle();
@@ -108,7 +119,7 @@ test("review F1: another extension's spawn policy holds the API (the router's di
 });
 
 test("hints.steer off: the L3 escalation block, nothing spawned or sent", async () => {
-  const { h, pair, settle } = rig({ mode: "local", hints: { steer: "off" } });
+  const { h, pair, settle } = rig({ hints: { enabled: "on", steer: "off" } });
   for (let i = 0; i < 4; i++) pair(...READ_A);
   assert.deepEqual(pair(...READ_A)!.content[1], { type: "text", text: block("identical-call", 3, ESCALATION) });
   await settle();
@@ -179,7 +190,7 @@ function branchRig() {
   const fake = fakeGit({ repos: [{ root: "/r/x" }] });
   fake.diffs.set("/wt", "diff --git a/src/p.ts b/src/p.ts\n+x");
   fake.stats.set("/wt", [{ path: "src/p.ts", added: 1, deleted: 0 }]);
-  return { fake, ...rig({ mode: "local" }, [], { git: fake.git, active: BRANCH }) };
+  return { fake, ...rig({ ...HINTS_ON, worktrees: { enabled: "on" } }, [], { git: fake.git, active: BRANCH }) };
 }
 
 test("AC-H4 with an active branch: the steer input carries the goal, the check and the diff; the overseer reads the worktree by its absolute path and runs in the main checkout (LD14)", async () => {

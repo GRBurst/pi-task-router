@@ -44,25 +44,26 @@ test("missing API extension: one warning in local mode, none on a second session
   }
 });
 
-test("budget persisted: one entry per spawn; a session rebuilt from them starts at the last", async () => {
-  const { h } = start({ mode: "local" }, true);
+// LF19.T4 (spec RET-1 d; local mode retired, D59; superseded by REQ-CON-11): the session cap (D30, Q19) is a cloud-first
+// session's with a component on (here the merge gate); a local session charges nothing and its status line names no budget.
+const GATE_ON = { mergeGate: { enabled: "on" } } as never;
+test("budget persisted: one entry per spawn; a session rebuilt from them starts at the last (cloud-first, mergeGate on)", async () => {
+  const { h } = start(GATE_ON, true);
   await review(h);
   await review(h);
   assert.deepEqual(budgets(h), [{ opusUsed: 1, steerUsed: 0 }, { opusUsed: 2, steerUsed: 0 }]);
-  const g = start({ mode: "local" }, true, h.f.entries).h;
+  const g = start(GATE_ON, true, h.f.entries).h;
   assert.deepEqual(g.router.budget, { opusUsed: 2, steerUsed: 0 });
-  assert.deepEqual(start({ mode: "local" }, true).h.router.budget, { opusUsed: 0, steerUsed: 0 });
+  assert.deepEqual(start(GATE_ON, true).h.router.budget, { opusUsed: 0, steerUsed: 0 });
 });
 
-test("status: the Opus budget once at most 3 are left (Q19), after a rebuild and after a spawn", async () => {
+test("RET-1 d: a local session charges no Opus budget and its status line names none", async () => {
   const { h, c } = start({ mode: "local", overseer: { budget: 5 } } as never, true);
+  for (let i = 0; i < 3; i++) await review(h);
+  assert.deepEqual([budgets(h), h.router.budget], [[], { opusUsed: 0, steerUsed: 0 }]);
   assert.deepEqual(c.status.at(-1), ["task-router", "local"]);
-  await review(h);
-  assert.deepEqual(c.status.at(-1), ["task-router", "local"]);
-  await review(h);
-  assert.deepEqual(c.status.at(-1), ["task-router", "local · opus 3 left"]);
-  const g = start({ mode: "local", overseer: { budget: 5 } } as never, true, h.f.entries);
-  assert.deepEqual(g.c.status.at(-1), ["task-router", "local · opus 3 left"]);
+  const g = start({ mode: "local", overseer: { budget: 5 } } as never, true, [{ type: "task-router/budget", data: { opusUsed: 4, steerUsed: 0 } }]);
+  assert.deepEqual(g.c.status.at(-1), ["task-router", "local"], "a stored budget shows nothing either");
   assert.equal(statusText({ local: true, localModels: [], force: "force m high", opusLeft: 0, hint: "repeat-call" }),
     "local · force m high · opus 0 left · hint repeat-call");
 });

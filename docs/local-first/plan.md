@@ -2400,7 +2400,7 @@ commit: "local mode retired (D59); superseded by REQ-…".
 #### LF19.T3 The section (RET-1 c) `[x] done`
 - Files: `core/prompt.ts`; test `local-prompt` (`localSection` cases → S41).
 
-#### LF19.T4 Overseer budget and steer default (RET-1 d) `[ ] todo`
+#### LF19.T4 Overseer budget and steer default (RET-1 d) `[x] done`
 - Files: `core/local/overseer.ts`, `core/local/steer.ts`; tests `local-overseer`, `local-overseer-shell`, `local-steer` (→ CON-10, CON-11).
 
 #### LF19.T5 Fixer → ladder (RET-1 e) `[ ] todo`
