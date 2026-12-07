@@ -739,3 +739,43 @@ test("MEAS-9 randomized legs: the router's rng stream and untriggered lines are 
   }
   assert.ok(trig > 20 && cmp > 150, `${trig} ${cmp}`);
 });
+
+// r081 item 7 (MEAS-9, deeper chains): a spawn made by a child (a grandchild of the session: the child's own card, no `attemptOf`) is
+// pinned as it behaves now. Spec MEAS-9 covers roots and their direct retries; a child's spawn is a root of its own chain
+// (`mainSid:name`), so the same invariance holds for it: the counterfactual fields equal at s = 0 and 1, a triggered one carries
+// E0b=cloud-only at s = 1 and none at s = 0, an untriggered one has its whole line equal. Its `parent` is the child's name.
+test("MEAS-9 child spawns: a spawn made by a child is a chain root of its own, arm-invariant like a root's", async () => {
+  const INV = ["planned", "localUp", "triggered", "estTokens", "kind", "importance", "ability"];
+  const pick = (l: Record<string, any> | undefined) => Object.fromEntries(INV.filter((k) => l && k in l).map((k) => [k, l![k]]));
+  const cards = rootCards(120, 3131);
+  const run = async (s: number) => {
+    const b = v2("s-9c", s, {}, { health: { health: 200, slots: 200 } });
+    const out: { r: Record<string, unknown>; line?: Record<string, any> }[] = [], t0 = b.h.clock.t;
+    for (const [i, c] of cards.entries()) {
+      b.h.clock.t = t0 + i * 122_000; // the same clock in both runs: a wait of one arm's member must not shift the other's lines
+      const kid = await place(b, `k${i}`, card());
+      assert.ok(!("reject" in kid.r), JSON.stringify(kid.r));
+      // the child k<i> is the caller: its name, its session and the policy meta its own spawn carried
+      const r = (await b.h.a.spawn({ name: `g${i}`, task: c } as never, { name: `k${i}`, sessionId: `s-k${i}`, policyMeta: (kid.r as { meta?: unknown }).meta })) as unknown as Record<string, unknown>;
+      if (!("reject" in r)) b.h.a.emit({ type: "spawn", name: `g${i}`, by: `k${i}`, parent: `k${i}`, childSessionId: `s-g${i}`, ts: 1 });
+      if (!("reject" in r)) assert.equal(b.h.router.routing.children.get(`g${i}`)?.parent, `k${i}`, `g${i}: a child's spawn`);
+      out.push({ r, line: b.h.lines().find((l) => l.event === "spawn" && l.taskId === `g${i}`) });
+    }
+    return out;
+  };
+  const [zero, one] = [await run(0), await run(1)];
+  let triggered = 0, compared = 0;
+  for (const [i, { line: l0 }] of zero.entries()) {
+    const l1 = one[i]!.line, tag = `g${i}`;
+    assert.ok(l0 && l1, `${tag}: both logged`);
+
+    assert.deepEqual(pick(l1), pick(l0), `${tag}: the counterfactual`);
+    assert.equal(levelOf(l0), undefined, `${tag}: no arm at s = 0`);
+    if (l0.triggered === true) { assert.equal(levelOf(l1), "cloud-only", `${tag}: the triggered spawn's arm`); triggered++; continue; }
+    const { arms: _a, ...rest1 } = l1, { arms: _b, ...rest0 } = l0;
+    assert.deepEqual(rest1, rest0, `${tag}: an untriggered line`);
+    assert.equal(levelOf(l1), undefined, `${tag}: no arm`);
+    compared++;
+  }
+  assert.ok(triggered > 5 && compared > 30, `triggered ${triggered}, compared ${compared}`);
+});
