@@ -2,7 +2,7 @@
 // merge into it with their checks only and are reviewed together, up to the cap, before the parent merges up; elevated never.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BATCH_CAP, batchable, joins, select, type Batch, type BatchLeaf } from "../core/local/batch.ts";
+import { BATCH_CAP, batchCap, batchable, joins, select, type Batch, type BatchLeaf } from "../core/local/batch.ts";
 import type { Arms } from "../core/strategy/types.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -55,6 +55,19 @@ test("select: consecutive small/inert merged leaves of one parent accumulate unt
   assert.deepEqual(open, [{ leaves: ["p.a"], lines: 40, base: "s0", head: "s1", closed: false }]);
   assert.deepEqual(run([leaf("p.a", "standard", "small", 40, "s0", "s1"), leaf("p.b", "standard", "small", 40, "s1", "s2")], 60).batches.map((b) => b.leaves),
     [["p.a"], ["p.b"]]); // the cap is a parameter (E5, LF16.T1)
+});
+
+// LF16.T1 (spec CON-9, E5; design §5.5): the cap is the session's E5 level: 150 by default (E5 off or `150`), 300 when drawn.
+test("E5: the batch closes at the drawn cap, 150 by default", () => {
+  assert.equal(batchCap({}), 150);
+  assert.equal(batchCap({ E2: "small" }), 150);
+  assert.equal(batchCap({ E5: "150" }), 150);
+  assert.equal(batchCap({ E5: "300" }), 300);
+  const leaves = Array.from({ length: 8 }, (_, i) => leaf(`p.${i}`, "standard", "small", 40, `s${i}`, `s${i + 1}`));
+  assert.deepEqual(run(leaves, batchCap({})).batches.map((b) => b.leaves.length), [3, 3, 2], "40-line leaves: 120 lines per 150 cap");
+  const big = run(leaves, batchCap({ E5: "300" })).batches;
+  assert.deepEqual(big.map((b) => b.leaves.length), [7, 1], "300 lines: seven 40-line leaves");
+  assert.ok(big.every((b) => b.lines <= 300));
 });
 
 test("select: property: no batch above the cap, no elevated or standard-size leaf in one, each batch consecutive, every batchable leaf in one", () => {

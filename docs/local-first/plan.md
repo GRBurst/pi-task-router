@@ -2313,7 +2313,7 @@ gains E0b, `EVENTS_V2` `refuse`, `ENUMS_V2` `refuse.reason`), the commit message
 
 ### LF16 — Factors, stage 3: E4, E5 (after LF8, LF11)
 
-#### LF16.T1 The batch cap from E5 `[ ] todo`
+#### LF16.T1 The batch cap from E5 `[x] done`
 - Files: `core/local/batch.ts`; test `lf-batching` "E5".
 - RED: `{E5: "300"}` → the batch closes at 300 lines; default 150.
 

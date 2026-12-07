@@ -2,10 +2,13 @@
 // inert leaves of one parent merge into it with their checks only; their accumulated diff is reviewed once, up to the cap,
 // before the parent merges up. An elevated leaf, or one of a larger size, is never batched and closes the open batch; so does
 // any other move of the parent between two leaves (a leaf's base is not the open batch's head: not consecutive). Pure: no I/O.
-import type { RiskClass, Tier } from "../strategy/types.ts";
+import type { Arms, RiskClass, Tier } from "../strategy/types.ts";
 
 /** Design §5.5: the batch cap's default, the standard tier's 150 changed lines (E5's first level). */
 export const BATCH_CAP = 150;
+
+/** E5 (spec table): the session's batch cap, the drawn level (`150` or `300`); no E5 arm (off): the default. No settings read. */
+export const batchCap = (arms: Arms): number => (arms.E5 === "300" ? 300 : BATCH_CAP);
 
 /** A leaf merged into its parent: its class, its diff's actual size tier and changed lines, the parent's tip before (`base`) and
  *  after (`head`, the leaf's commit: the merge is a fast-forward) its merge. */
