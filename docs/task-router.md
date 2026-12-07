@@ -248,8 +248,10 @@ split files (`<plans.dir>/split/**`) never.
   accepted and logged as a `crossing` of kind `plan` (the only crossings of
   that kind: a `plan` or `inert` estimate has no work stages); one with more than
   `maxChildren` children is refused. E15 sets both caps for a session
-  (`5x150`, the default, or `3x80`: children × plan lines); `maxDepth` stays the
-  settings' (E6's).
+  (`5x150`, the default of the settings, or `3x80`: children × plan lines); once E15 is
+  enabled its level replaces `localFirst.tree.maxChildren` and `planLines` (custom values
+  of them hold only while E15 is off: the first level is a literal `5x150`, as E14's levels
+  are); `maxDepth` stays the settings' (E6's).
 - *At the gate.* The local-first `request_merge` never refuses on size: the
   reviewer follows the actual lines. The review's line budget follows the
   diff's numstat, so a `large` diff is reviewed whole. A diff above `large` is

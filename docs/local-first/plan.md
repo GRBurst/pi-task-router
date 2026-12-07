@@ -2452,6 +2452,12 @@ gains E0b, `EVENTS_V2` `refuse`, `ENUMS_V2` `refuse.reason`), the commit message
   Plant seen red: no `local-unavailable` on the fallback attempt. Consumers: pi-economics reads `fallback: "local-unavailable"` (already in `FALLBACKS`;
   now written, PE-6).
 
+- Review rv-lf18 nits: n2 a steer ticket's quota ask is kind `corrective` (was `worker`; both are non-reviews in S43, no rule changes), n3 a qwen member without a
+  model takes no attempt number (the cloud attempt is attempt 1, `local-unavailable`), n4 a fallen-back review keeps `local-unavailable` on its last retry's line (`transient`
+  stays for a run that did not fall back; RND-7: the line says the unit fell back), tests `lf-reviewer-gate` "REV-6 a qwen member without a model …", "REV-6 the last line
+  of a fallen-back review …", "the quota ask of a steer ticket …" (red seen each); n1 spec §2.8's E11 unit aligned with the built one; n5 `docs/task-router.md`: E15's
+  first level `5x150` replaces the settings' tree caps once E15 is enabled.
+
 #### LF18.T7 qwen's review is bounded (REV-7) `[x] done`
 - Files: `core/local/overseer.ts`; test `lf-reviewer-gate` "REV-7".
 - RED: the qwen ticket gets the triad payload, read-only tools, the harness verdict tool, a fresh session (never the author's), and its requests pass the local queue.

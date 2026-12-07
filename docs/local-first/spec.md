@@ -264,7 +264,7 @@ predates 0.5.0 keeps E0's per-session draw (MEAS-2).
 | E8 | node | `on`, `off` | 0.7.0 |
 | E9 | request | `on`, `off` | 0.7.0 |
 | E10 | package (`<sessionId>:<node id>`, D131) | `2`, `1` | 0.7.0 |
-| E11 | ladder entry (node id + entry count) | `corrective-handoff`, `corrective`, `steer` | 0.8.0 |
+| E11 | ladder entry (node id + the steps the node had taken when the entry came) | `corrective-handoff`, `corrective`, `steer` | 0.8.0 |
 | E14c | session | `64k`, `32k` (children's soft hint) | 0.8.0 |
 | E14m | session | `96k`, `64k` (main's soft hint) | 0.8.0 |
 | E14f | session | `200k`, `150k` (main's fold point) | 0.8.0 |

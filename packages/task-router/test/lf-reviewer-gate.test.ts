@@ -687,6 +687,55 @@ test("REV-6 the shell tells the overseer when a qwen review's request waits in t
     [[1, "qwen-local", "timeout", null], [2, "sonnet", "approve", "local-unavailable"]]);
 });
 
+// rv-lf18 n3: a qwen member without a model ran no attempt: the cloud reviewer's attempt is numbered 1, not 2 (no phantom attempt; its line
+// says `local-unavailable`).
+test("REV-6 a qwen member without a model: the cloud attempt is attempt 1, local-unavailable (n3)", async () => {
+  const x = qwenRig("small");
+  x.h.router.settings.models["qwen-local"]!.model = "";
+  const out = await x.run();
+  assert.equal(out.ok && out.member, "sonnet");
+  assert.deepEqual(x.reviews().map((l) => [l.attempt, l.member, l.outcome, l.fallback, l.arms]), [[1, "sonnet", "approve", "local-unavailable", ["E17=qwen"]]]);
+});
+
+// rv-lf18 n4: a fallen-back review whose cloud retries ran out keeps `local-unavailable` on its last line (the E17 fallback is the unit's
+// identity, RND-7); `transient` stands for a run that did not fall back.
+test("REV-6 the last line of a fallen-back review whose transient retries ran out stays local-unavailable (n4)", async () => {
+  const x = qwenRig("small");
+  x.h.health.health = 0; // qwen's server is down: Sonnet runs, and fails with a provider limit each time
+  const on = x.on.each!;
+  let answered = 0;
+  x.on.each = async () => {
+    for (const s of x.h.a.apiSpawns.slice(answered)) { answered++; if (s.result.ok) x.h.a.emit({ type: "error", name: s.args.name, reason: "503 Service Unavailable", ts: 0 }); }
+    await on();
+  };
+  const out = await x.run();
+  assert.equal(out.ok, false);
+  assert.deepEqual(x.reviews().map((l) => [l.attempt, l.member, l.outcome, l.fallback]), [
+    [1, "qwen-local", "error", null], [2, "sonnet", "error", "local-unavailable"], [3, "sonnet", "error", "local-unavailable"], [4, "sonnet", "error", "local-unavailable"]]);
+  // without a fall back, the same limit gives the retries' last line `transient`, as before
+  const y = overseerRig();
+  const o2 = y.on.each;
+  let seen = 0;
+  y.on.each = async () => {
+    for (const s of y.h.a.apiSpawns.slice(seen)) { seen++; if (s.result.ok) y.h.a.emit({ type: "error", name: s.args.name, reason: "503 Service Unavailable", ts: 0 }); }
+    await o2?.();
+  };
+  await y.run({ choice: { reviewer: "sonnet", binding: true, fresh: true, orthogonal: false }, retryTransient: true });
+  assert.equal(y.h.lines().filter((l) => l.event === "review").at(-1)!.fallback, "transient");
+});
+
+// rv-lf18 n2: the steer ticket's quota ask is a `corrective` contact: the kind its contact line has (the rule treats it as the open-ended or
+// bounded non-review it is, as before: `worker` and `corrective` are both outside S43's reviews).
+test("the quota ask of a steer ticket is a corrective contact (n2)", async () => {
+  const x = overseerRig();
+  const asks: string[] = [];
+  x.d.gate = { enter: async (g) => { asks.push(g.ask.kind); return { decision: "go", leave() {} }; }, inFlight: () => 0 };
+  x.on.each = async () => { const s = x.h.a.apiSpawns.at(-1); if (s?.result.ok) await (s.policy as { childTools: { execute(v: unknown): unknown }[] }).childTools[0]!.execute(VALID); };
+  const out = await x.run({ role: "steer", submit: verdictSubmit() });
+  assert.equal(out.ok, true, JSON.stringify(out));
+  assert.deepEqual(asks, ["corrective"]);
+});
+
 test("REV-6 the inert-like stratum falls back to Haiku, advisory", async () => {
   const x = qwenRig("inert-like");
   x.h.health.health = 0;

@@ -134,9 +134,10 @@ export type OverseerDeps = {
   /** rv-lf18 M1 (REV-6): the child `name`'s request waits in the local queue now (`holds`); absent: never. */
   queued?(name: string): boolean;
 };
-/** Q-4 b (LF9.T7): a role's contact kind for the quota fallback (S43's reviews: a leaf's or an integration's, a plan's, a spot-check). */
+/** Q-4 b (LF9.T7): a role's contact kind for the quota fallback (S43's reviews: a leaf's or an integration's, a plan's, a spot-check). rv-lf18 n2: a steer
+ *  is the corrective's slot (its contact line says `corrective`); both are outside S43's reviews. */
 const CONTACT_KIND: Record<RunRole, ContactKind> = { merge: "review", delta: "plan-review", "plan-review": "plan-review", spot: "spot",
-  corrective: "corrective", steer: "worker", "plan-author": "worker", integration: "integration", fit: "fit" };
+  corrective: "corrective", steer: "corrective", "plan-author": "worker", integration: "integration", fit: "fit" };
 /** D123, D127: the tiers a review can drop to, by `localFirst.reviewers`, nearest first (Opus → Sonnet → Haiku); none below Haiku or for
  *  another member; a tier whose member has no model ends the list. */
 const tiersBelow = (s: RouterSettings, member: string): Exclude<ReviewerName, "qwen" | "opus">[] => {
@@ -451,7 +452,8 @@ export function createOverseer(d: OverseerDeps) {
           const v = o.kind === "ok" && r.submit.name === "submit_verdict" ? o.value as Verdict : undefined;
           // rv-lf9 m6: a spawn the actor refused (`why`) waits out nothing; an episode reruns the step once
           const episode = o.kind === "error" && o.why === undefined ? listed(p.member, true) : [];
-          const fallback = spent && o.kind === "error" && o.transient && !episode.length ? "transient" as const : p.fallback;
+          // rv-lf18 n4: a fallen-back review keeps `local-unavailable` on every line, its last retry's too (RND-7: the unit's identity)
+          const fallback = spent && o.kind === "error" && o.transient && !episode.length && p.fallback !== "local-unavailable" ? "transient" as const : p.fallback;
           d.log.review({ reviewId, role: r.role, member: p.member, model, attempt: no, durationMs: d.now() - t0, fallback,
             outcome: o.kind === "ok" ? (v ? (approve(v.findings) ? "approve" : "revise") : r.submit.outcome?.(o.value) ?? "approve") : o.kind === "aborted" || o.kind === "unrouted" ? "error" : o.kind,
             ...(v && { findings: v.findings.length, blocking: v.findings.filter((f) => f.blocking).length, ...(inconsistent(v) && { inconsistent: true }) }),
@@ -466,9 +468,10 @@ export function createOverseer(d: OverseerDeps) {
        *  its request still waited in the local queue. An idle child without a verdict, a run timeout, a kill are qwen's own result (as `invalid`). */
       const outage = (o: Attempted): boolean => (o.kind === "error" && o.down === true) || (o.kind === "timeout" && o.queued === true);
       /** REV-6: qwen could not run: the step reruns on its stratum's cloud reviewer (a step of its own to the attempt numbers). */
-      const unavailable = (): boolean => {
+      const unavailable = (ran = true): boolean => {
         if (choice?.reviewer !== "qwen") return false;
-        choice = cloudOf(choice); fell = true; waited += 1;
+        choice = cloudOf(choice); fell = true;
+        if (ran) waited += 1; // rv-lf18 n3: an attempt that never started takes no number
         return true;
       };
       const steps = r.role === "steer" ? [1] : [1, 2];
@@ -483,7 +486,7 @@ export function createOverseer(d: OverseerDeps) {
         if (stepP === "skip") return { ok: false, outcome: "skipped" };
         const p = fell ? { ...stepP, fallback: "local-unavailable" as const } : stepP;
         const model = d.settings.models[p.member]?.model;
-        if (!model) { if (unavailable()) i--; continue; } // a qwen member without a model is unavailable too
+        if (!model) { if (unavailable(false)) i--; continue; } // a qwen member without a model is unavailable too
         // review lf56 m3: a step 1 whose step 2 would rerun the same (chosen) member ends with its last retry: never a third retry
         const ends = step === 1 && "chosen" in p && p.chosen === true;
         let o: Attempted;
