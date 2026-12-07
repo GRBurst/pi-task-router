@@ -172,3 +172,42 @@ test("REV-11 end to end: a small review with E17 is shadowed (e17ShadowShare 1),
   await new Promise((r) => setTimeout(r, 80));
   assert.equal(x.spotLines().length, 1, "the standard-tier review is no E17 shadow");
 });
+
+// rv-lf18 M2 (REV-11): a failed advisory review (qwen's invalid verdicts, twice) lets the merge go and is shadowed like the one that
+// succeeded: the shadowed subset must not exclude the reviews that gave no verdict, whose rate differs by arm (qwen fails more often).
+test("REV-11 a failed advisory E17 review is shadowed too (e17ShadowShare 1): one shadow line, the arm kept, `of` its last attempt", async () => {
+  const x = spotRig(0, { localFirst: { experimental: true, spotCheckShare: 0, e17ShadowShare: 1 }, mergeGate: { extraChecks: [] },
+    experiments: { cloudOnlyShare: 0, factors: { E17: { enabled: true, weights: [0, 1] } } } });
+  const answer = x.s.h.hooks.onSleep!;
+  let seen = 0;
+  x.s.h.hooks.onSleep = () => {
+    for (; seen < x.s.h.a.apiSpawns.length; seen++) {
+      const sp = x.s.h.a.apiSpawns[seen]!, p = sp.policy as { model?: string; childTools?: { execute(v: unknown): unknown }[] } | undefined;
+      if (sp.result.ok && p?.model === x.s.h.router.settings.models["qwen-local"]!.model) for (let k = 0; k < 3; k++) void p.childTools![0]!.execute({ nope: k });
+    }
+    answer();
+  };
+  const m = await x.node("docs", { "docs/guide.md": "# guide\n" });
+  assert.equal(m.status, "merged", JSON.stringify(m));
+  assert.equal(m.reviewId, undefined, "no verdict, no approval");
+  await x.settled(1);
+  const gate = x.lines("review").filter((l) => l.role === "merge"), shadow = x.spotLines()[0]!;
+  assert.deepEqual(gate.map((l) => [l.attempt, l.member, l.outcome, l.binding, l.arms]), [
+    [1, "qwen-local", "invalid", false, ["E17=qwen"]], [2, "qwen-local", "invalid", false, ["E17=qwen"]]]);
+  assert.deepEqual([shadow.sample, shadow.of, shadow.member, shadow.binding, shadow.arms], ["shadow", gate[1]!.taskId, "opus", false, ["E17=qwen"]]);
+  // a failed advisory review outside E17 (no arm) is no E17 shadow: spotCheckShare (0) decides
+  const y = spotRig(0, { localFirst: { experimental: true, spotCheckShare: 0, e17ShadowShare: 1 }, mergeGate: { extraChecks: [] } });
+  const y0 = y.s.h.hooks.onSleep!;
+  let k = 0;
+  y.s.h.hooks.onSleep = () => {
+    for (; k < y.s.h.a.apiSpawns.length; k++) {
+      const sp = y.s.h.a.apiSpawns[k]!, p = sp.policy as { childTools?: { execute(v: unknown): unknown }[] } | undefined;
+      if (sp.result.ok && sp.args.name.startsWith("ovs-merge")) for (let j = 0; j < 3; j++) void p!.childTools![0]!.execute({ nope: j });
+    }
+    y0();
+  };
+  const n = await y.node("docs", { "docs/guide.md": "# guide\n" });
+  assert.equal(n.status, "merged", JSON.stringify(n));
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual(y.spotLines(), []);
+});

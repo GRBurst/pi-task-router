@@ -96,8 +96,9 @@ export type RunArgs<T> = { role: RunRole; input: string; cwd?: string; worktree?
   arms?: readonly string[];
   /** Local-first (REV-9): an attempt ended by a transient provider error is retried on its member after a backoff. */
   retryTransient?: boolean;
-  /** CON-2 (LF8.T3): told the member and model of each attempt as it starts (a failed run's contact names its last). */
-  onAttempt?(a: { member: string; model: string }): void;
+  /** CON-2 (LF8.T3): told the member and model of each attempt as it starts (a failed run's contact names its last); `reviewId`: its line's
+   *  id (rv-lf18 M2: the shadow of a failed advisory review points at its last attempt), apart so that a contact keeps `a` as it was. */
+  onAttempt?(a: { member: string; model: string }, reviewId?: string): void;
   /** The child's system prompt (CON-12: the local-first plan review's); absent: the role's `PROMPT`. */
   prompt?: string;
   /** CON-12: an invalid attempt ends the run (its re-ask is the submit's resubmit): no attempt 2. */
@@ -444,7 +445,7 @@ export function createOverseer(d: OverseerDeps) {
             d.append(BUDGET_TYPE, { opusUsed: d.budget.opusUsed, steerUsed: d.budget.steerUsed });
           };
           const t0 = d.now();
-          r.onAttempt?.({ member: p.member, model });
+          r.onAttempt?.({ member: p.member, model }, reviewId);
           const o = await attempt(a, r, no, p.member, model, p.effort, reviewId, charge).finally(unhold);
           // The line's outcome: a verdict's approval (V2), else how the attempt ended; an aborted attempt is an `error`.
           const v = o.kind === "ok" && r.submit.name === "submit_verdict" ? o.value as Verdict : undefined;

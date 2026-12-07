@@ -728,7 +728,8 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   // CON-14 (LF11.T8c): a merge on checks only has no review id (an approval of an earlier review is not reused)
   let reviewId = checksOnly ? undefined : p.approvals.find(key, choice && strength(choice.reviewer, choice.binding));
   // REV-10 (LF6.T11): an inert change (every file inert, a configured extra check passed) merges without a review
-  let shadowed: { reviewId: string; input: string; paths: string[] } | undefined; // CON-8 (iii): the review this call ran
+  /** CON-8 (iii): the review this call ran. `unit`: the draw's key, absent = `reviewId` (rv-lf18 M2: a failed advisory review has no verdict, its key is the commit's). */
+  let shadowed: { reviewId: string; input: string; paths: string[]; unit?: string } | undefined;
   if (!batched && !checksOnly && reviewId === undefined && choice?.reviewer !== "none") {
     // ── 8 review: the merge overseer in the main checkout, the worktree by its absolute path (LD14) ──
     // review lf56 m7: local-first budgets the diff from its own numstat (every file, the split files too), so it is never cut
@@ -766,10 +767,10 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     const clock = p.now ?? Date.now, t0 = clock();
     const rereview = since !== undefined || (rebased && last !== undefined); // CON-1, MQ-2
     if (rereview) seen.rereview = true;
-    let tried: { member: string; model: string } | undefined; // the last attempt that ran (a failed review's contact)
+    let tried: { member: string; model: string } | undefined, lastId: string | undefined; // the last attempt that ran (a failed review's contact), its line's id
     // LF17.T2 (D131): the review line carries its node's unit arms (E8 of the node, E10 of its package, E6–E9 of its request) too
     const lineArms = armsToLines({ ...drawn, ...(self && p.nodes!.units(self.id)) });
-    const out = await p.overseer.run({ role: merging ? "integration" : "merge", input: text, onAttempt: (a) => { tried = a; }, cwd: p.branches.facts.mainCheckout.get(repo) ?? repo, worktree: wt.dir,
+    const out = await p.overseer.run({ role: merging ? "integration" : "merge", input: text, onAttempt: (a, id) => { tried = a; lastId = id; }, cwd: p.branches.facts.mainCheckout.get(repo) ?? repo, worktree: wt.dir,
       submit: verdictSubmit(new Set(paths)), commit, branch, signal: p.signal, ...(overCap && { overCap }),
       ...(lineArms.length > 0 && { arms: lineArms }), ...(lf && { retryTransient: true }), ...(choice && { choice }),
       ...(line && { line: rereview ? { ...line, rereview: true } : line }) });
@@ -832,6 +833,10 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
       reviewId = out.reviewId;
       shadowed = { reviewId, input: text, paths };
       p.approvals.add(key, reviewId, choice && { reviewer: choice.reviewer, binding: choice.binding }); // never "none" here
+    } else if (armsToLines(drawn).some((a) => a.startsWith("E17="))) {
+      // rv-lf18 M2 (REV-11): an advisory E17 review that gave no verdict (it let the merge go) is shadowed at the same share, keyed by the
+      // commit: the shadowed subset must not exclude the reviews that failed, a failure that differs by arm (qwen fails more often)
+      shadowed = { reviewId: lastId ?? `${branch}@${commit}`, input: text, paths, unit: `${branch}@${commit}` };
     }
   }
   // ── 9 merge: fast-forward only (LD7), so main's tree is the reviewed and checked one ──
@@ -869,7 +874,7 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     const at = { cwd: p.branches.facts.mainCheckout.get(repo) ?? repo, node: { id: self!.id, ...counted }, ...(line && { line }), commit, branch };
     if (shadowed) {
       const sh = shadowed;
-      seen.spot = ({ ...at, sample: "shadow", unit: sh.reviewId, of: sh.reviewId, targets: new Set(sh.paths), input: async () => spotInput.shadow(sh.reviewId, sh.input),
+      seen.spot = ({ ...at, sample: "shadow", unit: sh.unit ?? sh.reviewId, of: sh.reviewId, targets: new Set(sh.paths), input: async () => spotInput.shadow(sh.reviewId, sh.input),
         arms: armsToLines(drawn) }); // REV-11: the shadowed review's arms (E17 decides the share, and rides the shadow's line)
     } else if (reviewId === undefined && choice?.reviewer === "none") {
       const from = target.sha;

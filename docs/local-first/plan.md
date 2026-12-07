@@ -2420,6 +2420,10 @@ gains E0b, `EVENTS_V2` `refuse`, `ENUMS_V2` `refuse.reason`), the commit message
   "REV-11 the shadow rate …" (20 000 units per arm: qwen and cloud at 0.5 ± 2 %, outside at 0.1 ± 2 %; the edges; inert/ungated samples unaffected) and
   "REV-11 end to end …" (a small review with E17 → shadowed, `of` = its review id, arms `["E17=qwen"]`; a standard-tier one → none at `spotCheckShare` 0). Red seen:
   `shadowShare` missing. Plant seen red: `shadowShare` returning `spotCheckShare` (§11 row ticked).
+- Review rv-lf18 M2: an advisory E17 review that ended without a verdict (`invalid`/`error`/`timeout`; the merge goes on, no approval) gets its shadow unit too
+  (`merge.ts`: `shadowed` set also on a failed run whose arms hold `E17=…`; the draw's key `<branch>@<commit>`, `of` = the last attempt's review id from
+  `onAttempt`'s new `reviewId`): the shadowed subset would otherwise exclude the failures, and qwen fails more often than Haiku (REV-11: equal rate per arm). A failed
+  advisory review outside E17 keeps `spotCheckShare`/no shadow as before. Test `lf-spotcheck` "REV-11 a failed advisory E17 review is shadowed too". Red seen: no shadow line.
 
 #### LF18.T6 qwen fallback, intention to treat (REV-6, RND-7) `[x] done`
 - Files: `core/local/overseer.ts`; test `lf-reviewer-gate` "REV-6", "RND-7".
