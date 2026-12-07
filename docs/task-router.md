@@ -1367,7 +1367,9 @@ an unknown id; E0 and E0b (they run by `cloudOnlyShare`); a value that is no obj
 `enabled` that is no boolean; `weights` that are not one non-negative number
 per level, or all 0; an unknown key; and `enabled` before the factor's
 release (`experiments.factors.E2 is available from 0.4.0`; the factor stays
-off). E2 and E3 have a mechanism in a local-first session from 0.4.0
+off); and E17 enabled while `localFirst.e17ShadowShare` is not in (0, 1]
+(`experiments.factors.E17 needs localFirst.e17ShadowShare in (0, 1]`: without its
+shadow reviews E17 would run unmeasured; it stays off, whatever the profile). E2 and E3 have a mechanism in a local-first session from 0.4.0
 ("Running a factor"); the other factors follow in the releases their `from` names.
 
 **The draw** (D61). A unit's level of a factor is

@@ -333,7 +333,7 @@ factors with `enabled` by settings.
 | `lf-api3` XR-3 | the fake ignores `signal` | the aborted hold settles | [ ] |
 | `lf-lqueue` XR-3 (LF10.T6) | an aborted waiter stays queued | the next waiter is granted at once | [x] |
 | `lf-outcome` ENUMS_V2 | a builder writes `kind: "other"` | the `∈ ENUMS_V2` assertion | [x] |
-| `lf-arms-shell` stage n (LF14–LF18) | a factor drawn without its `enabled` setting | the "without the settings → no arm" case | [ ] |
+| `lf-arms-shell` stage n (LF14–LF18) | a factor drawn without its `enabled` setting | the "without the settings → no arm" case | [x] |
 | module-eval `localMode.enable` (LF19.T7a) | the option still sets `mode = "local"` | the expected HM-1 b list | [x] |
 | `lf-session-log` MEAS-3 (R3A.T1) | the shell writes the settings' share instead of the snapshot's | the resume case | [x] |
 | `lf-split` TREE-15 (R3A.T2) | `splitNow` passes no contract | the `src/other.ts` refusal | [x] |
@@ -2446,13 +2446,27 @@ gains E0b, `EVENTS_V2` `refuse`, `ENUMS_V2` `refuse.reason`), the commit message
   Plants seen red: the queue hook off for tickets (`hooked`), `tools` dropped from `ticketPolicy`, `toolGuard` dropped, the red-run line of `reviewInput` dropped.
   Consumers: none (no new field, value or line).
 
-#### LF18.T8 Stage 5 end to end `[ ] todo`
+#### LF18.T8 Stage 5 end to end `[x] done`
 - Files: `core/local/install.ts`; test `lf-arms-shell` "stage 5".
 - RED: E11, E14c/m/f/b, E15, E16, E17, E18 enabled by settings → each drawn per its unit and on its lines; E17
   enabled with `localFirst.e17ShadowShare` outside (0, 1] → one settings problem
   `experiments.factors.E17 needs localFirst.e17ShadowShare in (0, 1]` and E17 stays at its default level.
 - GREEN: the check in `validateLocal`'s local-first branch. Then release R6. E17 is enabled only by the owner
   (shadow share 0.5, δ 3/5 pp: Q25); the analysis rule is pi-economics' PA-4.
+- As built (lf18): the settings check is in `validateLocal` (`core/local/settings.ts`, where the local rules live; `install.ts` needed no change: LF12–LF17
+  and T1–T5a already wire every stage-5 draw). It runs before the local-only early return, so a session that turns local-first later reads the same
+  settings; it sets `experiments.factors.E17.enabled = false` (weights kept) beside the one problem. Tests `lf-arms-shell` "stage 5: …" ×4: each factor drawn
+  per its unit and on its lines (session: E14c/m/f/b and E15 on every line; E17 on the review's lines and its shadow's; E15 `3x80` refuses a 4-child
+  split; E11, E16 by their own units: `armsFor("ladder"/"request", …)`), E18 on the child's spawn line with the session's arms, the problem for
+  `e17ShadowShare` 0, -0.25 and 1.5 (one problem, E17 off, a small review goes to Sonnet without the arm), and the no-settings case (no arm on any line,
+  the defaults). Red seen: the settings case (no problem). The first and E18 cases were green at once (a guard, like T2): their plants seen red (a
+  factor enabled by code, `arms.ts` `effective`: all four fail; the check's `enabled = false` removed: the settings case fails; §11 row ticked).
+  decisions (lf18 T8): E16's lines: the request-unit arm is on the root's plan-author `review` lines (T4); the `node`/`split`/`contact` lines of the
+  request's nodes carry it through LF17's `unitLines` (D131; `armsFor("request", …)` lists every request-unit factor), so the merge of lf17 and lf18 gives
+  them E16 without more code. A stage-5 test that listed exact arms of a node-bound line would break on that merge: these assert containment.
+  Consumers: pi-economics reads the arm keys `E11` (ladder, contact, review role steer), `E14c`…`E14b`, `E15` (every line of the session), `E16` (the plan
+  author's review lines; the request's node lines with LF17), `E17` (review lines of the small and inert-like strata; its shadows'), `E18` (spawn line):
+  already in `FACTORS` (`router-lists.json` FACTORS); no new field or value.
 
 ### LF19 — Retire legacy local mode (D59; after LF13; Q24)
 
@@ -2582,7 +2596,7 @@ reads and reports; it never routes, gates or switches a factor.
 | PE-3 | 0.5.0 (R3) | events `contact`, `ladder`, `quota`, `lqueue`, `mqueue` (`log-contract` gains a `LINE` template for each: `contact` with `node`, `kind`, `shape`, `member`, `model`, `class`, `tier`, `round`, `durationMs`, `outcome`, its `kind` one of the rendered `ENUMS_V2["contact.kind"]`, `worker` included (D116); `ladder` with `node`, `step`, `reason`, `trip?`, `outcome`; LF8.T1 Consumers); `review` fields `rereview`, `sample`, `of`, `batch` (LF8); `split.reason` += `review`; `TRIPS` += spec §2.4's; `REASONS` += `conflict`, `aborted-queue`; the harness' `fake-api` additions (X37f) replayed by `log-contract`; E0 v2 (LF20): `spawn` fields `planned`, `localUp`, `triggered` (R3A), `estTokens`; `arms` with `E0b=…` on spawn and refuse lines (no contract code: `armsOk` admits any `F=level` of `FACTORS` once the render carries E0b; `RouterFactor.unit` is a string, so `chain` passes); new v2 event `refuse` (its rule: `kind`, `sessionId` strings, `reason` one of the rendered `ENUMS_V2["refuse.reason"]`, `estTokens` int ≥ 0, `triggered` boolean; no `parentSessionId`, no worker fields); `session` field `cloudOnlyShare` (R3A); `FACTORS.E0b` added, `FACTORS.E0` unchanged, `EVENTS_V2` + `refuse`, `ENUMS_V2` + `refuse.reason` (render); the router's `test/harness.ts` gains the `routerVersion` option (D108); `log-contract` gains a triggered cloud-first spawn and a refused one (a local member with a fake health `up`, s = 1, `routerVersion: "0.5.0"`) and a `LINE` template for `refuse`, and keeps its E0 v1 lines by running its E0 block with `routerVersion: "0.4.0"` (owner Q5: kept while v1 code exists, dropped when v1 is retired) |
 | PE-4 | 0.6.0 (R4) | no new event, enum value or export (`PROFILES` keeps `local-mode`; `router-lists.json` unchanged, `render-package` stays green). A `mode: "local"` session is a local-first one (RET-1 a), so its lines change (rv-lf19 M1): the `session` line says `profile: "local-first"` (no longer `local-mode`, which stays valid for old lines), has no `localMembers: "on"`, and carries `arms` and, in an E0 v2 session, `cloudOnlyShare`; no `profile` line has `from: "local-mode"`; no `merge` line has `reason: size` and no `over-budget` plan trigger opens in a local session; `review.overCap` can appear on a branch without a node; no `spawn` line has `ticket: steer` unless E11 = `steer`; `node`, `split`, `contact` and `ladder` lines appear, and a slug branch's rejections write `ladder` lines instead of a `ticket: fixer` spawn. Harness-visible (as X37f): `log-contract` (`checks/log-contract/contract.ts:150,263,301`) runs its hint/steer, merge-gate and plans blocks with `settings: {mode: "local"}` at the harness's default API (< 3), which XR-2 now keeps cloud-first with every component off (and at API 3 local-first spawns no steer, CON-10, and refuses `start_branch` without `estimate`), so it loses its ticket spawn line and its real-path `review`/`merge`/`gatebypass`/`plan` lines. Checklist: block 1 `{hints: {enabled: "on"}}` (cloud-first: the steer ticket spawn and its review line), block 2 `{worktrees: {enabled: "on"}, mergeGate: {enabled: "on"}}` (the plain-branch merge, refusal and gatebypass lines), block 3 the same plus `plans: {enabled: "on"}`, as the router's own `local-steer` and `local-overseer-shell` now run; optionally a `mode: "local"` session at `policyApi: 3` asserting `session.profile = "local-first"` and the `MODE_DEPRECATED` problem. token-meter needs no reader change; analysis: `mode: "local"` sessions from 0.6.0 are local-first, carry arms and enter the factor tables (`router-golden`'s "a local-mode session is in no table" holds for old lines) |
 | PE-5 | 0.7.0 (R5) | no new event or value: fixtures with E6–E10 arms (a replay only) |
-| PE-6 | 0.8.0 (R6) | `review.sample = "shadow"` with E17 arms; `fallback: "local-unavailable"` in use |
+| PE-6 | 0.8.0 (R6) | `review.sample = "shadow"` with E17 arms; `fallback: "local-unavailable"` in use. No new event, field or enum value (`ENUMS_V2`, `EVENTS_V2`, `FALLBACKS`, `ROLES`, `REASONS`, `TRIGGERS`, `TRIPS`, `FACTORS` and `router-lists.json` unchanged; `render-package` stays green); what R6's lines carry (LF18): `arms` keys `E11` (the unit is a ladder entry: its `ladder` lines, its steps' `contact` lines, the steer ticket's `review` line of `role: steer`), `E14c`, `E14m`, `E14f`, `E14b`, `E15` (the session: every line of a local-first session), `E16` (the request: the root's plan-author `review` lines, `role: plan-author`; with R5's `unitLines` also the `node`, `split`, `contact`, `ladder` lines of the request's nodes), `E17` (the review: the `review` lines of the `small` and `inert-like` strata only, never a batch's; a shadow's line carries the shadowed review's arms), `E18` (the child: its `spawn` line); a qwen review that fell back (REV-6) has `fallback: "local-unavailable"` on the line of the stratum's cloud reviewer that ran (`reviewer` `sonnet` or `haiku`, `member` that reviewer's) and `arms` still `E17=qwen` (analyse as assigned); the E11 steer contact is a `contact` of kind `corrective`, shape `bounded` (no new kind); `E17` shadow rate `localFirst.e17ShadowShare` is a setting, not logged |
 
 Analysis milestones in pi-economics (measure only; their own plans):
 

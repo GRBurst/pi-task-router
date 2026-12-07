@@ -540,3 +540,114 @@ test("stage 4: the split, contact and ladder lines of a node carry its request's
   for (const l of lines) assert.deepEqual(l.arms, expectArms(snap, l.node ?? l.taskId, "auth"), JSON.stringify(l));
   void root;
 });
+
+// LF18.T8 (spec §2.8 E11, E14–E18, RND-6, REV-11; plan decision lf18 T8): stage 5 end to end. Each factor is drawn per its unit, from the
+// session's snapshot, and sits on the lines of that unit: E14c/m/f/b and E15 (the session) on every line of the local-first session; E17
+// (the review) on the review's lines, and its shadow's; E18 (the package child) on the child's spawn line; E11 (a ladder entry) and E16
+// (the request) by their own units. E17 enabled without `localFirst.e17ShadowShare` in (0, 1] is a settings problem and stays at its default.
+const SECOND = (levels: number) => ({ enabled: true, weights: Array.from({ length: levels }, (_, k) => (k === levels - 1 ? 1 : 0)) });
+/** Every stage-5 factor at its last level (E16 at `local`: the main's `split` must stay open for the rig). */
+const FIVE = { E11: SECOND(3), E14c: SECOND(2), E14m: SECOND(2), E14f: SECOND(2), E14b: SECOND(2), E15: SECOND(2), E16: { enabled: true, weights: [1, 0] },
+  E17: SECOND(2), E18: SECOND(2) };
+const SESSION = ["E14b=32k", "E14c=32k", "E14f=150k", "E14m=64k", "E15=3x80"];
+/** A local-first session with an actor that approves every review (the stage-1 rig with `localFirst` settings of its own). */
+function stage5(factors: Record<string, unknown>, lf: Record<string, unknown> = {}) {
+  const raw = { ...LF, localFirst: { ...LF.localFirst, ...lf }, experiments: { cloudOnlyShare: 0, factors } };
+  const s = treeRig(raw, undefined, { apiExt: true, extra: { settings: parseSettings(raw, LATER).settings } });
+  let answered = 0;
+  s.h.hooks.onSleep = () => {
+    if (s.h.a.apiSpawns.length <= answered) return;
+    const sp = s.h.a.apiSpawns[answered++]!;
+    const submit = (sp.policy as { childTools?: { execute(v: unknown): unknown }[] } | undefined)?.childTools?.[0];
+    if (sp.result.ok && submit) void submit.execute(APPROVE);
+  };
+  const lines = (event: string) => s.h.lines().filter((l) => l.event === event) as Record<string, any>[];
+  return { ...s, lines, models: () => s.h.a.apiSpawns.map((x) => (x.policy as { model?: string } | undefined)?.model) };
+}
+type Stage5 = ReturnType<typeof stage5>;
+const arm = (l: Record<string, any>, id: string): string | undefined => (l.arms as string[] | undefined)?.find((x) => x.startsWith(`${id}=`));
+
+test("stage 5: each factor is drawn per its unit and sits on the lines of that unit", async () => {
+  const a = stage5(FIVE, { e17ShadowShare: 1 });
+  // the session: E14c/m/f/b and E15 (and only they) on the session line
+  assert.deepEqual(a.lines("session")[0]!.arms, SESSION);
+  // E15 3x80 at the shell: a split of 4 children is refused with the cap, 3 are taken
+  const root = await a.start({ slug: "auth", goal: "plan", check: "true", estimate: { kind: "plan", lines: 0 } });
+  assert.equal(root.isError, undefined, root.content[0]!.text);
+  const kid = (slug: string) => ({ slug, goal: `do ${slug}`, files: [`src/${slug}/**`], estimate: { lines: 30, kind: "code" }, check: "true" });
+  const four = await a.call("split", { summary: "four", children: ["a", "b", "c", "d"].map(kid) });
+  assert.equal(four.isError, true);
+  assert.match(four.content[0]!.text, /maxChildren 3/);
+  const three = await a.call("split", { summary: "three", children: ["a", "b", "c"].map(kid) });
+  assert.equal(three.isError, undefined, three.content[0]!.text);
+  // E17: a small change's review is drawn qwen: the review's line carries it with the session's arms, and the shadow review (Opus, sample
+  // `shadow`, share 1) carries the shadowed review's arm; the merge line carries the session's arms only
+  const started = await a.start({ parent: "auth", child: "a" });
+  assert.equal(started.isError, undefined, started.content[0]!.text);
+  a.r.commit("src/a/x.ts", code(30), "work", started.details.worktree);
+  assert.equal((await a.call("request_merge", { branch: started.details.branch })).details.status, "merged");
+  for (let i = 0; i < 100 && !a.lines("review").some((l) => l.sample === "shadow"); i++) await new Promise((res) => setImmediate(res)); // the shadow runs after the merge
+  const review = a.lines("review").find((l) => l.role === "merge")!, shadow = a.lines("review").find((l) => l.role === "spot")!;
+  assert.deepEqual([review!.role, review!.member, review!.reviewer, review!.binding, review!.actualTier], ["merge", "qwen-local", "qwen", true, "small"]);
+  assert.equal(arm(review!, "E17"), "E17=qwen");
+  assert.deepEqual([shadow!.role, shadow!.sample, shadow!.of, arm(shadow!, "E17")], ["spot", "shadow", review!.taskId, "E17=qwen"]);
+  assert.deepEqual(a.models().slice(-2), ["llama/qwen3.8", "anthropic/claude-opus-5-5"]);
+  for (const l of [review!, shadow!, a.lines("merge")[0]!, ...a.lines("node")]) for (const x of SESSION) assert.ok(l.arms.includes(x), `${x} on ${l.event}: ${JSON.stringify(l.arms)}`);
+  assert.deepEqual(a.lines("merge")[0]!.arms.filter((x: string) => x.startsWith("E17=")), [], "E17's unit is the review: not on the merge line");
+  // the other units: no line of a review or of the session carries E11 (a ladder entry's) or E18 (a child's)
+  for (const l of a.h.lines()) for (const id of ["E11", "E18"]) assert.equal(arm(l, id), undefined, `${id} on ${l.event}`);
+  // the draws by unit, from the snapshot: the review's, the request's, the ladder entry's
+  const snap = a.h.router.arms.snapshot()!;
+  assert.deepEqual(a.h.router.arms.armsFor("review", `s-main:auth.a:${review!.commit}`), ["E17=qwen"]);
+  assert.deepEqual(a.h.router.arms.armsFor("request", "s-main:auth"), ["E16=local"]);
+  assert.deepEqual(a.h.router.arms.armsFor("ladder", "s-main:auth.a:0"), ["E11=steer"]);
+  assert.deepEqual(a.h.router.arms.armsFor("session", "s-main"), SESSION);
+  assert.equal(assign(snap, "E16", "s-main:auth"), "local");
+  // E16's other level is the request's too (a throwaway store with the weight on `opus`)
+  const st = createArmStore(() => undefined);
+  st.start("s-main", [], parseSettings({ experiments: { factors: { E16: SECOND(2) } } }, LATER).settings.experiments, LATER);
+  assert.deepEqual(st.armsFor("request", "s-main:auth"), ["E16=opus"]);
+  assert.deepEqual(st.armsFor("session", "s-main"), []);
+});
+
+test("stage 5: E18 is the package child's, on its spawn line with the session's arms", async () => {
+  const r = await stage2(FIVE);
+  const c = await spawnPkg(r, "c1");
+  assert.deepEqual(c.line.arms, [...SESSION, "E18=lean"].sort());
+  for (const id of ["E11", "E16", "E17"]) assert.equal(arm(c.line, id), undefined, id);
+});
+
+test("stage 5: E17 enabled without a share in (0, 1] is a settings problem and stays at its default", async () => {
+  const on = { E17: SECOND(2) };
+  for (const share of [0, -0.25, 1.5]) {
+    const { settings, problems } = parseSettings({ ...LF, localFirst: { ...LF.localFirst, e17ShadowShare: share }, experiments: { cloudOnlyShare: 0, factors: on } }, LATER);
+    assert.deepEqual(problems, ["experiments.factors.E17 needs localFirst.e17ShadowShare in (0, 1]"], String(share));
+    assert.equal(settings.experiments.factors.E17!.enabled, false, "E17 stays at its default level");
+    const st = createArmStore(() => undefined);
+    st.start("s-main", [], settings.experiments, LATER);
+    assert.deepEqual(st.armsFor("review", "s-main:auth:abc"), [], String(share));
+  }
+  // the session runs on: a small review goes to Sonnet as without E17, its line without the arm
+  const a = stage5(on, { e17ShadowShare: 0 });
+  const n = await a.start({ slug: "feat", goal: "do", check: "true", estimate: { kind: "code", lines: 30 } });
+  a.r.commit("src/feat.ts", code(30), "work", n.details.worktree);
+  assert.equal((await a.call("request_merge", { branch: n.details.branch })).details.status, "merged");
+  assert.deepEqual([a.lines("review")[0]!.reviewer, a.lines("review")[0]!.arms ?? []], ["sonnet", []]);
+  // a valid share (the default 0.5, 1, a small one) or E17 off: no problem
+  for (const lf of [{}, { e17ShadowShare: 1 }, { e17ShadowShare: 0.01 }]) {
+    assert.deepEqual(parseSettings({ ...LF, localFirst: { ...LF.localFirst, ...lf }, experiments: { factors: on } }, LATER).problems, [], JSON.stringify(lf));
+  }
+  assert.deepEqual(parseSettings({ ...LF, localFirst: { ...LF.localFirst, e17ShadowShare: 0 }, experiments: { factors: { E17: { enabled: false } } } }, LATER).problems, []);
+});
+
+test("stage 5: without the settings no stage-5 factor is drawn: no arm on any line, the defaults", async () => {
+  const a = stage5({});
+  const n = await a.start({ slug: "feat", goal: "do", check: "true", estimate: { kind: "code", lines: 30 } });
+  a.r.commit("src/feat.ts", code(30), "work", n.details.worktree);
+  assert.equal((await a.call("request_merge", { branch: n.details.branch })).details.status, "merged");
+  for (const l of a.h.lines()) assert.deepEqual(l.arms ?? [], [], JSON.stringify(l));
+  assert.deepEqual(a.models(), [MODEL.sonnet], "a small change: Sonnet, no qwen; no shadow at spotCheckShare 0");
+  for (const unit of [["session", "s-main"], ["review", "s-main:feat:x"], ["request", "s-main:feat"], ["ladder", "s-main:feat:0"], ["child", "s-main:feat"]] as const) {
+    assert.deepEqual(a.h.router.arms.armsFor(unit[0], unit[1]), [], unit.join(" "));
+  }
+});
