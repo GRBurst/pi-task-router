@@ -100,12 +100,15 @@ export function validateLocal(s: RouterSettings, base: RouterSettings, problems:
   const { maxCloud, q5hOpenEnded } = s.localFirst.quotaFallback;
   if (!(Number.isInteger(maxCloud) && maxCloud >= 1)) reset("localFirst.quotaFallback.maxCloud", "must be a positive integer");
   if (!(q5hOpenEnded > 0 && q5hOpenEnded <= 1)) reset("localFirst.quotaFallback.q5hOpenEnded", "must be a number in (0, 1]");
-  // REV-11 (LF18.T8, D87): E17 without a shadow share in (0, 1] would run unmeasured (no shadow reviews, or a share no draw can miss); it
-  // stays off, at its default level. Whatever the profile: a session that turns local-first later reads the same settings.
-  const e17 = s.experiments.factors.E17, share = s.localFirst.e17ShadowShare;
-  if (e17?.enabled && !(share > 0 && share <= 1)) {
-    e17.enabled = false;
-    problems.push("experiments.factors.E17 needs localFirst.e17ShadowShare in (0, 1]");
+  // REV-11 (LF18.T8, D87): E17 without a shadow share in (0, 1] would run unmeasured (no shadow reviews, or a share no draw can miss); rv-lf18
+  // m4: without a live local reviewer member its qwen arm would be cloud against cloud (every qwen review falls back, REV-6). It stays off,
+  // at its default level, with one problem per cause. Whatever the profile: a session that turns local-first later reads the same settings.
+  const e17 = s.experiments.factors.E17, share = s.localFirst.e17ShadowShare, qwen = s.models[s.localFirst.reviewers.local];
+  if (e17?.enabled) {
+    const needs = [...(share > 0 && share <= 1 ? [] : ["localFirst.e17ShadowShare in (0, 1]"]),
+      ...(qwen !== undefined && qwen.model !== "" && qwen.route === "local" ? [] : ["localFirst.reviewers.local to name an enabled local member"])];
+    if (needs.length > 0) e17.enabled = false;
+    for (const n of needs) problems.push(`experiments.factors.E17 needs ${n}`);
   }
   // An overseer audits and must not write (design §3.2, P13 Q11): its tools are read-only.
   const writer = s.overseer.tools.find((t) => WRITERS.includes(t));

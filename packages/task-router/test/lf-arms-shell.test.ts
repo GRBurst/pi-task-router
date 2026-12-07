@@ -640,6 +640,31 @@ test("stage 5: E17 enabled without a share in (0, 1] is a settings problem and s
   assert.deepEqual(parseSettings({ ...LF, localFirst: { ...LF.localFirst, e17ShadowShare: 0 }, experiments: { factors: { E17: { enabled: false } } } }, LATER).problems, []);
 });
 
+// rv-lf18 m4: E17's qwen arm needs the local reviewer member (`localFirst.reviewers.local`, default qwen-local): a setup without it would run
+// cloud against cloud (every qwen review falls back, REV-6) and call the result an experiment. Same outcome as the share's: one problem, E17 off.
+test("stage 5: E17 enabled without a live local reviewer member is a settings problem and stays at its default (m4)", async () => {
+  const on = { E17: SECOND(2) };
+  const cases: [string, Record<string, unknown>, string][] = [
+    ["a blank member", { models: { "qwen-local": { model: "" } } }, "experiments.factors.E17 needs localFirst.reviewers.local to name an enabled local member"],
+    ["a cloud member", { localFirst: { ...LF.localFirst, reviewers: { local: "sonnet" } } }, "experiments.factors.E17 needs localFirst.reviewers.local to name an enabled local member"],
+    ["an unknown member", { localFirst: { ...LF.localFirst, reviewers: { local: "nope" } } }, "experiments.factors.E17 needs localFirst.reviewers.local to name an enabled local member"],
+  ];
+  for (const [why, more, problem] of cases) {
+    const { settings, problems } = parseSettings({ ...LF, ...more, experiments: { cloudOnlyShare: 0, factors: on } }, LATER);
+    assert.deepEqual(problems, [problem], why);
+    assert.equal(settings.experiments.factors.E17!.enabled, false, `${why}: E17 stays at its default level`);
+    const st = createArmStore(() => undefined);
+    st.start("s-main", [], settings.experiments, LATER);
+    assert.deepEqual(st.armsFor("review", "s-main:auth:abc"), [], why);
+  }
+  // both causes: one problem each, E17 off once
+  const both = parseSettings({ ...LF, models: { "qwen-local": { model: "" } }, localFirst: { ...LF.localFirst, e17ShadowShare: 0 }, experiments: { cloudOnlyShare: 0, factors: on } }, LATER);
+  assert.deepEqual(both.problems, ["experiments.factors.E17 needs localFirst.e17ShadowShare in (0, 1]", "experiments.factors.E17 needs localFirst.reviewers.local to name an enabled local member"]);
+  // the default member (qwen-local, a local route), or E17 off: no problem
+  assert.deepEqual(parseSettings({ ...LF, experiments: { factors: on } }, LATER).problems, []);
+  assert.deepEqual(parseSettings({ ...LF, models: { "qwen-local": { model: "" } }, experiments: { factors: { E17: { enabled: false } } } }, LATER).problems, []);
+});
+
 test("stage 5: without the settings no stage-5 factor is drawn: no arm on any line, the defaults", async () => {
   const a = stage5({});
   const n = await a.start({ slug: "feat", goal: "do", check: "true", estimate: { kind: "code", lines: 30 } });

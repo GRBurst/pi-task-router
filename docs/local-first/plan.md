@@ -2478,6 +2478,10 @@ gains E0b, `EVENTS_V2` `refuse`, `ENUMS_V2` `refuse.reason`), the commit message
   `e17ShadowShare` 0, -0.25 and 1.5 (one problem, E17 off, a small review goes to Sonnet without the arm), and the no-settings case (no arm on any line,
   the defaults). Red seen: the settings case (no problem). The first and E18 cases were green at once (a guard, like T2): their plants seen red (a
   factor enabled by code, `arms.ts` `effective`: all four fail; the check's `enabled = false` removed: the settings case fails; §11 row ticked).
+  Review rv-lf18 m4: the check also needs the local reviewer member (`localFirst.reviewers.local`, default `qwen-local`) to be a live member of route
+  `local`: a setup without it would run E17 cloud against cloud (every qwen review falls back, REV-6) and call it an experiment; one problem per cause
+  (`experiments.factors.E17 needs localFirst.reviewers.local to name an enabled local member`), E17 off once. Test `lf-arms-shell` "stage 5: E17 enabled without a
+  live local reviewer member …" (a blank member, a cloud member, an unknown one, both causes). Red seen: no problem.
   decisions (lf18 T8): E16's lines: the request-unit arm is on the root's plan-author `review` lines (T4); the `node`/`split`/`contact` lines of the
   request's nodes carry it through LF17's `unitLines` (D131; `armsFor("request", …)` lists every request-unit factor), so the merge of lf17 and lf18 gives
   them E16 without more code. A stage-5 test that listed exact arms of a node-bound line would break on that merge: these assert containment.
