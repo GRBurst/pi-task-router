@@ -2,6 +2,8 @@
 // LF19.T3 (spec RET-1 c; local mode retired, D59; superseded by REQ-PRO-8, S41): the local section with its branch, gate and
 // plans lines (AC-R3, L5–L7) is gone; a local main gets the coordinator section (pinned by lf-prompt "PRO-8"), whatever its
 // components, with the session's budgets (SIZE-9); a child keeps the card section without the rule (plan D5).
+// rv-lf19 m3 (AC-R3's "no line about a tool that is not there"): with `worktrees` off the section has no work-tree sentences
+// (start_branch, the split, its caps: no node exists), with `mergeGate` off no request_merge sentence.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ORCHESTRATOR_RULE, cardSection, coordinatorSection } from "../core/prompt.ts";
@@ -18,19 +20,38 @@ const fire = (h: ReturnType<typeof harness>, ctx: unknown = MAIN) => {
 };
 
 /** The coordinator section with the default budgets: tier standard (E2 disabled, SIZE-3), the default tree caps, the budgets line. */
-const S41 = coordinatorSection({ tier: "standard", budget: 150, maxChildren: 5, maxDepth: 3, planLines: 150 }, budgetLine("standard", localFirst(defaults()), {}));
+const B = { tier: "standard", budget: 150, maxChildren: 5, maxDepth: 3, planLines: 150 };
+const LINE = budgetLine("standard", localFirst(defaults()), {});
+const S41 = coordinatorSection(B, LINE);
 const OFF = { enabled: "off" };
 /** Every component set the legacy section followed (AC-R3: none, worktrees, worktrees + mergeGate, all, mergeGate only). */
 const COMPONENTS: Record<string, unknown>[] = [
   { worktrees: OFF, mergeGate: OFF, plans: OFF }, { mergeGate: OFF, plans: OFF }, { plans: OFF }, {}, { worktrees: OFF },
 ];
 
-test("RET-1 c: a local main gets the coordinator section, whatever its components", () => {
+/** S41's sentences without the tree's (start_branch and the split; the child's split) and without the merge's. */
+const TREE = [
+  "Start every package with start_branch and an estimate; above the budget, split it: at most 5 children per node, depth at most 3 below the request, plans at most 150 lines. ",
+  "One fresh child per package; it either does its package or submits a split and ends — you start the children of a split. ",
+];
+const MERGE = "Merge with request_merge; the router chooses the reviewer and queues merges.";
+const without = (tree: boolean, merge: boolean): string => {
+  let s = S41;
+  if (tree) for (const x of TREE) s = s.replace(x, "");
+  if (merge) s = s.replace(MERGE, "");
+  return s.replace(" \n", "\n");
+};
+
+test("RET-1 c: a local main gets the coordinator section with the sentences of its active components", () => {
   for (const c of COMPONENTS) {
     const text = fire(harness({ policyApi: 3, settings: { mode: "local", ...c } as never }));
-    assert.equal(text, S41, JSON.stringify(c));
+    const wt = "worktrees" in c, mg = "mergeGate" in c;
+    assert.equal(text, without(wt, mg), JSON.stringify(c));
+    assert.equal(text.includes("start_branch"), !wt, JSON.stringify(c));
+    assert.equal(text.includes("request_merge"), !mg, JSON.stringify(c));
     assert.ok(!text.includes(ORCHESTRATOR_RULE) && !text.includes("## Local mode") && !text.includes("plan_request"), JSON.stringify(c));
   }
+  assert.equal(coordinatorSection(B, LINE, { worktrees: true, mergeGate: true }), S41, "both on: S41 as pinned");
   assert.equal(fire(harness({ policyApi: 3, settings: { mode: "local" } as never })), fire(harness({ policyApi: 3, settings: { mode: "local" } as never })), "stable across sessions (cache)");
 });
 

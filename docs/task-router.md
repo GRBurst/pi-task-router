@@ -107,7 +107,9 @@ arm. Under local-first:
 - *The section.* The main gets the coordinator section instead of the task
   cards: the session's tier budget (`standard` = `localFirst.tiers.standard`
   changed lines per package), the tree caps (`localFirst.tree`) and the
-  do-or-split rule.
+  do-or-split rule. It names only the tools the session has: with `worktrees`
+  off it has no tree sentences (no `start_branch`, no split: no node exists),
+  with `mergeGate` off no `request_merge` sentence.
 - *Tools and hooks.* The local components whose switch is `auto`
   (`worktrees`, `mergeGate`, `plans`, `hints`) are on:
   `start_branch`, `request_merge`, `split`, `plan_request` and `amend_plan` register at

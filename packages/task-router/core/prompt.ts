@@ -46,13 +46,20 @@ A rejected card comes back with the reason. Passing model/thinkingLevel is only 
 
 /** S41's values: the session's tier and its budget in changed lines (SIZE-3), the tree caps and the plan budget (spec §2.1). */
 export type Budgets = { tier: string; budget: number; maxChildren: number; maxDepth: number; planLines: number };
+/** The tools the section may name (rv-lf19 m3, AC-R3: no sentence about a tool that is not there): the session's active set. */
+export type CoordinatorTools = { worktrees: boolean; mergeGate: boolean };
 /** The local-first main's section (S41, PRO-8; text pinned by test/lf-prompt.test.ts): the coordinator's rules with the session's
- *  budgets; `budgets`: SIZE-9's line (`budgetLine`), on a line of its own after S41. */
-export const coordinatorSection = (b: Budgets, budgets?: string): string => `${coordinator(b)}${budgets === undefined ? "" : `\n${budgets}`}`;
-const coordinator = (b: Budgets): string =>
-  "You coordinate; local children do the work. " +
-  `Tier budget this session: ${b.tier} = ${b.budget} changed lines per package (inert unlimited). ` +
-  `Start every package with start_branch and an estimate; above the budget, split it: at most ${b.maxChildren} children per node, ` +
-  `depth at most ${b.maxDepth} below the request, plans at most ${b.planLines} lines. ` +
-  "One fresh child per package; it either does its package or submits a split and ends — you start the children of a split. " +
-  "Merge with request_merge; the router chooses the reviewer and queues merges.";
+ *  budgets; `budgets`: SIZE-9's line (`budgetLine`), on a line of its own after S41. Without `worktrees` there is no work tree
+ *  (start_branch makes its nodes, the split tool needs it): no tree sentences; without `mergeGate` no merge sentence. */
+export const coordinatorSection = (b: Budgets, budgets?: string, tools: CoordinatorTools = { worktrees: true, mergeGate: true }): string =>
+  `${coordinator(b, tools)}${budgets === undefined ? "" : `\n${budgets}`}`;
+const coordinator = (b: Budgets, tools: CoordinatorTools): string => [
+  "You coordinate; local children do the work.",
+  `Tier budget this session: ${b.tier} = ${b.budget} changed lines per package (inert unlimited).`,
+  ...(tools.worktrees ? [
+    `Start every package with start_branch and an estimate; above the budget, split it: at most ${b.maxChildren} children per node, ` +
+    `depth at most ${b.maxDepth} below the request, plans at most ${b.planLines} lines.`,
+    "One fresh child per package; it either does its package or submits a split and ends — you start the children of a split.",
+  ] : []),
+  ...(tools.mergeGate ? ["Merge with request_merge; the router chooses the reviewer and queues merges."] : []),
+].join(" ");

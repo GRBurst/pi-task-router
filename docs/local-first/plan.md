@@ -2404,6 +2404,9 @@ commit: "local mode retired (D59); superseded by REQ-…".
 
 #### LF19.T3 The section (RET-1 c) `[x] done`
 - Files: `core/prompt.ts`; test `local-prompt` (`localSection` cases → S41).
+- As built (rv-lf19 m3, AC-R3 kept): S41 names only the tools the session has: with `worktrees` off no tree sentences
+  (start_branch, the split and its caps, the child's split: no node exists), with `mergeGate` off no merge sentence; both on =
+  S41 as pinned (`coordinatorSection(b, budgets, tools)`, the shell passes the local session's components).
 
 #### LF19.T4 Overseer budget and steer default (RET-1 d) `[x] done`
 - Files: `core/local/overseer.ts`, `core/local/steer.ts`; tests `local-overseer`, `local-overseer-shell`, `local-steer` (→ CON-10, CON-11).
