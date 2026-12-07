@@ -26,8 +26,8 @@ import { createGate, runCheck } from "./gate.ts";
 import type { Runner } from "./gate.ts";
 import { createGuards } from "./guards.ts";
 import { createOutcomeLog } from "./log.ts";
-import { cardSection, coordinatorSection, localSection } from "./prompt.ts";
-import { activeSet, componentOn, isLocal, opusLeft, statusText } from "./local/mode.ts";
+import { cardSection, coordinatorSection } from "./prompt.ts";
+import { componentOn, opusLeft, statusText } from "./local/mode.ts";
 import { installLocal } from "./local/install.ts";
 import { createTreeStore } from "./local/treestore.ts";
 import { createMergeQueue } from "./local/mqueue.ts";
@@ -585,17 +585,16 @@ export function install(pi: PiLike, deps: Deps) {
     if (!sections) return;
     if (!active) { delete sections.task_cards; return; }
     // The rule is the main session's: a child shares its settings, so `delegation.rule` reads "on" there too.
-    // Local mode (design §2.3, LD3): the main gets the local section and never the rule, whatever the settings say; a child that
-    // loads the router anyway keeps today's section without the rule (plan D5).
-    // PRO-7: the section follows the session's profile (cloud-first: the card section). PRO-8 (S41): a local-first main
-    // coordinates; its session tier is `standard` while E2 is disabled (SIZE-3); SIZE-9: then the budgets line.
+    // A local main never gets the rule, whatever the settings say; a child that loads the router anyway keeps today's section
+    // without the rule (plan D5). PRO-7: the section follows the session's profile (cloud-first: the card section). PRO-8 (S41):
+    // a local main coordinates (RET-1 c: the legacy local mode too); its session tier is `standard` while E2 is disabled (SIZE-3);
+    // SIZE-9: then the budgets line.
     const p = profile.current(), cloud = p === "cloud-first", child = isChild(ctx);
     const coordinate = (): string => {
       const a = armMap(), tier = strategy.sessionTier(a);
       return coordinatorSection({ tier, budget: strategy.tierBudget(tier, "standard"), ...strategy.treeCaps(a) }, budgetLine(tier, strategy, a));
     };
-    if (settings.routing) sections.task_cards = cloud || child ? cardSection(settings, cloud && settings.delegation.rule === "on" && !child)
-      : p === "local-first" ? coordinate() : localSection(settings, activeSet(settings, true));
+    if (settings.routing) sections.task_cards = cloud || child ? cardSection(settings, cloud && settings.delegation.rule === "on" && !child) : coordinate();
     else delete sections.task_cards;
   });
 

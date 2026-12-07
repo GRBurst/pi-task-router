@@ -1,8 +1,12 @@
-// Local mode L1.T5 (design §2.3, LD3, AC-R3, AC-N3): a local main gets the short local section; default mode keeps today's.
+// Local mode L1.T5 (design §2.3, LD3, AC-R3, AC-N3): a local main gets its own section; default mode keeps today's.
+// LF19.T3 (spec RET-1 c; local mode retired, D59; superseded by REQ-PRO-8, S41): the local section with its branch, gate and
+// plans lines (AC-R3, L5–L7) is gone; a local main gets the coordinator section (pinned by lf-prompt "PRO-8"), whatever its
+// components, with the session's budgets (SIZE-9); a child keeps the card section without the rule (plan D5).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ORCHESTRATOR_RULE, cardSchema, cardSection, localSection } from "../core/prompt.ts";
-import { defaults, parseSettings } from "../core/settings.ts";
+import { ORCHESTRATOR_RULE, cardSection, coordinatorSection } from "../core/prompt.ts";
+import { budgetLine, localFirst } from "../core/strategy/local-first.ts";
+import { defaults } from "../core/settings.ts";
 import { harness } from "./harness.ts";
 
 const MAIN = { sessionManager: { getSessionId: () => "s-main" } };
@@ -13,83 +17,30 @@ const fire = (h: ReturnType<typeof harness>, ctx: unknown = MAIN) => {
   return options.sections.task_cards;
 };
 
-/** Local mode with every component that adds section lines off (plan X31: the L1 literal stays, its input changes). */
-const BARE = { mode: "local", worktrees: { enabled: "off" }, mergeGate: { enabled: "off" }, plans: { enabled: "off" } } as never;
+/** The coordinator section with the default budgets: tier standard (E2 disabled, SIZE-3), the default tree caps, the budgets line. */
+const S41 = coordinatorSection({ tier: "standard", budget: 150, maxChildren: 5, maxDepth: 3, planLines: 150 }, budgetLine("standard", localFirst(defaults()), {}));
+const OFF = { enabled: "off" };
+/** Every component set the legacy section followed (AC-R3: none, worktrees, worktrees + mergeGate, all, mergeGate only). */
+const COMPONENTS: Record<string, unknown>[] = [
+  { worktrees: OFF, mergeGate: OFF, plans: OFF }, { mergeGate: OFF, plans: OFF }, { plans: OFF }, {}, { worktrees: OFF },
+];
 
-/** The section as a model reads it (design §2.3 without the branch and plan lines, plan D4); the schema is spliced. */
-const PINNED = (schema: string) => `## Local mode
-
-You do most of the work yourself. Spawn a subagent only when a task needs more ability than yours
-(design, security, concurrency, an unknown root cause) or when a <router-hint> says so. After spawning,
-end your turn; the child's report wakes you.
-<router-hint> notes report what the router measured. Act on them.
-
-Task card (spawn_subagent \`task\`; do not set model or thinkingLevel):
-${schema}
-{"kind":"debug-design","files":["src/a.ts"],"check":"npm test -- a","acceptance":["a() handles empty input"],"t0":{"bounded":true,"specified":true,"verifiable":true,"lowRisk":true,"small":true,"linear":true},"t2":[]}`;
-
-test("AC-R3 pinned text: local mode sets task_cards to the local section", () => {
-  const text = fire(harness({ settings: BARE }));
-  assert.equal(text, PINNED(cardSchema(defaults())));
-  assert.equal(text, localSection(parseSettings({ mode: "local" }).settings));
-  assert.ok(text.includes(cardSchema(defaults())));
-  assert.ok(!text.includes(ORCHESTRATOR_RULE));
-  assert.equal(fire(harness({ settings: BARE })), text, "stable across sessions (cache)");
+test("RET-1 c: a local main gets the coordinator section, whatever its components", () => {
+  for (const c of COMPONENTS) {
+    const text = fire(harness({ settings: { mode: "local", ...c } as never }));
+    assert.equal(text, S41, JSON.stringify(c));
+    assert.ok(!text.includes(ORCHESTRATOR_RULE) && !text.includes("## Local mode") && !text.includes("plan_request"), JSON.stringify(c));
+  }
+  assert.equal(fire(harness({ settings: { mode: "local" } as never })), fire(harness({ settings: { mode: "local" } as never })), "stable across sessions (cache)");
 });
 
-// The rule is set through settings (local-first LF1.T1b: no experiments read, NR-3).
-test("LD3: delegationRule on, local → localSection", () => {
-  const text = fire(harness({ settings: { ...(BARE as object), delegation: { rule: "on" } } as never }));
-  assert.equal(text, PINNED(cardSchema(defaults())));
-  assert.ok(!text.includes(ORCHESTRATOR_RULE));
+// The rule is set through settings (local-first LF1.T1b: no experiments read, NR-3); a local main never gets it.
+test("RET-1 c: delegationRule on, local → the coordinator section", () => {
+  assert.equal(fire(harness({ settings: { mode: "local", delegation: { rule: "on" } } as never })), S41);
 });
 
-const BRANCH_ONLY = "Code changes happen on branches: start_branch, then edit and commit in its worktree (absolute paths).";
-/** PINNED with the worktrees line after the sentence about the child's report. */
-const WITH_BRANCH = (schema: string) => PINNED(schema).replace("the child's report wakes you.\n", `the child's report wakes you.\n${BRANCH_ONLY}\n`);
-
-test("AC-R3 worktrees: with worktrees active (local mode) the section holds the branch line after the child sentence, nothing else changes", () => {
-  const text = fire(harness({ settings: { mode: "local", mergeGate: { enabled: "off" }, plans: { enabled: "off" } } as never }));
-  assert.equal(text, WITH_BRANCH(cardSchema(defaults())));
-  assert.equal(text, localSection(parseSettings({ mode: "local" }).settings, { worktrees: true, mergeGate: false, plans: false }));
-  assert.ok(text.includes(BRANCH_ONLY));
-  assert.ok(!text.includes("request_merge") && !text.includes("plan_request"), "no line about a tool that is not there");
-  assert.equal(localSection(parseSettings({ mode: "local" }).settings), PINNED(cardSchema(defaults())), "no active set: today's literal");
-});
-
-test("the section follows the active set: worktrees and mergeGate off → no branch line; default-mode settings with worktrees on → the card section", () => {
-  assert.equal(fire(harness({ settings: { mode: "local", worktrees: { enabled: "off" }, mergeGate: { enabled: "off" } } as never })), PINNED(cardSchema(defaults())));
+test("default-mode settings with worktrees on → the card section", () => {
   assert.equal(fire(harness({ settings: { worktrees: { enabled: "on" } } as never })), cardSection(defaults(), false));
-});
-
-// L6.T13 (plan S25, Q17): the merge gate's lines.
-const BRANCH_FULL = `Code changes happen on branches: start_branch, then edit and commit in its worktree (absolute paths),
-then request_merge. You cannot merge, push or commit to a main branch; the router blocks it.`;
-const GATE_ONLY = "Merge into a main branch only with request_merge. You cannot merge, push or commit to a main branch; the router blocks it.";
-const WITH = (schema: string, line: string) => PINNED(schema).replace("the child's report wakes you.\n", `the child's report wakes you.\n${line}\n`);
-
-test("AC-R3 worktrees+mergeGate: the full branch line (design §2.3)", () => {
-  const text = fire(harness({ settings: { mode: "local", plans: { enabled: "off" } } as never }));
-  assert.equal(text, WITH(cardSchema(defaults()), BRANCH_FULL));
-  assert.equal(text, localSection(parseSettings({ mode: "local" }).settings, { worktrees: true, mergeGate: true, plans: false }));
-  assert.ok(!text.includes(BRANCH_ONLY + "\n"));
-});
-
-// L7.T17 (plan S25, Q17): the plans line after the branch line.
-const PLANS = `A request that needs more than one branch starts with plan_request. Follow the plan file, tick only your
-task's checkbox, and change the plan only with amend_plan.`;
-
-test("AC-R3 all: worktrees, mergeGate and plans active → the full branch line, then the plans line (design §2.3)", () => {
-  const text = fire(harness({ settings: { mode: "local" } as never }));
-  assert.equal(text, WITH(cardSchema(defaults()), `${BRANCH_FULL}\n${PLANS}`));
-  assert.equal(text, localSection(parseSettings({ mode: "local" }).settings, { worktrees: true, mergeGate: true, plans: true }));
-  assert.ok(!fire(harness({ settings: { mode: "local", plans: { enabled: "off" } } as never })).includes("plan_request"));
-});
-
-test("AC-R3 mergeGate only: the gate line", () => {
-  const text = fire(harness({ settings: { mode: "local", worktrees: { enabled: "off" } } as never }));
-  assert.equal(text, WITH(cardSchema(defaults()), GATE_ONLY));
-  assert.ok(!text.includes("start_branch"));
 });
 
 test("default mode section", () => {

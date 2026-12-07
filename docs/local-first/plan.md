@@ -2397,7 +2397,7 @@ commit: "local mode retired (D59); superseded by REQ-…".
 #### LF19.T2 The gate (RET-1 b) `[x] done`
 - Files: `core/local/merge.ts`; tests `local-merge-refuse`, `local-merge-plan` (size cases → SIZE-8 expectations).
 
-#### LF19.T3 The section (RET-1 c) `[ ] todo`
+#### LF19.T3 The section (RET-1 c) `[x] done`
 - Files: `core/prompt.ts`; test `local-prompt` (`localSection` cases → S41).
 
 #### LF19.T4 Overseer budget and steer default (RET-1 d) `[ ] todo`

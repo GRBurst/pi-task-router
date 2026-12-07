@@ -9,8 +9,7 @@ import { harness } from "./harness.ts";
 import { seeded } from "./rand.ts";
 import { PROFILE_TYPE, createRoutingProfile } from "../core/profile.ts";
 import { parseSettings } from "../core/settings.ts";
-import { cardSection, localSection } from "../core/prompt.ts";
-import { activeSet } from "../core/local/mode.ts";
+import { cardSection } from "../core/prompt.ts";
 import { LF, treeRig } from "./tree-rig.ts";
 import { MERGE_REASON } from "../core/local/gitcmd.ts";
 
@@ -222,10 +221,11 @@ test("PRO-7", async () => {
   assert.deepEqual(s.h.f.hookNames(), hooks, "hooks registered once");
 });
 
-test("PRO-7 legacy local mode: the install-time tools and section, no setActiveTools", async () => {
+// LF19.T3 (local mode retired, D59; superseded by REQ-PRO-8, S41): its section is the coordinator's.
+test("PRO-7 legacy local mode: the install-time tools and the coordinator section, no setActiveTools", async () => {
   const s = rig7("s-p7l", { mode: "local" });
   assert.deepEqual([s.tools(), s.active(), s.h.f.activeSets], [LOCAL_TOOLS, LOCAL_TOOLS, []]);
-  assert.equal(s.section(), localSection(s.h.router.settings, activeSet(s.h.router.settings)));
+  assert.ok(String(s.section()).startsWith("You coordinate; local children do the work. "), String(s.section()));
   assert.equal(await s.blocks(), 1);
 });
 
