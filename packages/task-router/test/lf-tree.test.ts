@@ -9,7 +9,7 @@ import { defaults, parseSettings } from "../core/settings.ts";
 import { TREE_TYPE } from "../core/local/treestore.ts";
 import { placePackage, type Placement } from "../core/local/package.ts";
 import { harness } from "./harness.ts";
-import { treeRig } from "./tree-rig.ts";
+import { LF, treeRig } from "./tree-rig.ts";
 import type { ContactKind, LadderStep } from "../core/strategy/types.ts";
 
 const CONTACTS: ContactKind[] = ["review", "plan-review", "integration", "corrective", "handoff", "spot", "fit", "worker"];
@@ -207,4 +207,27 @@ test("D131 unit keys", () => {
   assert.deepEqual(asked("auth.form.x").calls, ["node s-main:auth.form.x", "package s-main:auth.form.x", "request s-main:auth"]);
   assert.deepEqual(asked("auth").calls, ["node s-main:auth", "package s-main:auth", "request s-main:auth"]);
   assert.deepEqual(asked("ghost").calls, ["node s-main:ghost", "package s-main:ghost", "request s-main:ghost"], "outside the tree: its own request");
+});
+
+// LF18.T3 (spec §2.8 E15, TREE-2): E15 sets the plan budgets, `<children>x<lines>`: `5x150` (the default, the settings') or `3x80`.
+// A drawn level replaces maxChildren and planLines alone; a level that is no `<n>x<n>` leaves the settings' caps.
+test("E15", async () => {
+  const s = localFirst(defaults()), base = s.treeCaps({});
+  assert.deepEqual(s.treeCaps({ E15: "3x80" }), { maxDepth: 3, maxChildren: 3, planLines: 80 });
+  assert.deepEqual(s.treeCaps({ E15: "5x150" }), base, "the first level is the default");
+  assert.deepEqual(s.treeCaps({ E15: "many" }), base);
+  assert.deepEqual(s.treeCaps({ E15: "0x80" }), base, "no split has 0 children");
+  const own = localFirst(parseSettings({ localFirst: { tree: { maxDepth: 2, maxChildren: 4, planLines: 100 } } }).settings);
+  assert.deepEqual(own.treeCaps({ E15: "3x80" }), { maxDepth: 2, maxChildren: 3, planLines: 80 });
+  // the shell: a session whose E15 is `3x80` refuses a split of four children, and says maxChildren 3
+  const raw = { ...LF, experiments: { cloudOnlyShare: 0, factors: { E15: { enabled: true, weights: [0, 1] } } } };
+  const x = treeRig(raw, undefined, { extra: { settings: parseSettings(raw, "9.9.9").settings } });
+  assert.deepEqual(x.h.router.arms.armsFor("session", "s-main"), ["E15=3x80"]);
+  await x.start({ slug: "auth", goal: "add a login", check: "true", estimate: { kind: "plan", lines: 0 } });
+  const kids = ["a", "b", "c", "d"].map((slug) => ({ slug, goal: slug, files: [`src/${slug}/**`], estimate: { lines: 20, kind: "code" }, check: "true" }));
+  const four = await x.call("split", { summary: "four", children: kids });
+  assert.equal(four.isError, true);
+  assert.match(four.content[0]!.text, /a split has 1 to maxChildren 3/);
+  const three = await x.call("split", { summary: "three", children: kids.slice(0, 3) });
+  assert.equal(three.isError, undefined, three.content[0]!.text);
 });

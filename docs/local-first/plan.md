@@ -2371,9 +2371,13 @@ gains E0b, `EVENTS_V2` `refuse`, `ENUMS_V2` `refuse.reason`), the commit message
   arms), so the guard was green at once. Test `lf-context` "E14" (registry-driven: each factor's first level is the default, its second changes its
   own field alone, all four together). Plant seen red: `E14b=32k` also moving `childSoft` fails it (and "LOC-5 context(arms)").
 
-#### LF18.T3 E15 plan budgets `[ ] todo`
+#### LF18.T3 E15 plan budgets `[x] done`
 - Files: `core/strategy/local-first.ts` (`treeCaps`); test `lf-tree` "E15".
 - RED: `{E15: "3x80"}` → `maxChildren 3`, `planLines 80`.
+- As built (lf18): `planBudget(level)` in `core/strategy/limits.ts` (`<n>x<n>`, both ≥ 1, else nothing) laid over the settings' caps in `treeCaps(a)`; every reader
+  already goes through `strategy.treeCaps(arms)`, so the split's refusal, the crossing's `planLines`, the briefing's budgets line and the coordinator's section follow.
+  `lf-tree` "E15": the strategy (`3x80`, the default level, an unparsable level, `0x80`, custom settings) and the shell (E15 enabled, weights [0, 1]: a split of four
+  children is refused with `maxChildren 3`, three go through). Red seen: `treeCaps` ignored the arm. `treeCaps`'s line also holds LF17.T1's E6 (merge: both spreads).
 
 #### LF18.T4 E16 Opus authors the top-level plan (TREE-12 b) `[ ] todo`
 - Files: `core/local/planflow.ts`, `core/local/splittool.ts`; test `lf-top-plan` "TREE-12 opus".

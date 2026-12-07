@@ -33,3 +33,9 @@ export const context = (base: ContextBase): Strategy["context"] => (a) => ({
   mainFold: kTokens(a.E14f) ?? base.mainFoldTokens,
   uncached: kTokens(a.E14b) ?? base.uncachedBreakerTokens,
 });
+
+/** E15 (spec §2.8): the plan budgets, `<children>x<lines>` (`5x150`, `3x80`); nothing for a level that is not both counts ≥ 1. */
+export const planBudget = (level: string | undefined): { maxChildren: number; planLines: number } | undefined => {
+  const m = /^([1-9][0-9]*)x([1-9][0-9]*)$/.exec(level ?? "");
+  return m ? { maxChildren: Number(m[1]), planLines: Number(m[2]) } : undefined;
+};

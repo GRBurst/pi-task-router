@@ -9,7 +9,7 @@ import { points } from "./points.ts";
 import { ladder } from "./ladder.ts";
 import { breaker } from "./breakers.ts";
 import { createQuotaRule } from "./quota-rule.ts";
-import { child, context } from "./limits.ts";
+import { child, context, planBudget } from "./limits.ts";
 
 /** SIZE-9: the budgets line (`brief.ts`), and LF13's `lean` and `LEAN_TOOLS`, re-exported here: the mechanism reaches strategy files only through this one (NR-6). */
 export { budgetLine, lean, LEAN_TOOLS } from "./brief.ts";
@@ -26,8 +26,9 @@ export const localFirst = (settings: RouterSettings): Strategy => {
     sessionTier,
     tierBudget: tiers.tierBudget,
     tierOfLines: tiers.tierOfLines,
-    // E6 (LF17.T1, spec §2.8): `flat` caps the tree at depth 1 (the request splits, its children do not); E15 draws the rest later
-    treeCaps: (a) => ({ ...settings.localFirst.tree, ...(a.E6 === "flat" && { maxDepth: 1 }) }),
+    // E6 (LF17.T1, spec §2.8): `flat` caps the tree at depth 1 (the request splits, its children do not); E15 (LF18.T3): the plan
+    // budgets, `<children>x<lines>`, over the settings' caps. Independent fields: a request's E6 and the session's E15 both apply (m6)
+    treeCaps: (a) => ({ ...settings.localFirst.tree, ...(a.E6 === "flat" && { maxDepth: 1 }), ...planBudget(a.E15) }),
     classify,
     reviewer,
     points,
