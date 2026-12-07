@@ -90,11 +90,27 @@ spawn policy API 3 as well, or `settings.localFirst.experimental = true`). It fo
 
 The legacy local mode is retired; its components serve local-first sessions.
 Breaking: `localMode.enable` now selects `profile = "local-first"` and needs the actor's API 3 (or `settings.localFirst.experimental = true`); `mode: "local"` is deprecated.
-The module writes `settings.profile` instead of `settings.mode`, and an actor
-below API 3 fails its assertion. A settings file with `mode: "local"` is read
-as `profile: "local-first"` and reports `mode is deprecated; use profile`;
-replace it with `profile`. The details: `docs/task-router.md` (Local
-components).
+The module writes `settings.profile` instead of `settings.mode`; an actor
+below API 3 fails its assertion, and so does a `settings.profile` other than
+`local-first` beside `localMode.enable`. In the settings file the key `mode`
+(`"local"` and `"default"` alike) is read as `profile` (`"local"` →
+`local-first`) and reports `mode is deprecated; use profile`: replace it with
+`profile`. A former local-mode session now runs as a full local-first session:
+
+- at each start the router sets the main model to `localFirst.startMember`
+  (default `qwen-local`) at `xhigh`, unless pi got `--model` or `--models` or
+  restores a resumed session's model: a Claude main is switched to the local
+  model;
+- cards are placed local or cloud by their kind
+  (`profiles.<kind>.localFirst.placement`);
+- the main gets the coordinator section instead of `## Local mode`, and
+  `start_branch` needs an `estimate` (each branch is a node of the work tree);
+- the merge gate refuses no size, the Opus session budget does not apply, a
+  steer review runs only as an experiment arm (E11), and a rejected branch goes
+  through its review rounds and the ladder instead of the gate fixer;
+- the status line reads `local-first` (no `local (main: …)`).
+
+The details: `docs/task-router.md` (Routing profiles, Local components).
 
 ## Without Nix
 

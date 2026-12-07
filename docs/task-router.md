@@ -960,9 +960,10 @@ writes into it are blocked and `request_merge` answers `fixer-running` until
 the fixer reports to main (the router then kills it) or dies. A fixer round
 rejected again with `fixerRounds` (1) used up makes the branch `blocked`:
 abandon it and start a smaller one. `fixerRounds: 0` spawns no fixer (every
-rejection answers `revise`). The fixer serves a branch without a node (a
-cloud-first session's); a local session's branch is a node, whose rejections
-use its review rounds and then its ladder (CON-1, CON-4; RET-1 e, D129).
+rejection answers `revise`). The fixer serves a branch without a node (a plan
+unit or a hand-made branch, in any session); a slug start in a local session
+is a node, whose rejections use its review rounds and then its ladder, whose
+hand-off is the fixer one tier up (CON-1, CON-4; RET-1 e, D129).
 
 Git guard: a `bash` or `powershell` call of the main session, of a routed
 child or of the fixer that would write a main branch is blocked with "merging
@@ -1187,7 +1188,11 @@ defaults are `defaults()` in `packages/task-router/core/settings.ts`, the rules
 `session_start` as `<path>: <why>; default kept`. Counts are positive integers,
 but `overseer.budget`, `overseer.steerBudget`, `overseer.resubmits` and
 `mergeGate.fixerRounds` may be 0; member references and their efforts are
-checked only while a local component can run.
+checked only while a local component can run. These rules run once, for the
+profile a session starts with: a cloud-first start that a stored profile
+entry or `/profile` turns local-first keeps the cloud-first result (a
+`plans: "on"` switched off stays off; with every component `"auto"` the
+member references stay unchecked).
 
 | Key | Default | Unit, values | Effect |
 |---|---|---|---|
