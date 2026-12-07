@@ -51,3 +51,38 @@ test("the mechanism reads the tree caps with the session's arms (review lf56 nit
   const bad = sources().filter((f) => !f.startsWith(`${STRATEGY}/`) && /treeCaps\(\s*\{\s*\}\s*\)/.test(readFileSync(join(ROOT, f), "utf8")));
   assert.deepEqual(bad, []);
 });
+
+// LF19 (spec RET-1 f, D59): no code path keys on the legacy `isLocal(settings)`; the session's profile decides. A call of
+// `componentOn(s, c)` or `activeSet(s)` without its `local` argument takes the default `local = isLocal(s)`, so it is flagged too
+// (LF3 review, open decision 2). The scanned files grow with LF19.T6a–T6c.
+const RET1_FILES = ["core/shell.ts", "core/policy.ts"];
+/** The calls of `name` in `src` with their top-level argument count (comments stripped; `name` not part of a longer name). */
+const callsOf = (src: string, name: string): { at: number; args: number }[] => {
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " ")).replace(/\/\/[^\n]*/g, (c) => " ".repeat(c.length));
+  const out: { at: number; args: number }[] = [];
+  for (const m of code.matchAll(new RegExp(`(?<![\\w$.])${name}\\(`, "g"))) {
+    let depth = 0, commas = 0, empty = true, i = m.index! + name.length;
+    for (; i < code.length; i++) {
+      const ch = code[i]!;
+      if ("([{".includes(ch)) depth++;
+      else if (")]}".includes(ch) && --depth === 0) break;
+      else if (ch === "," && depth === 1) commas++;
+      else if (depth === 1 && !/\s/.test(ch)) empty = false;
+    }
+    out.push({ at: code.slice(0, m.index).split("\n").length, args: empty ? 0 : commas + 1 });
+  }
+  return out;
+};
+const legacyReads = (file: string): string[] => {
+  const src = readFileSync(join(ROOT, file), "utf8");
+  return [...callsOf(src, "isLocal").map((c) => `${file}:${c.at} isLocal(`),
+    ...callsOf(src, "componentOn").filter((c) => c.args < 3).map((c) => `${file}:${c.at} componentOn( without local`),
+    ...callsOf(src, "activeSet").filter((c) => c.args < 2).map((c) => `${file}:${c.at} activeSet( without local`)];
+};
+
+test("RET-1 no isLocal", () => {
+  // the scanner itself: a call, a defaulted call, a full call, a longer name and a comment
+  const probe = "isLocal(s); componentOn(s, \"hints\"); componentOn(s, c, f(a, b)); activeSet(s, true); xisLocal(s); // isLocal(s)";
+  assert.deepEqual([callsOf(probe, "isLocal").length, callsOf(probe, "componentOn").map((c) => c.args), callsOf(probe, "activeSet").map((c) => c.args)], [1, [2, 3], [2]]);
+  assert.deepEqual(RET1_FILES.flatMap(legacyReads), []);
+});

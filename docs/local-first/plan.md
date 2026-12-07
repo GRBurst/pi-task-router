@@ -2406,7 +2406,7 @@ commit: "local mode retired (D59); superseded by REQ-…".
 #### LF19.T5 Fixer → ladder (RET-1 e) `[ ] todo`
 - Files: `core/local/merge.ts`, `core/local/ladderdrive.ts`; test `local-fixer` (→ CON-4 hand-off).
 
-#### LF19.T6a No `isLocal` in the shell and the policy (RET-1 f) `[ ] todo`
+#### LF19.T6a No `isLocal` in the shell and the policy (RET-1 f) `[x] done`
 - Files: `core/shell.ts`, `core/policy.ts`; test `lf-seams` "RET-1 no isLocal" (scan of the two files).
 - RED: the scan finds `isLocal(` in both; `local-default` and `policy` green.
 - GREEN: read `profile.current()` (the per-session store) instead; the install-time `model_select` and section

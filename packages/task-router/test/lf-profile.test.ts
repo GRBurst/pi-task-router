@@ -310,3 +310,37 @@ test("PRO-6 named branch", async () => {
   const own = await s.call("request_merge", {});
   assert.deepEqual([own.details.status, own.details.reason], ["refused", "plan-changed"]);
 });
+
+// LF19.T6a (spec RET-1 f, PRO-7; the LF3 review's interim notes): the shell and the policy read the session's profile, not the
+// legacy `isLocal(settings)`. A local-first session that started a branch gives a card without `cwd` the branch's worktree (LD2),
+// and the delegation nudge (task cards) is off while the session coordinates (S41); a switch to cloud-first brings it back.
+const RET1_FS = { exists: (p: string) => p.startsWith("/wt/src/") || p.startsWith("/work/src/"), size: () => 1000, isDir: (p: string) => ["/wt", "/wt/src", "/work"].includes(p) };
+function ret1(raw: Record<string, unknown>) {
+  const h = harness({ apiExt: true, policyApi: 3,
+    extra: { fs: RET1_FS, argv: ["--model"], settings: parseSettings({ experiments: { cloudOnlyShare: 0 }, ...raw }).settings } as never });
+  const ctx = { sessionManager: { getSessionId: () => "s-ret1" } };
+  h.f.fire("session_start", {}, ctx);
+  return { h, ctx };
+}
+const NUDGE_TURN = { message: { stopReason: "toolUse" }, toolResults: Array(20).fill({ toolName: "edit" }) };
+
+test("RET-1 f worktree cwd", async () => {
+  for (const [raw, want] of [[{ profile: "local-first" }, "/wt"], [{}, undefined]] as const) {
+    const { h } = ret1(raw);
+    h.router.branches.put({ repo: "/r/x", branch: "lm/a", worktree: "/wt", base: "b", state: "active", rejections: 0, fixerRuns: 0 });
+    const r = await h.a.spawn({ name: "c1", task: { kind: "implement", files: ["src/a.ts"], check: "npm test", acceptance: ["tests pass"],
+      t0: { bounded: true, specified: true, verifiable: true, lowRisk: true, small: true, linear: true }, t2: [] } });
+    assert.ok(!("reject" in r), JSON.stringify(r));
+    assert.equal((r as { cwd?: string }).cwd, want, JSON.stringify(raw));
+  }
+});
+
+test("RET-1 f nudge", async () => {
+  const { h, ctx } = ret1({ profile: "local-first" });
+  const nudges = () => h.f.sent.filter((s) => s.msg.customType === "task-router/delegation-nudge").length;
+  for (let i = 0; i < 3; i++) h.f.fire("turn_end", NUDGE_TURN, ctx);
+  assert.equal(nudges(), 0, "a local-first session coordinates: no task-card nudge");
+  await h.f.commands.get("profile")!.handler("cloud-first", ctx);
+  for (let i = 0; i < 3; i++) h.f.fire("turn_end", NUDGE_TURN, ctx);
+  assert.ok(nudges() > 0, "back in cloud-first the nudge is on");
+});

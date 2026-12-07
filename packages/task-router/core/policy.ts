@@ -10,7 +10,7 @@ import type { Named } from "./members.ts";
 import type { MemberCounter } from "./counter.ts";
 import type { Health } from "./health.ts";
 import { importanceOf } from "./importance.ts";
-import { componentOn, isLocal } from "./local/mode.ts";
+import { componentOn } from "./local/mode.ts";
 import { placement } from "./local/package.ts";
 import type { LocalFirstView } from "./local/package.ts";
 import { ticketPolicy } from "./local/overseer.ts";
@@ -76,8 +76,9 @@ export type PolicyDeps = {
   tickets?: Tickets;
   /** Local mode (design §2.2 item 2, LD2): the active worktree's directory, the default `cwd` of a card without one; absent = none.
    *  `guard`: the local guards of a child session in `cwd`: git (design §2.2 item 3, §3.4.5) while the merge gate is on, the plan
-   *  guard (§3.5.6) while plans are active. */
-  local?: { activeWorktree(): string | undefined; guard?(cwd: string): Guard | undefined };
+   *  guard (§3.5.6) while plans are active. `on`: the session's profile is a local one (RET-1 f: the profile, never the settings'
+   *  `mode`); absent = no. */
+  local?: { activeWorktree(): string | undefined; guard?(cwd: string): Guard | undefined; on?(): boolean };
   /** E0's `cloud-only` arm (local-first MEAS-2): the session drew it at its start; absent = as used. */
   cloudOnly?: () => boolean;
   /** E0 v2 (factor E0b, D94–D111): the session's design and its task chains; absent = E0 off. */
@@ -231,13 +232,14 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     const pl = view ? placement(card, prof.value, view) : undefined;
     if (pl && !pl.ok) return reject(pl.errors);
     const place = pl?.value;
-    // LD2: in local mode a card without `cwd` gets the active worktree, and the child session starts in its task's directory.
-    const local = isLocal(s);
+    // LD2: in a local session (its profile, RET-1 f) a card without `cwd` gets the active worktree, and the child session starts in
+    // its task's directory.
+    const local = d.local?.on?.() === true;
     const cwd = place?.cwd ?? resolveCwd(card.cwd, local ? d.local?.activeWorktree() ?? caller.cwd : caller.cwd, d.home);
     const v = verifyT0(card, cwd, d.fs, s);
     const parent = (caller.policyMeta as { importance?: Importance } | undefined)?.importance;
-    // LD1 (design §2.2 item 1): in local mode the main's effort is no importance source (a Qwen main offers only xhigh).
-    const importance = importanceOf({ mainEffort: isLocal(s) ? undefined : caller.thinkingLevel, parent, pathRules: s.pathRules, files: card.files, card: card.importance });
+    // LD1 (design §2.2 item 1): in a local session the main's effort is no importance source (a Qwen main offers only xhigh).
+    const importance = importanceOf({ mainEffort: local ? undefined : caller.thinkingLevel, parent, pathRules: s.pathRules, files: card.files, card: card.importance });
     // A force (design §3.6.3, LD4): routed as usual for the counterfactual and the card's errors, without the explicit
     // arguments (the force replaces them), then run on the forced model; routing is on here (plan D12).
     const f = d.force?.active();
@@ -361,7 +363,7 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     // (git §3.4.5 while the merge gate is on, plan §3.5.6 while plans are, in the child's own cwd), then toolsFor's guard; with neither, toolsFor's result stays.
     const own = local || place?.cwd ? cwd : caller.cwd;
     const guarded = (t: ReturnType<typeof toolsFor>) => {
-      const trips = isLocal(s) && componentOn(s, "hints") ? d.childGuard?.(args.name, caller.name) : undefined;
+      const trips = local && componentOn(s, "hints", local) ? d.childGuard?.(args.name, caller.name) : undefined;
       const lg = d.local?.guard?.(own), pg = place?.guard; // R26: a package child's remote rule (LF4.T12b)
       return trips || lg || pg ? { ...t, toolGuard: composeGuards(trips, pg, lg, t.toolGuard) } : t;
     };

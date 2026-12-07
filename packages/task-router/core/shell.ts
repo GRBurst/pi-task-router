@@ -131,6 +131,8 @@ export function install(pi: PiLike, deps: Deps) {
   const arms = createArmStore((type, data) => pi.appendEntry?.(type, data), deps.factors);
   // The session's routing profile (PRO-3): restored at every session_start from its `task-router/profile` entries.
   const profile = createRoutingProfile(settings, (type, data) => pi.appendEntry?.(type, data), now);
+  /** RET-1 f (D59): a local session is one whose profile is not cloud-first; the profile decides, never the settings' `mode`. */
+  const localSession = (): boolean => profile.current() !== "cloud-first";
   // The work tree (TREE-3, S36): restored at every session_start from its `task-router/tree` entries.
   const tree = createTreeStore((type, data) => pi.appendEntry?.(type, data));
   // The local-first strategy (D60, NR-6): the one composition the mechanism reads its parts from.
@@ -186,7 +188,8 @@ export function install(pi: PiLike, deps: Deps) {
     sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
     probe: createProbes({ fetch: deps.fetch ?? (globalThis.fetch as unknown as FetchLike), now: nowMs }), counter, blocks: new Map(),
     force: force.port, childGuard: (child, parent) => childTrips.guard(child, parent), tickets,
-    local: { activeWorktree: () => (componentOn(settings, "worktrees") ? lm.branches.active()?.worktree : undefined), guard: (cwd) => lm.childGuard(cwd) },
+    local: { activeWorktree: () => (componentOn(settings, "worktrees", localSession()) ? lm.branches.active()?.worktree : undefined), guard: (cwd) => lm.childGuard(cwd),
+      on: localSession },
     // TREE-6, PRO-10 b: the placement view of a local-first session (LF4.T12); its arms are the session's (S33).
     localFirst: () => (profile.current() !== "local-first" ? undefined : {
       tree: tree.tree(), strategy, startMember: settings.localFirst.startMember, submitSplit: (node: string) => lm.submitSplit(node),
@@ -453,7 +456,7 @@ export function install(pi: PiLike, deps: Deps) {
     lm.restored(e?.reason); // L8: after the policy's registration
     if (connectError !== undefined) warnOnce(ctx, "spawn-policy:task-router", `task-router: no spawn policy: ${connectError}`);
     // Design §3.0.4: without the spawn API the overseer cannot run; the merge gate fails closed (L6).
-    if (isLocal(settings) && !spawnWarned && !(active && hasSpawnApi(a!))) {
+    if (localSession() && !spawnWarned && !(active && hasSpawnApi(a!))) {
       spawnWarned = true;
       if (ctx?.hasUI && ctx.ui?.notify) ctx.ui.notify(NO_SPAWN_API, "warning");
       else console.warn(NO_SPAWN_API);
@@ -464,7 +467,14 @@ export function install(pi: PiLike, deps: Deps) {
     else for (const p of problems) console.warn(`task-router: ${p}`);
   };
   pi.on("session_start", (e, ctx) => { pending = undefined; begin(e, ctx); return pending; });
-  if (isLocal(settings)) pi.on("model_select", (e, ctx) => { showStatus(ctx, e?.model); });
+  // The main model on the status line (OQ12) follows `model_select` in a local session (RET-1 f: per session), registered at its
+  // first local start or switch, so a cloud-first session's hooks stay (AC-N3).
+  let modelSelectOn = false;
+  const attachModelSelect = (): void => {
+    if (modelSelectOn) return;
+    modelSelectOn = true;
+    pi.on("model_select", (e, ctx) => { if (localSession()) showStatus(ctx, e?.model); });
+  };
   // `/profile` (PRO-2, S34): one entry (the store), one `profile` line, the status line.
   pi.registerCommand?.("profile", { description: "Show or switch the routing profile: /profile [cloud-first | local-first]",
     handler: profileCommand(profile, { gate: () => {
@@ -533,8 +543,9 @@ export function install(pi: PiLike, deps: Deps) {
         tier: strategy.sessionTier(armMap()), round: 1, durationMs: 0, outcome: "done" });
     } catch { /* the counter is an instrument: it never fails a spawn */ }
   }
-  // LD3 (design §2.4): local mode replaces the nudge with hints; its steer messages would interrupt a local main mid-task.
-  installNudge(pi, { settings, isChild, enabled: () => active && !isLocal(settings) });
+  // LD3 (design §2.4): a local session replaces the nudge with hints; its steer messages would interrupt a local main mid-task, and a
+  // local-first main coordinates (S41) rather than writing task cards (RET-1 f).
+  installNudge(pi, { settings, isChild, enabled: () => active && !localSession() });
   // Hints (design §3.1, plan S12): in local mode, or anywhere with hints "on"; the status line names the last hint (plan Q5).
   // The overseer (design §3.2) lives here too: its spawn line comes from `onEvent` (D26), its events from its own subscription.
   const lm = installLocal(pi, { settings, log, isChild, sessionId: () => sessionId, hash: deps.hash, detect: deps.detect, git: deps.git, onTrip: (t) => { hint = t; render(); },
@@ -557,7 +568,7 @@ export function install(pi: PiLike, deps: Deps) {
   const attachMainHold = mainHold(pi, holds, { on: (ctx) => profile.current() === "local-first" && !isChild(ctx),
     queued: localQueued, boundMs: () => lqs.mainHoldSec * 1000 });
   const ensureLocalTools = (): void => {
-    if (profile.current() !== "cloud-first") lm.attach();
+    if (localSession()) { lm.attach(); attachModelSelect(); }
     if (profile.current() === "local-first") { attachMainHold(); attachQuota(); } // LOC-6 b (LF10.T5); Q-1 b (LF9.T3)
     const ts = lm.tools(), out = ts.filter((t) => !t.on).map((t) => t.name);
     if (out.join() === idle.join()) return;
