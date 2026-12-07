@@ -2394,7 +2394,7 @@ commit: "local mode retired (D59); superseded by REQ-…".
 - Files: `core/settings.ts`, `core/profile.ts`; tests `lf-settings` "RET-1", `local-settings` (X37c).
 - RED: `{mode: "local"}` → profile `local-first` + the problem `mode is deprecated; use profile`.
 
-#### LF19.T2 The gate (RET-1 b) `[ ] todo`
+#### LF19.T2 The gate (RET-1 b) `[x] done`
 - Files: `core/local/merge.ts`; tests `local-merge-refuse`, `local-merge-plan` (size cases → SIZE-8 expectations).
 
 #### LF19.T3 The section (RET-1 c) `[ ] todo`

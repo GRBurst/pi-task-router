@@ -1,6 +1,6 @@
 // Local-first plan LF5.T9, T10 (spec SIZE-8, design §5.3): the local-first gate never refuses on size; a diff above the review's
 // budget is reviewed on the numstat, the check output and the riskiest files' hunks within `overCapBytes` (`overCap`).
-// Legacy local mode keeps its size refusal. Real git.
+// A branch without a node in a local session neither (RET-1 b, LF19.T2). Real git.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -23,17 +23,16 @@ test("no size refusal", async () => {
   const x = nodeRig(), rnd = seeded(808);
   const cases: Array<[number, number]> = [[0, 1], [151, 1], [1, 7], [5000, 40], [150, 6]];
   for (let i = 0; i < 6; i++) cases.push([rnd(5001), 1 + rnd(40)]);
-  const g = x.settings.mergeGate;
   for (const [i, [lines, files]] of cases.entries()) {
     const n = await x.node({ slug: `n${i}`, estimate: { kind: "code", lines: 10 } });
     change(x, n.worktree, lines, files, `n${i}`);
     const r = await x.merge({ branch: n.branch });
     assert.notEqual(r.reason, "size", `local-first ${lines} lines in ${files} files: ${r.detail}`);
-    // legacy local mode (a branch without a node): refused above maxDiffLines/maxDiffFiles, as before
+    // a branch without a node in the local session: never refused either (local mode retired, D59; superseded by SIZE-8)
     const b = await x.start(`b${i}`);
     change(x, b.worktree, lines, files, `b${i}`);
     const l = await x.merge({ branch: b.branch });
-    assert.equal(l.reason === "size", lines > g.maxDiffLines || files > g.maxDiffFiles, `legacy ${lines} lines in ${files} files: ${l.reason} ${l.detail}`);
+    assert.notEqual(l.reason, "size", `no node ${lines} lines in ${files} files: ${l.detail}`);
   }
 });
 

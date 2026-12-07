@@ -52,8 +52,8 @@ test("reasonText: the texts (Q18), one per reason", () => {
 });
 
 /** A rig with one started branch that has one commit (x.ts), ready to merge but for what a case changes. */
-async function ready(settings?: Record<string, unknown>) {
-  const m = mergeRig({ settings });
+async function ready(settings?: Record<string, unknown>, local = true) {
+  const m = mergeRig({ settings, local });
   const rec = await m.start("x");
   m.r.commit("x.ts", "x\n", "x", rec.worktree);
   return { ...m, rec, before: m.mainSha() };
@@ -98,15 +98,34 @@ test("AC-M2 abandoned, blocked, fixer-running: the state in the store (without a
   }
 });
 
-test("AC-M2 size: 151 lines, then 7 files", async () => {
-  const m = await ready();
-  m.r.commit("big.ts", Array.from({ length: 150 }, (_, i) => `${i}\n`).join(""), "big", m.rec.worktree); // + x.ts = 151
-  const res = await refused(m, "size");
-  assert.equal(res.detail, reasonText("size", { lines: "151", files: "2", maxLines: "150", maxFiles: "6" }));
-  const n = await ready();
-  for (let i = 0; i < 6; i++) n.r.commit(`f${i}.ts`, "1\n", `f${i}`, n.rec.worktree); // + x.ts = 7 files, 7 lines
-  const res2 = await refused(n, "size");
-  assert.equal(res2.detail, reasonText("size", { lines: "7", files: "7", maxLines: "150", maxFiles: "6" }));
+// LF19.T2 (spec RET-1 b; local mode retired, D59; superseded by REQ-SIZE-8): a local session's gate never refuses on size, a
+// branch without a node too; above `large` the review reads the over-cap input (`overCap`). A cloud-first session with the merge
+// gate switched on keeps the legacy refusal above maxDiffLines/maxDiffFiles.
+test("RET-1 b size: 151 lines, then 7 files, reach the review in a local session; cloud-first with mergeGate on refuses them", async () => {
+  for (const local of [true, false]) {
+    const m = await ready(local ? undefined : { mode: "default" }, local);
+    m.r.commit("big.ts", Array.from({ length: 150 }, (_, i) => `${i}\n`).join(""), "big", m.rec.worktree); // + x.ts = 151
+    const n = await ready(local ? undefined : { mode: "default" }, local);
+    for (let i = 0; i < 6; i++) n.r.commit(`f${i}.ts`, "1\n", `f${i}`, n.rec.worktree); // + x.ts = 7 files, 7 lines
+    if (!local) {
+      assert.equal((await refused(m, "size")).detail, reasonText("size", { lines: "151", files: "2", maxLines: "150", maxFiles: "6" }));
+      assert.equal((await refused(n, "size")).detail, reasonText("size", { lines: "7", files: "7", maxLines: "150", maxFiles: "6" }));
+      continue;
+    }
+    for (const x of [m, n]) {
+      const res = await x.merge();
+      assert.equal(res.status, "merged", res.detail);
+      assert.equal(x.reviews.length, 1);
+      assert.equal(x.reviews[0]!.overCap, undefined, "large at most: the whole diff");
+    }
+  }
+  // 400 changed lines (above `large`): the over-cap review input, never the diff budget's refusal
+  const o = await ready();
+  o.r.commit("huge.ts", Array.from({ length: 399 }, (_, i) => `${i}\n`).join(""), "huge", o.rec.worktree); // + x.ts = 400
+  const res = await o.merge();
+  assert.equal(res.status, "merged", res.detail);
+  assert.equal(o.reviews[0]!.overCap, true);
+  assert.ok(String(o.reviews[0]!.input).split("\n").includes("399\t0\thuge.ts"), "the numstat");
 });
 
 test("AC-M2 no-worktree: a branch without a worktree, and no branch at all", async () => {

@@ -24,8 +24,8 @@ const SK: Skeleton = {
 const FILE = "docs/plans/parser.md";
 
 /** A merge rig with the plan approved on main and a plan store in the ports; `start(id)` starts the unit's branch. */
-function rig(settings: Record<string, unknown> = {}, sk: Skeleton = SK) {
-  const x = mergeRig({ settings });
+function rig(settings: Record<string, unknown> = {}, sk: Skeleton = SK, local = true) {
+  const x = mergeRig({ settings, local });
   x.r.commit("src/a.ts", "export function parse(s: string) { return s; }\n");
   x.r.commit("src/b.ts", "export const wire = 1;\n");
   x.r.commit(FILE, renderPlan({ slug: "parser", request: "add a parser" }, sk, new Set()), "plan(parser): approved rv-0");
@@ -134,15 +134,24 @@ test("AC-M2 a tick-only plan change counts toward no size; the unit's goal, chec
   assert.deepEqual(x.runs.map((c) => c.cmd), ["test -f src/parse.ts && grep -q wire src/b.ts"], "no red run: the plan's red run stands");
 });
 
-test("AC-M2 size over splitLines is refused and opens over-budget", async () => {
+// LF19.T2 (spec RET-1 b; local mode retired, D59; superseded by REQ-SIZE-8): in a local session a plan-bound branch over its plan
+// budget is reviewed and merged, and opens no over-budget trigger; a cloud-first session with the merge gate on refuses it as
+// before and opens the trigger.
+test("RET-1 b size over splitLines: reviewed in a local session; refused with over-budget in cloud-first", async () => {
   const x = rig({ plans: { splitLines: 2 } });
   const wt = await x.start("M1.T1");
   x.work(wt, { "src/parse.ts": "a\nb\nc\n" });
   const r = await x.merge();
-  assert.equal(r.reason, "size");
-  assert.equal(r.detail, `${reasonText("size", { lines: "3", files: "1", maxLines: "2", maxFiles: "3" })} (trigger t1 is open)`);
-  assert.deepEqual(x.triggers(), [{ id: "t1", kind: "over-budget", task: "M1.T1", open: true }]);
-  assert.equal(x.reviews.length, 0);
+  assert.equal(r.status, "merged", r.detail);
+  assert.deepEqual(x.triggers(), []);
+  assert.equal(x.reviews.length, 1);
+  const c = rig({ mode: "default", plans: { splitLines: 2 } }, SK, false);
+  c.work(await c.start("M1.T1"), { "src/parse.ts": "a\nb\nc\n" });
+  const cr = await c.merge();
+  assert.equal(cr.reason, "size");
+  assert.equal(cr.detail, `${reasonText("size", { lines: "3", files: "1", maxLines: "2", maxFiles: "3" })} (trigger t1 is open)`);
+  assert.deepEqual(c.triggers(), [{ id: "t1", kind: "over-budget", task: "M1.T1", open: true }]);
+  assert.equal(c.reviews.length, 0);
 });
 
 // ── review L7 F2: a blocked plan-bound branch and the amendment that answers its remediation-failed trigger ──

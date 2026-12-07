@@ -7,7 +7,7 @@ import type { Card, RouterSettings } from "../types.ts";
 import type { LadderReason, MergeInput, MQueueOutcome, ReviewFields } from "../outcome.ts";
 import type { Arms, Classification, ClassifyContext, Policy, ReviewerChoice, ReviewerName } from "../strategy/types.ts";
 import { armsToLines } from "../strategy/arms.ts";
-import { strength } from "../strategy/local-first.ts";
+import { localFirst, strength } from "../strategy/local-first.ts";
 import { type PolicyGit, readPolicy, settingsPolicy } from "./policyfile.ts";
 import type { Finding } from "./verdict.ts";
 import type { BranchRecord, BranchStore } from "./branches.ts";
@@ -221,6 +221,9 @@ export type MergePorts = {
   fixerGone?(name: string | undefined): boolean;
   /** The approved plans while plans are active (L7); absent: a branch is merged as one without a plan. */
   plans?: PlanStore;
+  /** RET-1 b (LF19.T2): the session is a local one (its profile is not cloud-first): its gate never refuses on size (SIZE-8), a
+   *  branch without a node too. Absent: no (a cloud-first session with the merge gate on keeps the size refusal). */
+  local?(): boolean;
   /** The work tree (local-first, TREE-7): a node merges into its parent node's branch; absent: every branch into the main branch. */
   nodes?: Pick<NodeDeps, "tree" | "log" | "strategy" | "arms" | "reviewArms" | "mqueue">;
   /** The policy file's reader (local-first, CLS-2): `policyGit` over the runner `git` is built on; absent: the class fails closed. */
@@ -538,6 +541,9 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   let commit: string = tip; // MQ-2: the rebased commit after the rebase
   const self = p.nodes && nodeOfBranch(p.nodes.tree.tree(), branch), open = self ? openChildren(self) : [];
   const lf = self?.profile === "local-first"; // the local-first gate (LF5, LF6): no size refusal, the reviewer by class and size
+  // SIZE-8 (RET-1 b): a local-first node, and any branch of a local session, is never refused on size; above `large` it is reviewed
+  // on the over-cap input, by the tiers of the session's strategy
+  const unsized = lf || p.local?.() === true, tiers = p.nodes?.strategy ?? localFirst(s);
   // ── 2 refuse ── (MQ-2: a local-first node behind its target is rebased below, after the cheap refusals, not refused)
   const behind = !(await git.isAncestor(repo, target.sha, commit)), rebase = lf && behind && git.rebase !== undefined;
   const why = refusal({ isMain, state: rec?.state, dirty: await git.dirty(wt.dir), behind: behind && !rebase });
@@ -607,7 +613,7 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   const z = sizeOf(lf ? withoutSplits(st, s.plans.dir) : st, bound?.file, bound?.tick !== undefined), lim = budgetOf(s, bound);
   seen.nLines = z.lines;
   seen.nFiles = z.files;
-  if (!lf && (z.lines > lim.lines || z.files > lim.files)) {
+  if (!unsized && (z.lines > lim.lines || z.files > lim.files)) {
     const r = refuse("size", { lines: String(z.lines), files: String(z.files), maxLines: String(lim.lines), maxFiles: String(lim.files) }, commit);
     return bound ? { ...r, detail: r.detail + opened(trigger(bound, "over-budget")) } : r;
   }
@@ -733,12 +739,12 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     const from = since ?? target.sha, dst = since === undefined ? st : await git.numstat(repo, since, commit);
     if (dst === undefined) return gitError(`cannot diff ${since}...${commit}`, commit);
     const globs = riskGlobsOf(s), paths = st.map((f) => f.path);
-    const budget = diffBudget(lf ? { maxDiffLines: linesOf(dst), maxDiffFiles: dst.length } : g);
+    const budget = diffBudget(unsized ? { maxDiffLines: linesOf(dst), maxDiffFiles: dst.length } : g);
     // SIZE-8 (local-first): above `large` is an over-cap review of the whole diff's riskiest hunks (a cut diff, which the
     // numstat's budget should never give, too)
-    let overCap = lf && p.nodes!.strategy.tierOfLines(since === undefined ? z.lines : sizeOf(withoutSplits(dst, s.plans.dir)).lines) === "over";
+    let overCap = unsized && tiers.tierOfLines(since === undefined ? z.lines : sizeOf(withoutSplits(dst, s.plans.dir)).lines) === "over";
     let diff = overCap ? "" : await git.diff(repo, from, commit, budget); // TREE-7 c: the diff against the target
-    if (lf && cutDiff(diff)) overCap = true;
+    if (unsized && cutDiff(diff)) overCap = true;
     if (overCap) diff = await git.diff(repo, from, commit, Number.MAX_SAFE_INTEGER);
     if (!overCap && cutDiff(diff)) { // review F9: the review never approves hunks it did not see
       return done("error", "review-unavailable", `${reasonText("review-unavailable", {})}: the diff ${target.name}..${commit.slice(0, 7)} is longer than the review's ${budget} lines`, commit);

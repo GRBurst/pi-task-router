@@ -91,11 +91,15 @@ test("the review run: role merge, cwd the main checkout, the worktree, commit an
   assert.equal((await a.submit.check({ ...REVISE, findings: [finding("F1", true, "other.ts")] })).ok, false);
   const base = m.mainSha();
   assert.equal(a.input, reviewInput({ goal: "add x for the users", summary: "adds x", checks: [{ cmd: "true", exit: 0, output: "" }], red: "skipped",
-    risky: [], stat: [{ path: "x.ts", added: 1, deleted: 0 }], base, commit: c, diff: m.r.git(["diff", base, c]), maxLines: diffBudget(m.settings.mergeGate) }));
+    risky: [], stat: [{ path: "x.ts", added: 1, deleted: 0 }], base, commit: c, diff: m.r.git(["diff", base, c]),
+    // LF19.T2 (local mode retired, D59; superseded by SIZE-8): a local session budgets the diff from its numstat (1 line, 1 file)
+    maxLines: diffBudget({ maxDiffLines: 1, maxDiffFiles: 1 }) }));
   assert.equal(diffBudget(m.settings.mergeGate), 1248, "review F9: 8 × (150 lines + 6 files)");
 });
 
-// Review F9: a diff the size gate lets through reaches the review whole; one that cannot fit fails the review closed.
+// Review F9: a diff the size gate lets through reaches the review whole; one that cannot fit fails the review closed. LF19.T2 (local
+// mode retired, D59; superseded by SIZE-8): the legacy diff budget is a cloud-first session's gate (mergeGate on); a local session
+// budgets from its numstat and reviews a cut diff on the over-cap input (lf-overcap, local-merge-refuse "RET-1 b size").
 function sixFiles(m: ReturnType<typeof mergeRig>, wt: string, lines = 3): string {
   for (let i = 1; i <= 6; i++) writeFileSync(join(wt, `f${i}.ts`), Array.from({ length: lines }, (_, k) => `line ${k} of f${i}`).join("\n") + "\n");
   m.r.git(["-C", wt, "add", "-A"]);
@@ -104,7 +108,7 @@ function sixFiles(m: ReturnType<typeof mergeRig>, wt: string, lines = 3): string
 }
 
 test("review F9: a near-limit diff (18 changed lines in 6 files, maxDiffLines 20) reaches the review uncut", async () => {
-  const m = mergeRig({ settings: { mergeGate: { redRun: false, maxDiffLines: 20, maxDiffFiles: 6 } } });
+  const m = mergeRig({ settings: { mode: "default", mergeGate: { redRun: false, maxDiffLines: 20, maxDiffFiles: 6 } }, local: false });
   const rec = await m.start("x");
   const c = sixFiles(m, rec.worktree);
   writeFileSync(join(m.r.dir, "scratch"), "keeps the merge off\n");
@@ -118,7 +122,7 @@ test("review F9: a near-limit diff (18 changed lines in 6 files, maxDiffLines 20
 });
 
 test("review F9: a diff longer than the review's budget fails the review closed (no review, main unchanged)", async () => {
-  const m = mergeRig({ settings: { mergeGate: { redRun: false, maxDiffLines: 20, maxDiffFiles: 6 } } });
+  const m = mergeRig({ settings: { mode: "default", mergeGate: { redRun: false, maxDiffLines: 20, maxDiffFiles: 6 } }, local: false });
   m.r.commit("big.ts", Array.from({ length: 400 }, (_, k) => `line ${k}`).join("\n") + "\n", "big");
   m.r.git(["config", "diff.context", "1000"]); // every line of big.ts becomes context
   const rec = await m.start("x");

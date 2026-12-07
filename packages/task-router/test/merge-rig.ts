@@ -45,7 +45,8 @@ function common(r: TempRepo, git: Git, store: BranchStore, settings: RouterSetti
   return { ports, runs, start, merge, mainSha };
 }
 
-export function mergeRig(o: { settings?: Record<string, unknown> } = {}) {
+/** `local` (LF19.T2, RET-1 b): the session is a local one (its profile not cloud-first): default yes, as the rig's settings. */
+export function mergeRig(o: { settings?: Record<string, unknown>; local?: boolean } = {}) {
   const r = tempRepo();
   const git = createGit(gitRunner("git", r.env));
   const entries: Array<{ type: string; data: any }> = [];
@@ -68,7 +69,7 @@ export function mergeRig(o: { settings?: Record<string, unknown> } = {}) {
     },
   };
   const approvals = createApprovals(append);
-  const c = common(r, git, store, settings, { overseer, approvals, append });
+  const c = common(r, git, store, settings, { overseer, approvals, append, local: () => o.local ?? true });
   return { r, git, store, entries, settings, verdicts, reviews, hooks, overseer, approvals, ...c };
 }
 export type MergeRig = ReturnType<typeof mergeRig>;

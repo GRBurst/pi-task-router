@@ -412,7 +412,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
       const gated = (i: { branch?: string }): { plans?: PlanStore } => (lfNode(i) ? activeSet(s, true) : act()).plans ? { plans } : {};
       register(requestMergeTool((signal, input) => ({ git, run: d.run ?? runCheck, overseer, branches, approvals, settings: s,
         append: appendRef, tmp: redTmp, fixer: handle.fixer, log: gateLog.merge, policy, ...gated(input),
-        exclusive, fixerGone, now: d.now, ...(d.nodes && { nodes: d.nodes }), ...(ladder && { ladder: (x: LadderEntry) => ladder.enter(x) }),
+        exclusive, fixerGone, now: d.now, local, ...(d.nodes && { nodes: d.nodes }), ...(ladder && { ladder: (x: LadderEntry) => ladder.enter(x) }),
         ...(breakers && { verify: breakers.verify }), ...(spot && { spot }),
         ...(pkg && { mqfix: mqFix(pkg) }), // MQ-3 (LF11.T6)
         ...(fit && { fit }), // TREE-9 (LF11.T9)
