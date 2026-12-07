@@ -149,17 +149,18 @@ in {
     ++ eq "null: no file" (settingsAt ".pi/agent" (eval ".pi/agent" {} (withActor // {router.localHealthUrl = null;}))) null
     ++ eq "router off: no file" (settingsAt ".pi/agent" (eval ".pi/agent" null (withActor // {router.localHealthUrl = url;}))) null;
 
-  # (local mode L1.T7, design §2.1, AC-R5) localMode.enable writes settings.mode = "local"
-  # (mkDefault: merged with other settings, a file even for settings = {}); three assertions,
-  # each with its negative case.
+  # (local mode L1.T7, design §2.1, AC-R5) localMode.enable writes its settings (mkDefault: merged
+  # with other settings, a file even for settings = {}); its assertions, each with its negative case.
+  # LF19.T7a (spec HM-1 c, RET-1 g; local mode retired (D59); superseded by HM-1 b): it writes
+  # settings.profile = "local-first", so HM-1 b applies (the locked actor is at API 3).
   task-router-local-mode = lib.concatMap (dir:
-    eq "settings file (${dir})" (settingsAt dir (eval dir {localMode.enable = true;} withActor)) {mode = "local";}
+    eq "settings file (${dir})" (settingsAt dir (eval dir {localMode.enable = true;} withActor)) {profile = "local-first";}
     ++ eq "merged with settings (${dir})" (settingsAt dir (eval dir {
         localMode.enable = true;
         settings = {queueMaxSec = 60;};
       }
       withActor)) {
-      mode = "local";
+      profile = "local-first";
       queueMaxSec = 60;
     }
     ++ eq "failed assertions (${dir})" (failed "" (eval dir {localMode.enable = true;} withActor)) [])
@@ -179,15 +180,22 @@ in {
       }
       withActor))
     [''pi-task-router: programs.piTaskRouter.localMode.enable needs programs.piTaskRouter.settings.mode = "local" (found "default")''];
-  # (local mode L4.T15, design §3.0.4, AC-R5) The overseer needs the spawn-api patch
-  # (spawnPolicyApi 2); an actor at 1 fails it.
-  task-router-local-mode-needs-spawn-api =
-    eq "assertions"
-    (failed "pi-task-router:" (eval ".pi/agent" {localMode.enable = true;} {
+  # (local mode L4.T15, design §3.0.4, AC-R5) The overseer needed the spawn-api patch (spawnPolicyApi 2).
+  # LF19.T7a (local mode retired (D59); superseded by HM-1 b): localMode.enable selects local-first, so
+  # an actor at 2 fails HM-1 b, exactly; settings.localFirst.experimental allows the degraded preview.
+  task-router-local-mode-needs-spawn-api = let
+    at2 = {
       actorSubagents = {
         enable = true;
-        package = pi-setup.packages.x86_64-linux.actor-subagents.overrideAttrs (o: {passthru = (o.passthru or {}) // {spawnPolicyApi = 1;};});
+        package = pi-setup.packages.x86_64-linux.actor-subagents.overrideAttrs (o: {passthru = (o.passthru or {}) // {spawnPolicyApi = 2;};});
       };
-    }))
-    ["pi-task-router: programs.piTaskRouter.localMode requires programs.pi.actorSubagents with passthru.spawnPolicyApi >= 2 (the overseer spawns review agents through the API's spawn and childTools)"];
+    };
+  in
+    eq "assertions" (failed "pi-task-router:" (eval ".pi/agent" {localMode.enable = true;} at2))
+    ["pi-task-router: profile local-first needs programs.pi.actorSubagents with passthru.spawnPolicyApi >= 3 (or settings.localFirst.experimental = true)"]
+    ++ eq "experimental: the degraded preview" (failed "" (eval ".pi/agent" {
+        localMode.enable = true;
+        settings.localFirst.experimental = true;
+      }
+      at2)) [];
 }

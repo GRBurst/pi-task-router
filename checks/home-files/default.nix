@@ -28,12 +28,13 @@
     for f in package.json index.ts core/shell.ts; do
       [ -f "${tr}/$f" ] || { echo "FAIL ${dir}: task-router lacks $f" >&2; exit 1; }
     done
-    # the settings file, read by the router itself: no problem, the fixture's values
+    # the settings file, read by the router itself: no problem, the fixture's values (LF19.T7a: localMode.enable
+    # writes profile = "local-first", HM-1 c)
     node --experimental-strip-types --no-warnings --input-type=module -e "
       import { loadSettingsReport } from '${tr}/core/settings.ts';
       const r = loadSettingsReport(process.argv[1]);
       if (r.problems.length > 0) { console.error(r.problems.join('\n')); process.exit(1); }
-      if (r.settings.mode !== 'local' || r.settings.queueMaxSec !== 60) { console.error(JSON.stringify({ mode: r.settings.mode, queueMaxSec: r.settings.queueMaxSec })); process.exit(1); }
+      if (r.settings.profile !== 'local-first' || r.settings.queueMaxSec !== 60) { console.error(JSON.stringify({ profile: r.settings.profile, queueMaxSec: r.settings.queueMaxSec })); process.exit(1); }
     " ${settings} || { echo "FAIL ${dir}: the router rejects or misreads its settings.json" >&2; exit 1; }
     echo "ok ${dir}"
   '';

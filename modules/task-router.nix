@@ -60,8 +60,8 @@ in {
         is set. A `settings.profile` given in `settings` wins.
       '';
     };
-    # (local mode L1.T7, design §2.1)
-    localMode.enable = lib.mkEnableOption "local mode: a local model drives the main session (writes settings.mode = \"local\")";
+    # (local mode L1.T7, design §2.1; LF19.T7a, HM-1 c: since the retirement it selects local-first)
+    localMode.enable = lib.mkEnableOption "local mode, retired into local-first: writes settings.profile = \"local-first\" (needs an actor with passthru.spawnPolicyApi >= 3, or settings.localFirst.experimental = true)";
   };
 
   config = lib.mkMerge [
@@ -104,12 +104,8 @@ in {
           assertion = !cfg.localMode.enable || (cfg.settings.mode or "local") == "local";
           message = "pi-task-router: programs.piTaskRouter.localMode.enable needs programs.piTaskRouter.settings.mode = \"local\" (found ${builtins.toJSON (cfg.settings.mode or null)})";
         }
-        # (local mode L4.T15, design §3.0.4) The overseer spawns through the spawn-api patch's api.spawn.
-        {
-          assertion = !cfg.localMode.enable || (p.actorSubagents.package.passthru.spawnPolicyApi or 0) >= 2;
-          message = "pi-task-router: programs.piTaskRouter.localMode requires programs.pi.actorSubagents with passthru.spawnPolicyApi >= 2 (the overseer spawns review agents through the API's spawn and childTools)";
-        }
         # (local-first LF7.T3, HM-1 b, D88) Local-first needs the request hooks (API 3); experimental = the degraded preview (XR-2).
+        # LF19.T7a (HM-1 c): localMode.enable selects local-first, so this covers it (the former >= 2 assertion is gone).
         {
           assertion =
             (cfg.settings.profile or null)
@@ -119,11 +115,13 @@ in {
           message = "pi-task-router: profile local-first needs programs.pi.actorSubagents with passthru.spawnPolicyApi >= 3 (or settings.localFirst.experimental = true)";
         }
       ];
-      # (local mode L1.T7, design §2.1) mkDefault: a user's settings.mode wins (and fails the assertion above); the file is
-      # written even for settings = {}.
-      programs.piTaskRouter.settings.mode = lib.mkIf cfg.localMode.enable (lib.mkDefault "local");
-      # (local-first LF3.T9, HM-1 a) Only when not the default, so the default render is unchanged.
-      programs.piTaskRouter.settings.profile = lib.mkIf (cfg.profile != "cloud-first") (lib.mkDefault cfg.profile);
+      programs.piTaskRouter.settings.profile = lib.mkMerge [
+        # (local mode L1.T7, design §2.1) mkDefault: a user's settings win; the file is written even for settings = {}.
+        # LF19.T7a (HM-1 c, RET-1 g; a breaking change): the profile local-first, no longer settings.mode = "local".
+        (lib.mkIf cfg.localMode.enable (lib.mkDefault "local-first"))
+        # (local-first LF3.T9, HM-1 a) Only when not the default, so the default render is unchanged.
+        (lib.mkIf (cfg.profile != "cloud-first") (lib.mkDefault cfg.profile))
+      ];
     })
   ];
 }

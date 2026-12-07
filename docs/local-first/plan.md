@@ -331,7 +331,7 @@ factors with `enabled` by settings.
 | `lf-lqueue` XR-3 (LF10.T6) | an aborted waiter stays queued | the next waiter is granted at once | [x] |
 | `lf-outcome` ENUMS_V2 | a builder writes `kind: "other"` | the `∈ ENUMS_V2` assertion | [x] |
 | `lf-arms-shell` stage n (LF14–LF18) | a factor drawn without its `enabled` setting | the "without the settings → no arm" case | [ ] |
-| module-eval `localMode.enable` (LF19.T7a) | the option still sets `mode = "local"` | the expected HM-1 b list | [ ] |
+| module-eval `localMode.enable` (LF19.T7a) | the option still sets `mode = "local"` | the expected HM-1 b list | [x] |
 | `lf-session-log` MEAS-3 (R3A.T1) | the shell writes the settings' share instead of the snapshot's | the resume case | [x] |
 | `lf-split` TREE-15 (R3A.T2) | `splitNow` passes no contract | the `src/other.ts` refusal | [x] |
 | `lf-e0` MEAS-4 (R3A.T3) | the cloud-only arm's logging plan shares the router's `attempts` (plant 1), or draws from its random stream (plant 2) | "MEAS-4 logging changes no routing" | [x] |
@@ -2440,13 +2440,16 @@ commit: "local mode retired (D59); superseded by REQ-…".
 - As built: `componentOn` and `activeSet` take `local` (no default); the dead `opusLeft` and statusText's Opus part go too
   (CON-11: only the legacy local mode showed it). The `mode` enum stays in `core/local/settings.ts` (the key is read for RET-1 a).
 
-#### LF19.T7a Module `localMode.enable` (RET-1 g) `[ ] todo`
+#### LF19.T7a Module `localMode.enable` (RET-1 g) `[x] done`
 - Files: `modules/task-router.nix`, `checks/module-eval/cases/task-router.nix`.
 - RED: `localMode.enable = true` → `settings.profile = "local-first"` (mkDefault) and the HM-1 b assertion
   applies: with `spawnPolicyApi = 2` the expected list is exactly HM-1 b's text; the old `>= 2` case changes
   with the reason "local mode retired (D59); superseded by HM-1 b".
 - GREEN: the option sets `profile`; the `>= 2` assertion removed (HM-1 b covers it). A breaking module change:
   R4's commit message and the release note say so.
+- As built: `settings.profile` is one `mkMerge` of the option's and HM-1 a's `mkDefault`s; the `settings.mode` contradiction
+  assertion stays (a user's explicit `settings.mode = "default"` still contradicts the switch); `home-files` reads
+  `profile = "local-first"` from the rendered file; the plant (the option sets `mode = "local"`) failed the HM-1 b case.
 
 #### LF19.T8 Docs and the migration note `[ ] todo`
 - Files: `docs/task-router.md`, `docs/local-mode/limitations.md` (a pointer to local-first; historical plans
