@@ -219,6 +219,10 @@ test("E15", async () => {
   assert.deepEqual(s.treeCaps({ E15: "0x80" }), base, "no split has 0 children");
   const own = localFirst(parseSettings({ localFirst: { tree: { maxDepth: 2, maxChildren: 4, planLines: 100 } } }).settings);
   assert.deepEqual(own.treeCaps({ E15: "3x80" }), { maxDepth: 2, maxChildren: 3, planLines: 80 });
+  // rv-lf18 m6 (the merge with LF17): E6 (a request's depth) and E15 (the session's budgets) are independent fields of one cap set
+  assert.deepEqual(s.treeCaps({ E6: "flat", E15: "3x80" }), { maxDepth: 1, maxChildren: 3, planLines: 80 }, "both spreads");
+  assert.deepEqual(own.treeCaps({ E6: "flat", E15: "3x80" }), { maxDepth: 1, maxChildren: 3, planLines: 80 }, "E6 flat caps the depth whatever the settings' depth");
+  assert.deepEqual(s.treeCaps({ E6: "recursive", E15: "3x80" }), { maxDepth: 3, maxChildren: 3, planLines: 80 });
   // the shell: a session whose E15 is `3x80` refuses a split of four children, and says maxChildren 3
   const raw = { ...LF, experiments: { cloudOnlyShare: 0, factors: { E15: { enabled: true, weights: [0, 1] } } } };
   const x = treeRig(raw, undefined, { extra: { settings: parseSettings(raw, "9.9.9").settings } });

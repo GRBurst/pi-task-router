@@ -12,7 +12,7 @@ import { LF, treeRig } from "./tree-rig.ts";
 import { createArmStore } from "../core/armstore.ts";
 import { APPROVE, REVISE, finding } from "./merge-rig.ts";
 import { rig } from "./pkg-rig.ts";
-import { accepted, card } from "./harness.ts";
+import { accepted, card, provideSkills } from "./harness.ts";
 import type { Verdict } from "../core/local/verdict.ts";
 
 const LATER = "9.9.9"; // every factor available, whatever the release
@@ -381,6 +381,46 @@ test("stage 4: E7 acts at the root only where E9 is off (D130)", async () => {
   assert.equal(await reviews({ E7: OFF, E9: OFF }), 0, "E7 off, E9 off: no root ticket");
   assert.equal(await reviews({ E7: ON, E9: OFF }), 1, "E7 on, E9 off: the root ticket");
   assert.equal(await reviews({ E7: OFF, E9: ON }), 1, "E7 off, E9 on: E9 reviews the root too");
+});
+
+// rv-lf18 m6 (D134): E7 and E16 are not orthogonal. Under E16 = opus the root's plan is the author's (plan_request) and is never plan-reviewed
+// (S49 runs on the main's `split` path only), so E7's arm (and E9's at the root) has no effect on that request, while both stay drawn and
+// recorded on its lines (RND-7: analysed as assigned; the analysis reads E7 on E16 = local requests). The control arm is plan-reviewed.
+test("stage 5: E7 has no effect where E16 is opus: the author's root plan is never plan-reviewed, E7 stays drawn and recorded (D134)", async () => {
+  const planReviews = (s: ReturnType<typeof LF17>) => s.h.lines().filter((l) => l.event === "review" && l.role === "plan-review").length;
+  const answer = (s: ReturnType<typeof LF17>) => {
+    let n = 0;
+    s.h.hooks.onSleep = () => {
+      while (n < s.h.a.apiSpawns.length) {
+        const sp = s.h.a.apiSpawns[n++]!, name = String(sp.args.name);
+        const submit = (sp.policy as { childTools?: { execute(v: unknown): unknown }[] } | undefined)?.childTools?.[0];
+        if (sp.result.ok && submit) void submit.execute(name.includes("plan-author") ? TWO17 : name.includes("plan-review") ? { verdict: "approve", reasons: ["fine"] } : APPROVE);
+      }
+    };
+  };
+  // E16 local (the main's split) with E7 on, E9 off: the root's plan is reviewed
+  const local = LF17({ E7: ON, E9: OFF, E16: ON });
+  answer(local);
+  assert.equal((await local.start(ROOT17)).isError, undefined);
+  assert.deepEqual(local.h.router.arms.armsFor("request", "s-main:auth"), ["E16=local", "E7=on", "E9=off"]);
+  assert.equal((await local.call("split", TWO17 as never)).isError, undefined);
+  assert.equal(planReviews(local), 1, "E16 local, E7 on: the main's root split is plan-reviewed");
+  // E16 opus with the same E7 draw: the author's plan is stored, no plan review, whatever E7 and E9 say
+  for (const e9 of [OFF, ON]) {
+    const opus = LF17({ E7: ON, E9: e9, E16: OFF });
+    answer(opus);
+    provideSkills(opus.h, ["tdd-implementation-planner", "code-reviewer"]);
+    assert.equal((await opus.start(ROOT17)).isError, undefined);
+    assert.deepEqual(opus.h.router.arms.armsFor("request", "s-main:auth"), ["E16=opus", "E7=on", e9 === ON ? "E9=on" : "E9=off"]);
+    const r = await opus.call("plan_request", { slug: "auth", request: "plan it", acceptance: ["done"], files: ["README"] });
+    assert.equal(r.details.status, "approved", JSON.stringify(r.details));
+    assert.equal(planReviews(opus), 0, `E16 opus, E7 on, E9 ${e9 === ON ? "on" : "off"}: no plan review of the author's root plan`);
+    assert.equal(opus.h.router.tree.tree().nodes.auth!.state, "split");
+    assert.equal(opus.h.router.tree.tree().nodes.auth!.pendingPlanReview, undefined, "no plan review is left pending on the node (nothing would close it)");
+    assert.equal(opus.ops().some((o) => o.op === "split" && o.review === true), false, "the split op is not marked for a review");
+    const split = opus.h.lines().find((l) => l.event === "split")!;
+    for (const x of ["E16=opus", "E7=on"]) assert.ok(split.arms.includes(x), `${x} stays on the request's lines: ${JSON.stringify(split.arms)}`);
+  }
 });
 
 test("stage 4: E8 is the integration review of a node; E6 caps the request's depth (TREE-2)", async () => {

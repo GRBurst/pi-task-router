@@ -7,6 +7,10 @@ import { renderSplit } from "../core/local/split.ts";
 import type { SplitPlan } from "../core/local/tree.ts";
 import { parseSettings } from "../core/settings.ts";
 import { provideSkills } from "./harness.ts";
+import { topPlanFlow, type SplitDeps } from "../core/local/splittool.ts";
+import { createTreeStore } from "../core/local/treestore.ts";
+import type { Node } from "../core/local/tree.ts";
+import { localFirst } from "../core/strategy/local-first.ts";
 import { LF, treeRig } from "./tree-rig.ts";
 
 const ROOT = { slug: "auth", goal: "add a login", check: "true", estimate: { kind: "plan", lines: 0 } };
@@ -187,4 +191,20 @@ test("TREE-12 opus: an unavailable author → the main's split of the root stand
   const bad = await g.call("plan_request", { slug: "auth", request: "add a login", acceptance: ["a user can log in"], files: ["no/such/file.ts"] });
   assert.equal(bad.details.reason, "grounding");
   assert.match((await g.call("split", { summary: PLAN.summary, children: PLAN.children } as never)).content[0]!.text, /the root's plan comes from plan_request/);
+});
+
+// rv-lf18 m6 (the merge with LF17, D131): the root's plan author is bound by the caps of the root's request (`caps(root.id)`: E6's depth
+// with E15's budgets, as `split` of a node reads them), not the session's (`caps()`). Fakes: the flow reads the caps, then the author is aborted.
+test("TREE-12 opus: the author's caps are the root's request's (m6)", async () => {
+  const tree = createTreeStore(() => undefined);
+  const root: Node = { id: "auth", parent: undefined, depth: 0, kind: "plan", branch: "lm/auth", worktree: "/r/w/auth", base: "0".repeat(40), profile: "local-first",
+    estimate: { lines: 0, kind: "plan" }, state: "active", started: [], merged: [], contacts: {}, ladder: [], effort: "xhigh" };
+  tree.apply({ op: "add", node: root });
+  const asked: (string | undefined)[] = [], settings = parseSettings({ ...LF }).settings, strategy = localFirst(settings);
+  const d = { git: {}, settings, branches: { active: () => ({ branch: root.branch, worktree: root.worktree }), all: () => [] },
+    nodes: { tree, localFirst: () => true, requestArms: () => ({ E16: "opus" }), arms: () => ({}), strategy, caps: (n?: string) => { asked.push(n); return strategy.treeCaps({}); } },
+    review: { overseer: { ready: () => true, run: async () => ({ ok: false, outcome: "aborted" }) }, now: () => 0, base: () => "/r" } } as unknown as SplitDeps;
+  const r = await topPlanFlow(d)({ slug: "auth", request: "r", acceptance: ["a"], files: [] } as never);
+  assert.deepEqual([r?.status, r?.status === "error" && r.reason], ["error", "aborted"]);
+  assert.deepEqual(asked, ["auth"], "the root's request's caps");
 });

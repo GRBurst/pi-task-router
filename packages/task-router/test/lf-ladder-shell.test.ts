@@ -350,9 +350,20 @@ test("E11: per ladder entry the drawn variant picks the steps; the arm is on the
   assert.deepEqual(mixed.lines.map((l) => l.arms), [["E11=corrective"], ["E11=corrective"], ["E11=steer"], ["E11=corrective"], ["E11=corrective"]]);
 });
 
+// rv-lf18 m6 (the merge with LF17): the ladder reads the node's request arms (E6: LF17's `arms(node)`) under the entry's (E11: LF18's `ladderArms`):
+// a depth-1 node of an E6 `flat` request takes no split, and the entry's E11 `steer` picks the steer; the session's arms alone (no node)
+// would split first, E11 alone would split and then take the default corrective.
+test("E11 m6: the entry's E11 and the node's request arms (E6 flat) both reach the ladder", async () => {
+  const x = driver({ unitArms: () => ({ E6: "flat" }), unit: () => ({ E11: "steer" }) });
+  for (let i = 0; i < 3; i++) await x.d.enter({ node: "auth.form", reason: "check", failure: `f${i}` });
+  assert.deepEqual(x.ops().map(([, s]) => s), ["retry-xhigh", "steer", "stop"], "flat: no split at depth 1; steer: the entry's variant");
+  assert.deepEqual(x.lines.map((l) => l.arms), [["E11=steer"], ["E11=steer"], ["E11=steer"]]);
+});
+
 /** A local-first session with E11 enabled (weights over corrective-handoff, corrective, steer) whose steer tickets are answered. */
-async function e11Rig(weights: number[]) {
-  const raw = { ...LF, experiments: { cloudOnlyShare: 0, factors: { E11: { enabled: true, weights } } } };
+async function e11Rig(weights: number[], more: Record<string, number[]> = {}) {
+  const raw = { ...LF, experiments: { cloudOnlyShare: 0, factors: { E11: { enabled: true, weights },
+    ...Object.fromEntries(Object.entries(more).map(([id, w]) => [id, { enabled: true, weights: w }])) } } };
   const s = await pkgRig(raw, { settings: parseSettings(raw, "9.9.9").settings });
   let answered = 0;
   s.h.hooks.onSleep = () => {
@@ -391,6 +402,17 @@ test("E11: steer in the shell: one steer contact instead of the corrective and t
   assert.equal(s.contacts().length, 1);
   // the draw is the entry's (its unit: the session, the node, the steps taken so far)
   assert.deepEqual(s.h.router.arms.armsFor("ladder", "s-main:auth.form:1"), ["E11=steer"]);
+});
+
+// rv-lf18 m6 (the merge with LF17, D131): the lines of a ladder entry's steps carry the arms of the node's own units (E10 of the package, E16
+// of the request: LF17's `unitLines`) with the entry's (E11: LF18's), the union, in the contact and in the ladder line.
+test("E11 m6: a steer's contact and the entry's ladder lines carry the node's unit arms with the entry's E11", async () => {
+  const s = await e11Rig([0, 0, 1], { E10: [0, 1], E16: [1, 0] });
+  assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f1" })).step, "split");
+  assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f2" })).step, "steer");
+  const ALL = ["E10=1", "E11=steer", "E16=local"];
+  assert.deepEqual(s.contacts().map((l) => [l.kind, l.arms]), [["corrective", ALL]]);
+  assert.deepEqual(s.ladder().map((l) => [l.step, l.arms]), [["split", ALL], ["steer", ALL]]);
 });
 
 test("E11: corrective in the shell: the node stops after the corrective, no hand-off", async () => {
