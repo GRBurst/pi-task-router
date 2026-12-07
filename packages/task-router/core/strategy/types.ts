@@ -51,7 +51,7 @@ export const inFamily = (model: string, family: string): boolean => model.slice(
 export interface QuotaView { active: ActiveWait[]; util: ReadonlyMap<QuotaWindow, number>; scoped: ReadonlyMap<string, number>; cloudInFlight: number; quotaWait: boolean }
 /** `models` (D127, a review's ask): the models it may run on, the reviewer's own first, then each tier below it in the order a downgrade
  *  steps (`provider/id`); a scoped reading binds the reviewers of its family alone, and a downgrade lands on the first tier it does not
- *  bind. Absent or empty: no scoped reading applies. */
+ *  bind. Each tier is bound by its own provider's view (D128). Absent or empty: no scoped reading applies. */
 export interface ContactAsk { kind: ContactKind; open: boolean; cls: RiskClass; t2: boolean; models?: readonly string[] }
 export type QuotaDecision = "go" | "queue" | "deny" | "wait" | "downgrade";
 
@@ -66,7 +66,7 @@ export interface Strategy {
   points(n: NodeFacts, a: Arms): { planReview: boolean; integrationReview: boolean; rounds: number };
   ladder(s: LadderState, a: Arms): LadderStep | "wait";
   breaker(c: Counters, l: BreakerLimits): Trip | undefined;
-  quota(q: QuotaView, ask: ContactAsk): QuotaDecision;
+  quota(q: QuotaView, ask: ContactAsk, peers?: (provider: string) => QuotaView): QuotaDecision;
   child(a: Arms): { effort: "xhigh" | "medium"; budget?: number; brief: "full" | "lean"; arms: string[] };
   context(a: Arms): { childSoft: number; mainSoft: number; mainFold: number; uncached: number };
 }

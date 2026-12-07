@@ -34,7 +34,7 @@ export function createContacts(tree: Pick<TreeStore, "tree" | "apply">, log: Con
 /** What the gate needs: whether it is on (a local-first session), the quota state's view of a provider (its `cloudInFlight` is
  *  the gate's own count), the strategy's rule, the `quota` line and the clock's sleep. */
 export type GatePorts = {
-  on(): boolean; view(provider: string): QuotaView; rule(q: QuotaView, ask: ContactAsk): QuotaDecision; sleep(ms: number): Promise<void>;
+  on(): boolean; view(provider: string): QuotaView; rule(q: QuotaView, ask: ContactAsk, peers: (provider: string) => QuotaView): QuotaDecision; sleep(ms: number): Promise<void>;
   log(i: { name: string; provider: string; outcome: QuotaOutcome; window?: QuotaWindow; utilization?: number }): void;
 };
 /** How a contact may start: `go`, `downgrade` (`tier` tiers down, ≥ 1: D127), `deny`, `aborted` (Esc while it waited); `leave` at its end. */
@@ -73,12 +73,12 @@ const NOTHING = (): void => undefined;
 export function createContactGate(p: GatePorts): ContactGate {
   let inFlight = 0;
   const queue: { wake(): void }[] = [];
-  /** D127: how many tiers a `downgrade` steps: the first tier below the reviewer that the rule lets go (one that is exhausted itself
+  /** D127, D128: how many tiers a `downgrade` steps: the first tier below the reviewer that the rule lets go (one bound by its own view
    *  makes the rule downgrade again, from there). The rule saw a lower tier it does not bind, so the probe ends. */
-  const stepsDown = (q: QuotaView, ask: ContactAsk): number => {
+  const stepsDown = (q: QuotaView, ask: ContactAsk, peers: (provider: string) => QuotaView): number => {
     const models = ask.models ?? [];
     let n = 1;
-    while (n < models.length - 1 && p.rule(q, { ...ask, models: models.slice(n) }) !== "go") n++;
+    while (n < models.length - 1 && p.rule(q, { ...ask, models: models.slice(n) }, peers) !== "go") n++;
     return n;
   };
   const head = (): void => queue[0]?.wake();
@@ -95,7 +95,7 @@ export function createContactGate(p: GatePorts): ContactGate {
         if (x.signal?.aborted) { out(); return { decision: "aborted", leave: NOTHING }; }
         if (!p.on()) { out(); return { decision: "go", leave: NOTHING }; }
         const at = queue.indexOf(me), q: QuotaView = { ...p.view(x.provider), cloudInFlight: inFlight + (at >= 0 ? at : queue.length) };
-        let d = p.rule(q, x.ask);
+        let d = p.rule(q, x.ask, p.view);
         if (d === "queue") {
           tell(d, q);
           const woken = new Promise<void>((res) => { me.wake = res; });
@@ -108,7 +108,7 @@ export function createContactGate(p: GatePorts): ContactGate {
         if (d === "deny") { tell(d, q); return { decision: d, leave: NOTHING }; }
         if (d === "downgrade" && !x.canDrop) d = "go";
         if (d === "downgrade") tell(d, q);
-        const tier = d === "downgrade" ? stepsDown(q, x.ask) : undefined;
+        const tier = d === "downgrade" ? stepsDown(q, x.ask, p.view) : undefined;
         if (!x.hold) return { decision: d, ...(tier !== undefined && { tier }), leave: NOTHING };
         inFlight += 1;
         let left = false;

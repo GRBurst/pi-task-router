@@ -229,7 +229,7 @@ export function install(pi: PiLike, deps: Deps) {
     nameOf: (sid) => (sid === sessionId ? "main" : listedSafe().find((a) => a.sessionId === sid)?.name), main: () => !isChild(undefined) });
   // Q-4 b (LF9.T7, D123, D124): the quota fallback at the overseer's cloud contacts in a local-first session (S43 decides; with
   // quota-wait every contact goes); a contact it does not let go: one `quota` line `kind: fallback`, `taskId` the contact's id
-  const contactGate = createContactGate({ on: () => profile.current() === "local-first", view: (p) => quota.view(p), rule: (q, a) => strategy.quota(q, a),
+  const contactGate = createContactGate({ on: () => profile.current() === "local-first", view: (p) => quota.view(p), rule: (q, a, peers) => strategy.quota(q, a, peers),
     sleep: (ms) => pd.sleep(ms), log: (i) => log.quota({ ...i, source: "headers", kind: "fallback", sessionId }) });
   /** Q-3 (LF9.T5): a local-first session's child `name` has an active quota wait (quota-wait's registry, by its session). */
   const waiting = (name: string): boolean => {
