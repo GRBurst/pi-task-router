@@ -40,7 +40,8 @@ export type GatePorts = {
 /** How a contact may start: `go`, `downgrade` (`tier` tiers down, ≥ 1: D127), `deny`, `aborted` (Esc while it waited); `leave` at its end. */
 export type Admission = { decision: "go" | "downgrade" | "deny" | "aborted"; tier?: number; leave(): void };
 /** `name`: the contact's line id (a review attempt's review id, a hand-off's name); `hold`: it counts in flight until `leave`
- *  (D124: a hand-off does not, its life is open-ended); `canDrop`: a tier below exists (else a `downgrade` is a `go`, no line). */
+ *  (D124: a hand-off does not, its life is open-ended); `canDrop`: a tier below exists (else a `downgrade` is a `go`, no line).
+ *  `provider`: the first tier's (`ask.models[0]`'s) provider, whose view `q` is; the quota line's `deciding` reads that view (D128). */
 export type GateAsk = { name: string; provider: string; ask: ContactAsk; hold: boolean; canDrop: boolean; signal?: AbortSignal };
 export type ContactGate = { enter(x: GateAsk): Promise<Admission>; inFlight(): number };
 /** An elevated review's `wait` re-checks the view this often (D123). */

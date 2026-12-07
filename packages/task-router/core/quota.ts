@@ -7,7 +7,7 @@
 // Q-1 b) keeps the readings of the main's `after_provider_response` and the children's `afterResponse` behind its ports (the
 // clock, the log): no I/O.
 import type { QuotaInput } from "./outcome.ts";
-import type { QuotaView, QuotaWindow } from "./strategy/types.ts";
+import { modelProvider, type QuotaView, type QuotaWindow } from "./strategy/types.ts";
 
 /** `scope` (D127): a model family's own weekly window (`opus`), always window 7d; absent: the unified window. */
 export interface QuotaReading { window: QuotaWindow; utilization: number; resetAt: string; scope?: string }
@@ -15,7 +15,7 @@ export interface QuotaReading { window: QuotaWindow; utilization: number; resetA
 const WINDOWS: readonly QuotaWindow[] = ["5h", "7d"];
 /** rv-lf9 m4: the one provider key of the readings, quota-wait's waits and the contact gate: pi's provider id, a model's prefix
  *  (a member's own `provider`, its failover group, is none). */
-export const quotaProvider = (model: string): string => model.split("/")[0]!;
+export const quotaProvider = (model: string): string => modelProvider(model);
 /** A quota-wait wait holds `model` (`provider/id`): one of its provider, and a wait with a `scope` (a per-model window, such as one
  *  model family's weekly limit) only its own model (rv-lf9 nit). */
 export const holds = (w: { provider: string; model: string; scope?: string }, model: string): boolean =>
@@ -80,7 +80,7 @@ export const registryV1 = (x: unknown): QuotaWaitRegistryV1 | undefined => {
 export const quotaWaitNotice = (found: unknown, l: { maxCloud: number; q5hOpenEnded: number }): string => {
   const why = found === undefined ? "quota-wait is not installed or off" : `quota-wait's registry has version ${String((found as { version?: unknown }).version)}, the router reads 1`;
   return `task-router: ${why}; the quota fallback is on (at most ${l.maxCloud} cloud contacts at a time, no open-ended contact at q5h `
-    + `${Math.round(l.q5hOpenEnded * 100)} % or more, an exhausted window makes a review wait, except one model's weekly window, which drops a standard review of that model a tier)`;
+    + `${Math.round(l.q5hOpenEnded * 100)} % or more, an exhausted window makes a review wait, except one model's weekly window, which drops a standard review of that model a tier; a standard review also drops to a tier on another provider whose window is free)`;
 };
 const isWindow = (x: unknown): x is QuotaWindow => x === "5h" || x === "7d";
 

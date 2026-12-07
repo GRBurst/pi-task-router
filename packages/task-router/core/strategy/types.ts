@@ -46,6 +46,8 @@ export interface ActiveWait { provider: string; window: QuotaWindow; resetAt: st
 /** D127: the one place that says which models a scoped reading binds (the seam's types file, so the rule and the gate's quota line read the
  *  same): `model` (`provider/id`) belongs to `family` (`opus`) when its id names it, in any case; the provider's name never does. */
 export const inFamily = (model: string, family: string): boolean => model.slice(model.indexOf("/") + 1).toLowerCase().includes(family.toLowerCase());
+/** D128: a model's provider (`provider/id` → `provider`): the key of its window readings (`quotaProvider` reads the same). */
+export const modelProvider = (model: string): string => model.split("/")[0]!;
 /** `util`: the latest reading per unified window, only while its `resetAt > now` (S43: a reading leaves the view at its reset).
  *  `scoped` (D127): the same for a model family's own weekly window (`opus`), which binds the models of that family alone. */
 export interface QuotaView { active: ActiveWait[]; util: ReadonlyMap<QuotaWindow, number>; scoped: ReadonlyMap<string, number>; cloudInFlight: number; quotaWait: boolean }
@@ -66,7 +68,7 @@ export interface Strategy {
   points(n: NodeFacts, a: Arms): { planReview: boolean; integrationReview: boolean; rounds: number };
   ladder(s: LadderState, a: Arms): LadderStep | "wait";
   breaker(c: Counters, l: BreakerLimits): Trip | undefined;
-  quota(q: QuotaView, ask: ContactAsk, peers?: (provider: string) => QuotaView): QuotaDecision;
+  quota(q: QuotaView, ask: ContactAsk, peers: (provider: string) => QuotaView): QuotaDecision;
   child(a: Arms): { effort: "xhigh" | "medium"; budget?: number; brief: "full" | "lean"; arms: string[] };
   context(a: Arms): { childSoft: number; mainSoft: number; mainFold: number; uncached: number };
 }

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseQuota } from "../core/quota.ts";
 import { createQuotaRule } from "../core/strategy/quota-rule.ts";
-import type { ContactAsk, ContactKind, QuotaView, QuotaWindow, RiskClass } from "../core/strategy/types.ts";
+import type { ContactAsk, ContactKind, QuotaDecision, QuotaView, QuotaWindow, RiskClass, Strategy } from "../core/strategy/types.ts";
 import { localFirst } from "../core/strategy/local-first.ts";
 import { defaults } from "../core/settings.ts";
 import { seeded } from "./rand.ts";
@@ -116,7 +116,10 @@ test("Q-1 property: every reading of random header values is well-formed", () =>
 
 // LF9.T6: the fallback rule (S43), only while quota-wait is absent.
 
-const rule = createQuotaRule({ maxCloud: 2, q5hOpenEnded: 0.8 });
+/** One view for every provider: a same-provider chain (D127), the tests before D128 and those of its rule. */
+const sameProvider = (f: ReturnType<typeof createQuotaRule>) => (q: QuotaView, a: ContactAsk, peers: (p: string) => QuotaView = () => q): QuotaDecision => f(q, a, peers);
+const sameQuota = (st: Strategy) => (q: QuotaView, a: ContactAsk): QuotaDecision => st.quota(q, a, () => q);
+const rule = sameProvider(createQuotaRule({ maxCloud: 2, q5hOpenEnded: 0.8 }));
 const view = (over: { inFlight?: number; q5h?: number; q7d?: number; quotaWait?: boolean; scoped?: Record<string, number> } = {}): QuotaView => ({
   active: [], cloudInFlight: over.inFlight ?? 0, quotaWait: over.quotaWait ?? false, scoped: new Map(Object.entries(over.scoped ?? {})),
   util: new Map<QuotaWindow, number>([...(over.q5h === undefined ? [] : [["5h", over.q5h] as const]), ...(over.q7d === undefined ? [] : [["7d", over.q7d] as const])]),
@@ -227,7 +230,7 @@ test("Q-4 quota-wait present → always go", () => {
 });
 
 test("Q-4 the limits are the composition's (localFirst.quotaFallback)", () => {
-  const strict = createQuotaRule({ maxCloud: 1, q5hOpenEnded: 0.5 });
+  const strict = sameProvider(createQuotaRule({ maxCloud: 1, q5hOpenEnded: 0.5 }));
   assert.equal(strict(view({ inFlight: 1 }), ask("review")), "queue");
   assert.equal(strict(view({ q5h: 0.6 }), ask("handoff")), "deny");
   assert.equal(rule(view({ q5h: 0.6 }), ask("handoff")), "go");
@@ -236,11 +239,11 @@ test("Q-4 the limits are the composition's (localFirst.quotaFallback)", () => {
 test("Q-4 the composition's quota reads localFirst.quotaFallback (localFirst, D92)", () => {
   const s = defaults();
   assert.deepEqual(s.localFirst.quotaFallback, { maxCloud: 2, q5hOpenEnded: 0.8 });
-  assert.equal(localFirst(s).quota(view({ q5h: 0.6 }), ask("handoff")), "go");
-  assert.equal(localFirst(s).quota(view({ q5h: 1 }), ask("review", "elevated")), "wait");
+  assert.equal(sameQuota(localFirst(s))(view({ q5h: 0.6 }), ask("handoff")), "go");
+  assert.equal(sameQuota(localFirst(s))(view({ q5h: 1 }), ask("review", "elevated")), "wait");
   s.localFirst.quotaFallback = { maxCloud: 1, q5hOpenEnded: 0.5 };
-  assert.equal(localFirst(s).quota(view({ inFlight: 1 }), ask("review")), "queue");
-  assert.equal(localFirst(s).quota(view({ q5h: 0.6 }), ask("handoff")), "deny");
+  assert.equal(sameQuota(localFirst(s))(view({ inFlight: 1 }), ask("review")), "queue");
+  assert.equal(sameQuota(localFirst(s))(view({ q5h: 0.6 }), ask("handoff")), "deny");
 });
 
 // D128 (amends D127): a reviewer tier is bound by ITS OWN provider's view (the `peers` lookup); a standard review drops to the first tier

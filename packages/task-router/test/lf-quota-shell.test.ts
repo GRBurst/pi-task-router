@@ -213,7 +213,7 @@ test("Q-2 absent or version 2: one notice per process (two sessions, one notice)
       assert.equal(notes[0]!.length, 1, JSON.stringify(notes));
       assert.ok(notes[0]![0]!.startsWith("task-router: quota-wait"), notes[0]![0]);
       assert.ok(notes[0]![0]!.includes("the quota fallback is on"), notes[0]![0]);
-      assert.ok(notes[0]![0]!.includes("an exhausted window makes a review wait, except one model's weekly window, which drops a standard review of that model a tier"), notes[0]![0]);
+      assert.ok(notes[0]![0]!.includes("an exhausted window makes a review wait, except one model's weekly window, which drops a standard review of that model a tier; a standard review also drops to a tier on another provider whose window is free)"), notes[0]![0]);
       assert.deepEqual(notes[1], [], "the second session: no notice");
       if (present) assert.deepEqual([present.calls(), present.fns.size], [0, 0], "a version-2 registry is not read");
     } finally { reset(); }
@@ -628,7 +628,7 @@ test("Q-4 a throwing attempt frees its slot; the hand-off never counts in flight
 // tier on another provider that is free; an elevated one waits; every tier's provider exhausted: wait. The `quota` line names the first tier's reading.
 test("Q-4 D128 a mixed-provider chain: a standard review drops to a free tier on another provider; an elevated one waits", async () => {
   const rule = createQuotaRule({ maxCloud: 2, q5hOpenEnded: 0.8 });
-  const OP = "anthropic/claude-opus-5-5", OA = "openai/gpt-5-mini", HA = "anthropic/claude-haiku-5-5";
+  const OP = "anthropic/claude-opus-5-5", SO = "anthropic/claude-sonnet-5-5", OA = "openai/gpt-5-mini", HA = "anthropic/claude-haiku-5-5";
   type V = { util?: [QuotaWindow, number][]; scoped?: [string, number][] };
   const enter = async (by: Record<string, V>, models: string[], cls: "standard" | "elevated" = "standard") => {
     const told: { window?: string; utilization?: number; outcome: string }[] = [];
@@ -647,4 +647,27 @@ test("Q-4 D128 a mixed-provider chain: a standard review drops to a free tier on
     { decision: "go", tier: undefined, told: [["5h", 1, "wait"]] });
   // (4) the same-provider chain is D127's: the unified window binds every tier, a standard review waits
   assert.deepEqual(await enter({ anthropic: { util: [["5h", 1]] } }, [OP, HA]), { decision: "go", tier: undefined, told: [["5h", 1, "wait"]] });
+  // (5) two steps: Sonnet (Anthropic, exhausted too) is passed, the OpenAI tier below it lands: tier 2
+  assert.deepEqual(await enter({ anthropic: { util: [["5h", 1]] } }, [OP, SO, OA]), { decision: "downgrade", tier: 2, told: [["5h", 1, "downgrade"]] });
+});
+
+// D128 at the shell (the wiring of `peers`, shell.ts): a standard review whose reviewer (Opus) is bound by an Anthropic 5h rejection drops
+// to the tier below, Sonnet's member, which runs on OpenAI and is free; an elevated one waits for the reset (on its own reviewer).
+test("Q-4 D128 the shell: an Anthropic 5h rejection drops a standard review to an OpenAI tier; an elevated one waits", async () => {
+  const OAI = "openai/gpt-5-mini";
+  reset();
+  const s = session({ ...XP, models: { sonnet: { model: OAI } } }, 3), r = reviews(s);
+  s.main(hdr("5h", 1.0));
+  s.h.hooks.onSleep = () => { if (r.spawns().length === 1) r.submit(0); };
+  assert.equal((await r.run("standard")).ok, true);
+  assert.deepEqual([(r.spawns()[0]!.policy as Placed).model, r.lines().map((l) => l.slice(1, 4))], [OAI, [["sonnet", "sonnet", "approve"]]], "the OpenAI tier ran");
+  assert.deepEqual(s.quota().filter((l) => l.kind === "fallback"), [{ event: "quota", taskId: r.lines()[0]![0], sessionId: "s-x", provider: "anthropic",
+    window: "5h", source: "headers", kind: "fallback", utilization: 1, outcome: "downgrade" }]);
+  const e = session({ ...XP, models: { sonnet: { model: OAI } } }, 3), re = reviews(e);
+  e.main(hdr("5h", 1.0));
+  const t0 = e.h.clock.t;
+  e.h.hooks.onSleep = () => { if (re.spawns().length === 1) re.submit(0); };
+  assert.equal((await re.run("elevated")).ok, true);
+  assert.deepEqual([(re.spawns()[0]!.policy as Placed).model, e.h.clock.t - t0 >= 3_600_000], ["anthropic/claude-opus-5-5", true], "it waited for the reset");
+  assert.deepEqual(e.quota().filter((l) => l.kind === "fallback").map((l) => [l.provider, l.window, l.outcome]), [["anthropic", "5h", "wait"]]);
 });
