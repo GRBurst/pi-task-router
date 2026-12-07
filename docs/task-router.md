@@ -127,7 +127,10 @@ node. Splitting replaces the size limit: a package small enough to do in one
 child's session is done there, anything larger is split first.
 
 - *Nodes.* In a local-first session `start_branch` takes an `estimate`
-  (`{lines, kind: "code" | "plan" | "inert"}`, the changed lines expected).
+  (`{lines, kind: "code" | "plan" | "inert"}`, the changed lines expected; a
+  cloud-first session with `worktrees` on shows the plain schema, without
+  `parent`, `child` and `estimate`, and a profile switch registers the tool
+  again).
   Without `parent` it starts the request node, cut from the main branch's tip
   as today. With `parent` (a node id) it cuts the new node from the parent
   node's branch tip; the node id is `<parent>.<slug>` and the branch

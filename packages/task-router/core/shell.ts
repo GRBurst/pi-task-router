@@ -572,6 +572,7 @@ export function install(pi: PiLike, deps: Deps) {
   const attachMainHold = mainHold(pi, holds, { on: (ctx) => profile.current() === "local-first" && !isChild(ctx),
     queued: localQueued, boundMs: () => lqs.mainHoldSec * 1000 });
   const ensureLocalTools = (): void => {
+    lm.retool(); // r081: start_branch's schema is the profile's
     if (localSession()) lm.attach();
     if (profile.current() === "local-first") { attachMainHold(); attachQuota(); } // LOC-6 b (LF10.T5); Q-1 b (LF9.T3)
     const ts = lm.tools(), out = ts.filter((t) => !t.on).map((t) => t.name);

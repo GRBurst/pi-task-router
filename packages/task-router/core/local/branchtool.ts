@@ -142,15 +142,18 @@ export async function startNode(d: StartDeps, n: NodeDeps, input: unknown, cwd: 
 }
 
 /** `after`: awaited after a branch started, before the result (the merge gate's baseline of the repository's main tip).
- *  `nodes`: the work tree's ports; with them the schema is local-first's (spec §2.3) and a local-first session starts nodes. */
+ *  `nodes`: the work tree's ports; the schema (and description) is local-first's (spec §2.3) while the session is local-first when the
+ *  tool is built (r081: a cloud-first session shows the plain one; the install builds it again at a profile switch), and a local-first
+ *  session starts nodes. */
 export function startBranchTool(d: StartDeps, ready: () => Promise<void> = async () => undefined, after?: () => Promise<void>, nodes?: NodeDeps): RouterTool {
+  const node = nodes?.localFirst() === true;
   return {
     name: "start_branch",
     label: "Start branch",
     description: "Start a branch for a code change: makes a git worktree on a new branch from the main branch and returns its directory; "
       + "it becomes the active worktree. Give a slug, a goal and the check command that proves the change. The same slug again re-activates the branch."
-      + (nodes ? " In a local-first session give an estimate; parent starts the branch off that node's tip." : ""),
-    parameters: nodes ? START_NODE_SCHEMA : START_BRANCH_SCHEMA,
+      + (node ? " In a local-first session give an estimate; parent starts the branch off that node's tip." : ""),
+    parameters: node ? START_NODE_SCHEMA : START_BRANCH_SCHEMA,
     async execute(_id, params, _signal, _update, ctx) {
       await ready(); // the session_start work (abandoned branches, facts) comes first
       const cwd = typeof ctx?.cwd === "string" ? ctx.cwd : process.cwd();

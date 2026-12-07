@@ -12,6 +12,7 @@ import { parseSettings } from "../core/settings.ts";
 import { cardSection } from "../core/prompt.ts";
 import { LF, treeRig } from "./tree-rig.ts";
 import { MERGE_REASON } from "../core/local/gitcmd.ts";
+import { START_BRANCH_SCHEMA, START_NODE_SCHEMA } from "../core/local/branchtool.ts";
 
 const PROFILES = ["cloud-first", "local-first"] as const;
 const SETTINGS: [Record<string, unknown>, string][] = [
@@ -338,4 +339,22 @@ test("RET-1 f nudge", async () => {
   await h.f.commands.get("profile")!.handler("cloud-first", ctx);
   for (let i = 0; i < 3; i++) h.f.fire("turn_end", NUDGE_TURN, ctx);
   assert.ok(nudges() > 0, "back in cloud-first the nudge is on");
+});
+
+// r081 item 5 (rv-r3 L3): `start_branch` shows the schema of the session's profile now: a cloud-first session (worktrees on) the plain
+// one, a local-first session the node one (parent, child, estimate); a switch re-registers the tool (pi refreshes a re-registered tool).
+test("PRO-7 r081 start_branch's schema follows the profile, at the start and at each switch", async () => {
+  const schema = (s: ReturnType<typeof rig7>) => s.h.f.tools.get("start_branch")!.parameters;
+  const a = rig7("s-e5", { worktrees: { enabled: "on" }, localFirst: { experimental: true } });
+  assert.deepEqual(schema(a), START_BRANCH_SCHEMA, "cloud-first: the plain schema");
+  assert.ok(!String(a.h.f.tools.get("start_branch")!.description).includes("estimate"), "and its description names no estimate");
+  await a.run("local-first");
+  assert.deepEqual(schema(a), START_NODE_SCHEMA, "local-first: the node schema");
+  assert.ok(String(a.h.f.tools.get("start_branch")!.description).includes("estimate"));
+  await a.run("cloud-first");
+  assert.deepEqual(schema(a), START_BRANCH_SCHEMA, "back in cloud-first: the plain one");
+  assert.ok(a.h.f.active.has("start_branch"), "still active: the worktrees component is on");
+  // a local-first start has the node schema from the start
+  const b = rig7("s-e6", { profile: "local-first", localFirst: { experimental: true } });
+  assert.deepEqual(schema(b), START_NODE_SCHEMA);
 });
