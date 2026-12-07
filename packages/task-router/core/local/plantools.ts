@@ -55,11 +55,14 @@ function planTool<I, R extends PlanResult | AmendResult>(name: string, label: st
   };
 }
 
-export const planRequestTool = (ports: (signal: AbortSignal | undefined) => PlanPorts, ready: () => Promise<void> = async () => undefined): RouterTool =>
+/** `top` (E16 = opus, LF18.T4): the top-level plan's flow when the request's author is Opus; `undefined` (or no `top`): the legacy flow. */
+export const planRequestTool = (ports: (signal: AbortSignal | undefined) => PlanPorts, ready: () => Promise<void> = async () => undefined,
+  top?: (input: PlanInput, signal?: AbortSignal) => Promise<PlanResult | undefined>): RouterTool =>
   planTool<PlanInput, PlanResult>("plan_request", "Plan request",
     "Plan a request that needs more than one branch: name the files and symbols it touches; the router checks they exist, an "
     + "author writes the plan's tasks with their checks, and the plan file is committed on the main branch. Then start its "
-    + "first task with start_branch {plan: {slug, id}}.", PLAN_REQUEST_SCHEMA, planRequest, ports, ready);
+    + "first task with start_branch {plan: {slug, id}}.", PLAN_REQUEST_SCHEMA,
+    async (p, input, cwd) => (await top?.(input, p.signal)) ?? planRequest(p, input, cwd), ports, ready);
 
 export const amendPlanTool = (ports: (signal: AbortSignal | undefined) => PlanPorts, ready: () => Promise<void> = async () => undefined): RouterTool =>
   planTool<AmendInput, AmendResult>("amend_plan", "Amend plan",

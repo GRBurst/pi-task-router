@@ -77,6 +77,21 @@ export async function mainOf(git: Git, s: RouterSettings, repo: string): Promise
   return undefined;
 }
 
+/** The grounding of a plan request (design §3.5.2 step 1): its files exist in `checkout` and its symbols occur as words in them; the
+ *  files as the plan holds them, or every miss. */
+export async function ground(git: Pick<Git, "grepWord"> | undefined, checkout: string, input: PlanInput): Promise<{ ok: true; files: string[] } | { ok: false; misses: string[] }> {
+  const misses: string[] = [], files: string[] = [];
+  for (const f of input.files) {
+    const rel = repoPath(checkout, f);
+    if (rel === undefined || !existsSync(join(checkout, rel))) misses.push(`file ${f} does not exist`);
+    else files.push(rel);
+  }
+  for (const sym of input.symbols ?? []) {
+    if (git && !(await git.grepWord(checkout, sym, files)).length) misses.push(`symbol ${sym} occurs as a word in none of the files`);
+  }
+  return misses.length ? { ok: false, misses } : { ok: true, files };
+}
+
 /** `plan_request` (design §3.5.2). Total: an unexpected exception is a `git` error. */
 export async function planRequest(p: PlanPorts, input: PlanInput, cwd: string): Promise<PlanResult> {
   try { return await request(p, input, cwd); } catch (err) { return done("error", "git", `git failed: ${(err as Error)?.message ?? String(err)}`); }
@@ -99,16 +114,9 @@ async function request(p: PlanPorts, input: PlanInput, cwd: string): Promise<Pla
     }
     return done("refused", "slug", `the slug ${input.slug} is used by a plan already; choose another`);
   }
-  const misses: string[] = [], files: string[] = [];
-  for (const f of input.files) {
-    const rel = repoPath(checkout, f);
-    if (rel === undefined || !existsSync(join(checkout, rel))) misses.push(`file ${f} does not exist`);
-    else files.push(rel);
-  }
-  for (const sym of input.symbols ?? []) {
-    if (!(await git.grepWord(checkout, sym, files)).length) misses.push(`symbol ${sym} occurs as a word in none of the files`);
-  }
-  if (misses.length) return done("refused", "grounding", `grounding failed: ${misses.join("; ")}`);
+  const grounded = await ground(git, checkout, input);
+  if (!grounded.ok) return done("refused", "grounding", `grounding failed: ${grounded.misses.join("; ")}`);
+  const files = grounded.files;
   if (main.checkout && (await git.dirty(main.checkout))) return done("refused", "main-dirty", reasonText("main-dirty", { checkout: main.checkout }));
   // ── 2–3 author, red runs ──
   const out = await p.overseer.run({ role: "plan-author", input: authorInput(s, input, files, await git.lsFiles(checkout, REPO_MAP)), cwd: checkout,
@@ -175,6 +183,22 @@ export function authorInput(s: RouterSettings, i: PlanInput, files: readonly str
     `Grounding files: ${files.join(", ")}`, `Grounding symbols: ${(i.symbols ?? []).join(", ") || "none"}`,
     limits(s), checkTime(s),
     "Every task check must fail on the main tip and pass once the task is done.",
+    `Repository map (the first ${REPO_MAP} tracked paths):`, ...map].join("\n");
+}
+
+/** LF18.T4 (E16 = opus, TREE-12 b): the ticket's system prompt: the planner writes the root's split, not a skeleton of milestones. */
+export const TOP_PLAN_PROMPT = `You are the planner of a task tree: the user's request is its root, and you author the top-level plan. Split the request below into
+packages and submit them with submit_split: a summary and 1 to maxChildren children, each with a slug, a goal, the files it may touch, an
+estimate (changed lines and kind) and one check command that fails before the package and passes after it. A package is small enough for a
+local model to do in one go, inside its file list; the packages together do the whole request. Write no code. You cannot edit files or run
+commands, but you may read the worktree's files by their absolute paths. No one answers you and no go-ahead comes: start at once, and end by calling submit_split.`;
+/** The planner's input (E16 = opus): the request digest, the acceptance, the grounding, the root's caps and tier budget, the repository map. */
+export function topPlanInput(i: PlanInput, files: readonly string[], map: readonly string[], x: { worktree: string; maxChildren: number; planLines: number; lines: number; tier: string }): string {
+  return [`Request: ${i.request}`, "Acceptance:", ...i.acceptance.map((a) => `- ${a}`),
+    `Grounding files: ${files.join(", ")}`, `Grounding symbols: ${(i.symbols ?? []).join(", ") || "none"}`,
+    `Worktree of the root node (read its files by absolute paths): ${x.worktree}`,
+    `Limits: at most ${x.maxChildren} children; the plan's text at most ${x.planLines} lines; a code package changes at most ${x.lines} lines (the session's tier ${x.tier}); prefer smaller packages.`,
+    "Every package check must fail before its package and pass once it is done.",
     `Repository map (the first ${REPO_MAP} tracked paths):`, ...map].join("\n");
 }
 

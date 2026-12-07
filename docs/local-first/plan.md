@@ -2379,9 +2379,22 @@ gains E0b, `EVENTS_V2` `refuse`, `ENUMS_V2` `refuse.reason`), the commit message
   `lf-tree` "E15": the strategy (`3x80`, the default level, an unparsable level, `0x80`, custom settings) and the shell (E15 enabled, weights [0, 1]: a split of four
   children is refused with `maxChildren 3`, three go through). Red seen: `treeCaps` ignored the arm. `treeCaps`'s line also holds LF17.T1's E6 (merge: both spreads).
 
-#### LF18.T4 E16 Opus authors the top-level plan (TREE-12 b) `[ ] todo`
+#### LF18.T4 E16 Opus authors the top-level plan (TREE-12 b) `[x] done`
 - Files: `core/local/planflow.ts`, `core/local/splittool.ts`; test `lf-top-plan` "TREE-12 opus".
 - RED: request arms `{E16: "opus"}` → the root's plan comes from a `plan_request` ticket and is stored as the root split (op `split`, `reason: "choice"`) with no plan review (S49 runs on the `split` path only); the main's `split` of the root is refused with the reason.
+- As built (lf18): `NodeDeps.requestArms(root)` (required; the shell: `armsFor("request", "<session>:<root node id>")`: E16's unit is the request, the
+  root node's id) — LF17 reuses it for its request factors. `plan_request` gets a `top` flow (`planRequestTool(ports, ready, top)`; `topPlanFlow`
+  in `splittool.ts`, wired in `install.ts`): when the active root's `E16` is `opus` it grounds the files and symbols on the root's worktree
+  (`ground`, factored out of `planRequest`), runs one `plan-author` ticket (the Opus member; `TOP_PLAN_PROMPT`, `topPlanInput` in `planflow.ts`;
+  `submit_split`, a new `SubmitSpec` name, checked by `validateSplit` as the main's `split` is, one re-ask as `overseer.resubmits`) and stores the plan
+  through `splitNow(…, authored = true)`: the op `split` without the review mark, one `split` line `reason: choice`, the file on the root's branch,
+  no plan-review ticket (S49). The ticket's `review` lines carry the request's arms (`E16=opus`). The main's `split` of the root (with or without
+  `node`) is refused: "the root's plan comes from plan_request in this session…" (arm-neutral text). Any other case (E16 `local` or off, no active root,
+  cloud-first) runs the legacy `plan_request`. Test `lf-top-plan` "TREE-12 opus" (a real E16-enabled session; red seen: the main's split of the root went through).
+- decision (lf18 T4): the authoring ticket is not a counted `contact` (the contact kinds of spec §2.4 have no plan-author kind; `worker` is the `t2`
+  package card): its cost is on its `review` lines (role `plan-author`, `arms` E16). A plan author that is unavailable (the spawn API or the policy not
+  ready, the ticket failing) answers `error` `author-unavailable`; the main's `split` of that root stays refused (no fallback: E16 has no REV-6-like
+  rule; the user retries or switches the arm off). The grounding refusals are the legacy ones (`reason: grounding`).
 
 #### LF18.T5 E17 strata (REV-5) `[ ] todo`
 - Files: `core/strategy/reviewer.ts`; test `lf-reviewer` "REV-5".

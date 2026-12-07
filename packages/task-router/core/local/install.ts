@@ -13,7 +13,7 @@ import type { Card, RouterSettings } from "../types.ts";
 import { BRANCH_TYPE, createBranchStore } from "./branches.ts";
 import type { BranchRecord } from "./branches.ts";
 import { startBranchTool } from "./branchtool.ts";
-import { closeInterrupted, policyClass, setLiveSplit, SPLIT_MESSAGE_TYPE, splitTool, submitSplitTool } from "./splittool.ts";
+import { closeInterrupted, policyClass, setLiveSplit, SPLIT_MESSAGE_TYPE, splitTool, submitSplitTool, topPlanFlow } from "./splittool.ts";
 import { contractOf, nodeOf, nodeOfBranch, openIn, openParents } from "./tree.ts";
 import type { Node } from "./tree.ts";
 import type { NodeDeps, RouterTool } from "./branchtool.ts";
@@ -425,7 +425,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     if (x.plans) {
       const planPorts = (signal: AbortSignal | undefined): PlanPorts => ({ git, run: d.run ?? runCheck, overseer, branches, plans, settings: s,
         append: appendRef, tmp: redTmp, log: gateLog.plan, exclusive, ...(signal && { signal }) });
-      register(planRequestTool(planPorts, () => ready), () => act().plans);
+      register(planRequestTool(planPorts, () => ready, nodes && topPlanFlow({ git, branches, settings: s, nodes, crossing, review: planReview, session: d.sessionId })), () => act().plans);
       register(amendPlanTool(planPorts, () => ready), () => act().plans);
     }
   };

@@ -5,7 +5,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderSplit } from "../core/local/split.ts";
 import type { SplitPlan } from "../core/local/tree.ts";
-import { treeRig } from "./tree-rig.ts";
+import { parseSettings } from "../core/settings.ts";
+import { provideSkills } from "./harness.ts";
+import { LF, treeRig } from "./tree-rig.ts";
 
 const ROOT = { slug: "auth", goal: "add a login", check: "true", estimate: { kind: "plan", lines: 0 } };
 const PLAN: SplitPlan = { summary: "two packages", children: [
@@ -67,4 +69,56 @@ test("TREE-12 local: cloud-first takes split out of the active set; `mode: \"loc
   assert.equal(s.h.f.active.has("split"), false);
   const m = treeRig({ mode: "local" }, undefined, { policyApi: 3 });
   assert.ok(m.h.f.tools.has("split") && m.h.f.active.has("split"));
+});
+
+// LF18.T4 (spec TREE-12 b, §2.8 E16): E16 = `opus`: the root's plan comes from a `plan_request` ticket (an Opus plan author, a
+// `submit_split` child tool) and is stored as the root's split (op `split`, `reason: "choice"`) with no plan review (S49 runs on the
+// `split` path only); the main's `split` of the root is refused with the reason.
+test("TREE-12 opus", async () => {
+  const raw = { ...LF, experiments: { cloudOnlyShare: 0, factors: { E16: { enabled: true, weights: [0, 1] } } } };
+  const s = treeRig(raw, undefined, { apiExt: true, extra: { settings: parseSettings(raw, "9.9.9").settings } });
+  provideSkills(s.h, ["tdd-implementation-planner", "code-reviewer"]);
+  await s.start(ROOT);
+  assert.deepEqual(s.h.router.arms.armsFor("request", "s-main:auth"), ["E16=opus"]);
+  // the main's split of the root is refused with the reason: nothing written
+  const no = await s.call("split", { summary: PLAN.summary, children: PLAN.children } as never);
+  assert.equal(no.isError, true);
+  assert.match(no.content[0]!.text, /the root's plan comes from plan_request/);
+  assert.deepEqual([s.ops().filter((o) => o.op === "split").length, s.h.lines().filter((l) => l.event === "split").length], [0, 0]);
+  // a package's own split (not the root) stays the main's: the refusal is the root's
+  // the ticket: invalid first (6 children: the author's own re-ask), then the plan
+  const six = Array.from({ length: 6 }, (_, i) => ({ ...PLAN.children[0]!, slug: `p${i}`, files: [`src/p${i}/**`] }));
+  const submitted: { text: string; isError?: boolean }[] = [];
+  let answered = 0;
+  s.h.hooks.onSleep = () => {
+    const ovs = s.h.a.apiSpawns.filter((x) => x.args.name.startsWith("ovs-plan-author-"));
+    if (ovs.length <= answered) return;
+    const sp = ovs[answered++]!, submit = (sp.policy as { childTools?: { name: string; execute(v: unknown): Promise<{ text: string; isError?: boolean }> }[] }).childTools?.[0];
+    assert.equal(submit?.name, "submit_split");
+    void (async () => {
+      submitted.push(await submit!.execute({ summary: "too many", children: six }));
+      submitted.push(await submit!.execute({ summary: PLAN.summary, children: PLAN.children }));
+    })();
+  };
+  const x = await s.call("plan_request", { slug: "auth", request: "add a login", acceptance: ["a user can log in"], files: ["README"] });
+  assert.equal(x.isError, undefined, x.content[0]!.text);
+  assert.deepEqual(submitted.map((r) => r.isError), [true, undefined]);
+  assert.match(submitted[0]!.text, /maxChildren 5/);
+  // one ticket: the Opus plan author, E16's arm on its review line
+  const tickets = s.h.a.apiSpawns.filter((t) => t.args.name.startsWith("ovs-"));
+  assert.deepEqual(tickets.map((t) => t.args.name.replace(/-[0-9a-f]+$/, "").replace(/-\d+$/, "")), ["ovs-plan-author"]);
+  assert.equal((tickets[0]!.policy as { model?: string }).model, s.h.router.settings.models.opus!.model);
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "review").map((l) => [l.role, l.arms]), [["plan-author", ["E16=opus"]]]);
+  // stored as the root's split, like the main's: the op without a review mark, one `choice` split line, no plan review
+  const planLines = renderSplit("auth", PLAN).trimEnd().split("\n").length;
+  assert.deepEqual(s.ops().filter((o) => o.op === "split"), [{ v: 1, op: "split", node: "auth", plan: PLAN }]);
+  assert.equal(s.h.router.tree.tree().nodes.auth!.state, "split");
+  assert.equal(s.h.router.tree.tree().nodes.auth!.pendingPlanReview, undefined);
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "split").map((l) => [l.node, l.reason, l.children, l.depth, l.planLines]), [["auth", "choice", 2, 0, planLines]]);
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "contact"), [], "no plan-review contact (S49 runs on the split path only)");
+  assert.equal(s.r.git(["show", `lm/auth:${FILE}`]) + "\n", renderSplit("auth", PLAN));
+  assert.deepEqual([x.details.status, x.details.path], ["approved", FILE]);
+  // a second plan_request for the split root is refused
+  const again = await s.call("plan_request", { slug: "auth", request: "add a login", acceptance: ["a user can log in"], files: ["README"] });
+  assert.match(again.content[0]!.text, /only an active node splits/);
 });

@@ -8,7 +8,11 @@ import type { Result, RouterSettings } from "../types.ts";
 import type { BranchStore } from "./branches.ts";
 import { errorReply, type NodeDeps, type RouterTool } from "./branchtool.ts";
 import type { Git, Stat } from "./git.ts";
-import { commitSplit, inheritForbidden, isSplitFile, normalizeSplit, renderSplit, validateSplit } from "./split.ts";
+import { commitSplit, inheritForbidden, isSplitFile, normalizeSplit, renderSplit, validateSplit, type SplitBudget } from "./split.ts";
+import { armsToLines } from "../strategy/arms.ts";
+import type { SubmitSpec } from "./overseer.ts";
+import { ground, TOP_PLAN_PROMPT, topPlanInput, type PlanInput, type PlanResult } from "./planflow.ts";
+import type { Schema } from "./schema.ts";
 import { globMatch } from "../glob.ts";
 import type { RiskClass, Strategy } from "../strategy/types.ts";
 import { createContacts } from "./contacts.ts";
@@ -19,7 +23,7 @@ import { amendedPlan, contractOf, nodeLine, nodeOf, rootOf, type Caps, type Node
 
 /** `crossing`: SIZE-10, an accepted split whose rendering has more than `planLines` lines (its `crossing` line, kind `plan`).
  *  `review`: the plan-review contact's ports (CON-12); absent: no plan review. */
-export type SplitDeps = { git: Pick<Git, "commitPath"> & Partial<Pick<Git, "show" | "sha">>; branches: Pick<BranchStore, "active" | "all">; settings: RouterSettings; nodes: NodeDeps;
+export type SplitDeps = { git: Pick<Git, "commitPath"> & Partial<Pick<Git, "show" | "sha" | "grepWord" | "lsFiles">>; branches: Pick<BranchStore, "active" | "all">; settings: RouterSettings; nodes: NodeDeps;
   crossing?(n: Node, lines: number, budget: number): void; review?: SplitReviewPorts;
   /** The main session's id (rv-lf8 M1: a late amendment resolves the live instance's deps by it, `liveSplit`). */
   session?(): string | undefined };
@@ -81,7 +85,8 @@ export function policyClass(s: RouterSettings, strategy: Pick<Strategy, "classif
   return strategy.classify(files, settingsPolicy(s), { glob: globMatch, plansDir, isSplit: (x) => isSplitFile(plansDir, x),
     policyFile: s.localFirst.policyFile, inertChecked: false }).cls;
 }
-async function splitNow(d: SplitDeps, n: Node | undefined, p: Record<string, unknown>): Promise<Result<Splitting>> {
+/** `authored` (E16 = opus, TREE-12 b): the plan came from the root's author ticket: no plan review is due (S49 runs on the main's `split` path only). */
+async function splitNow(d: SplitDeps, n: Node | undefined, p: Record<string, unknown>, authored = false): Promise<Result<Splitting>> {
   const plan = { summary: p.summary, children: p.children };
   // SIZE-4 (review lf56 M2): a code child above the session tier's package budget is refused here, not at its start
   const tier = d.nodes.strategy.sessionTier(d.nodes.arms()), budget = { lines: d.nodes.strategy.tierBudget(tier, "standard"), tier };
@@ -92,7 +97,7 @@ async function splitNow(d: SplitDeps, n: Node | undefined, p: Record<string, unk
   const c = await commitSplit(d.git, n!.worktree, d.settings.plans.dir, n!.id, norm);
   if (!c.ok) return c;
   // CON-12 (LF8.T4b): at a plan-review point (CON-3) the split waits for its review: the op marks the node, no child starts meanwhile
-  const cls = splitClass(d, norm), due = d.review !== undefined && n!.profile === "local-first" && d.review.overseer.ready() &&
+  const cls = splitClass(d, norm), due = !authored && d.review !== undefined && n!.profile === "local-first" && d.review.overseer.ready() &&
     d.nodes.strategy.points({ depth: n!.depth, kind: n!.kind, children: norm.children.length, cls, lines: 0 }, d.nodes.arms(n!.id)).planReview;
   const problem = d.nodes.tree.apply({ op: "split", node: n!.id, plan: norm, ...(due && { review: true as const }) });
   if (problem !== undefined) return { ok: false, errors: [`the split of ${n!.id} was committed at ${c.value.commit.slice(0, 7)} but not recorded: ${problem}`] };
@@ -189,6 +194,55 @@ export function submitSplitTool(base: LiveSplit, node: string, session?: string)
   };
 }
 
+// ── E16 = opus: the root's plan comes from an author ticket (LF18.T4, spec TREE-12 b) ──
+
+/** The refusal of the main's `split` of the root while the request's E16 is `opus`. */
+export const ROOT_PLAN_BY_AUTHOR = "the root's plan comes from plan_request in this session, not from split: call plan_request with the request's "
+  + "slug, request, acceptance and files; split applies to the packages below the root";
+/** The author's `submit_split`: S37's rules for the root's split (the caps and the tier's package budget), a finding comes back as a resubmit. */
+const topPlanSubmit = (n: Node, caps: Caps, budget: SplitBudget): SubmitSpec<SplitPlan> => ({
+  name: "submit_split",
+  description: "Submit the top-level plan: a summary and 1 to maxChildren children, each with a slug, goal, files, estimate and check. "
+    + "The router validates it and stores it as the root's split. This ends the contact.",
+  parameters: SUBMIT_SPLIT_SCHEMA as unknown as Schema,
+  async check(raw) {
+    const x = record(raw), plan = { summary: x.summary, children: x.children }, why = validateSplit(plan, n, caps, budget, undefined);
+    return why.length > 0 ? { ok: false, reasons: why } : { ok: true, value: plan as SplitPlan };
+  },
+});
+const REPO_MAP = 400;
+/** `plan_request` while the request's E16 is `opus`: grounding on the root's worktree, then one Opus plan-author ticket whose
+ *  `submit_split` is checked as the main's `split` is; the plan is stored as the root's split (the op, the `split` line `reason:
+ *  choice`, the file on the root's branch) with no plan review. `undefined`: not applicable (not local-first, no active root, E16
+ *  not `opus`): the legacy `plan_request` runs. The author's `review` lines carry the request's arms (E16). Total. */
+export function topPlanFlow(d: SplitDeps): (input: PlanInput, signal?: AbortSignal) => Promise<PlanResult | undefined> {
+  return async (input, signal) => {
+    if (!d.nodes.localFirst()) return undefined;
+    const root = activeRoot(d.nodes.tree.tree(), d.branches);
+    if (!root || d.nodes.requestArms(root.id).E16 !== "opus") return undefined;
+    try {
+      if (root.state !== "active") return { status: "refused", reason: "invalid", detail: `node ${root.id} is ${root.state}: only an active node splits` };
+      const grounded = await ground(d.git.grepWord ? { grepWord: d.git.grepWord } : undefined, root.worktree, input);
+      if (!grounded.ok) return { status: "refused", reason: "grounding", detail: `grounding failed: ${grounded.misses.join("; ")}` };
+      const rv = d.review;
+      if (!rv || !rv.overseer.ready()) return { status: "error", reason: "author-unavailable", detail: "the plan author is unavailable (the spawn API or the router's policy is not ready)" };
+      const caps = d.nodes.caps(root.id), tier = d.nodes.strategy.sessionTier(d.nodes.arms()), budget = { lines: d.nodes.strategy.tierBudget(tier, "standard"), tier };
+      const map = d.git.lsFiles ? await d.git.lsFiles(root.worktree, REPO_MAP) : [];
+      const out = await rv.overseer.run({ role: "plan-author", input: topPlanInput(input, grounded.files, map, { worktree: root.worktree, ...caps, lines: budget.lines, tier }),
+        cwd: rv.base(), worktree: root.worktree, prompt: TOP_PLAN_PROMPT, submit: topPlanSubmit(root, caps, budget), ...(signal && { signal }),
+        arms: armsToLines(d.nodes.requestArms(root.id)) });
+      if (signal?.aborted || (!out.ok && out.outcome === "aborted")) return { status: "error", reason: "aborted", detail: "aborted" };
+      if (!out.ok) return { status: "error", reason: "author-unavailable", detail: `the plan author is unavailable (${out.outcome})${out.why ? `: ${out.why}` : ""}` };
+      const r = await serial(d.nodes.tree, () => splitNow(d, nodeOf(d.nodes.tree.tree(), root.id), { summary: out.value.summary, children: out.value.children }, true));
+      if (!r.ok) return { status: "error", reason: "git", detail: r.errors.join("; "), reviewId: out.reviewId };
+      const v = r.value;
+      return { status: "approved", path: v.file, commit: v.commit, reviewId: out.reviewId,
+        detail: `plan stored as the split of ${v.node} (${v.children.length} packages: ${v.children.join(", ")}) at ${v.commit.slice(0, 7)}: start each with `
+          + `start_branch({parent: "${v.node}", child: <slug>}) and spawn its package card` };
+    } catch (err) { return { status: "error", reason: "git", detail: `git failed: ${(err as Error)?.message ?? String(err)}` }; }
+  };
+}
+
 export function splitTool(d: SplitDeps, ready: () => Promise<void> = async () => undefined): RouterTool {
   return {
     name: "split",
@@ -204,6 +258,7 @@ export function splitTool(d: SplitDeps, ready: () => Promise<void> = async () =>
       if (p.node !== undefined && typeof p.node !== "string") return errorReply("node must be a node id");
       const node = p.node === undefined ? activeRoot(t, d.branches) : nodeOf(t, p.node as string);
       if (p.node === undefined && !node) return errorReply("no active node: start the request node with start_branch, or give node");
+      if (node && node.parent === undefined && d.nodes.requestArms(node.id).E16 === "opus") return errorReply(ROOT_PLAN_BY_AUTHOR);
       const r = await splitNode(d, node?.id ?? (p.node as string | undefined), p);
       if (!r.ok) return errorReply(r.errors.join("; "));
       const { review, ...split } = r.value, v = { ...split, ...(review && { review: verdictOf(review) }) };

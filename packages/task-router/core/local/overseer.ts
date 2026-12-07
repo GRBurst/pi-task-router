@@ -76,7 +76,7 @@ export const ticketPolicy = (t: Ticket): PolicyResult => ({
 // ── Running an overseer (plan S20, design §3.2.2) ──
 /** `resubmits`: the attempt's resubmits for invalid input, if not `overseer.resubmits` (`submit_plan`: `plans.rounds`, L7).
  *  `check` gets the attempt's number (1, the fallback 2): a spec that counts submissions counts them per attempt (review L7 F3). */
-export type SubmitSpec<T> = { name: "submit_verdict" | "submit_plan" | "submit_plan_review" | "submit_correction" | "submit_fit"; description: string; parameters: Schema; resubmits?: number;
+export type SubmitSpec<T> = { name: "submit_verdict" | "submit_plan" | "submit_split" | "submit_plan_review" | "submit_correction" | "submit_fit"; description: string; parameters: Schema; resubmits?: number;
   check(input: unknown, attempt?: number): Promise<{ ok: true; value: T } | { ok: false; reasons: string[] }>;
   /** The review line's outcome of a submitted value that is no `Verdict` (CON-12: an amendment is `revise`); absent: `approve`. */
   outcome?(value: T): "approve" | "revise" };

@@ -557,6 +557,8 @@ export function install(pi: PiLike, deps: Deps) {
       reviewArms: (unit) => armsToMap(arms.armsFor("review", `${sessionId ?? ""}:${unit}`)),
       // LF18.T1: E11's unit is the ladder entry: the session's id, the node and the steps it had taken when the entry came
       ladderArms: (unit) => armsToMap(arms.armsFor("ladder", `${sessionId ?? ""}:${unit}`)),
+      // LF18.T4: E16's unit is the request: the session's id and the request's root node
+      requestArms: (root) => armsToMap(arms.armsFor("request", `${sessionId ?? ""}:${root}`)),
       // LF12.T1 (LOC-2): E12, E13 are drawn per package child, from the session's snapshot, at its node's start
       childArms } });
   // PRO-7 (S34a): a local session registers the local tools and hooks it lacks (a cloud-first default: at its first switch to

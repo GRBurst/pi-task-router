@@ -140,7 +140,12 @@ child's session is done there, anything larger is split first.
   reload replays them. The outcome log gets a `node` line per node change and a
   `split` line per split (`docs/outcome-log.md`).
 - *Split plans.* `split({node?, summary, children})` splits a node; without
-  `node` it splits the root of the active node (the top-level plan). A plan has
+  `node` it splits the root of the active node (the top-level plan; E16 =
+  `opus` moves that to `plan_request`: it grounds the request's files and
+  symbols on the root's worktree, runs one Opus plan-author ticket whose
+  `submit_split` is checked as `split` is, and stores the plan as the root's split
+  with no plan review, `reason: choice`; the main's `split` of the root is then
+  refused). A plan has
   1 to `localFirst.tree.maxChildren` children, each `{slug, goal, files (1–30
   globs), estimate, check, forbidden?}` (`forbidden`: globs the package must
   not touch). The router validates it (a slug whose node branch git refuses,
