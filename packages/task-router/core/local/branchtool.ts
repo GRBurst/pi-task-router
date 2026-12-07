@@ -44,7 +44,10 @@ export const errorReply = (reason: string): ToolReply => ({ content: [{ type: "t
 
 /** The work tree's ports (local-first): the store, whether the session is local-first now, the caps, the `node` and `split` lines;
  *  the strategy (D60, the composition the shell built) and the session's arms (S33). */
-export type NodeDeps = { tree: TreeStore; localFirst(): boolean; caps(): Caps; strategy: Strategy; arms(): Arms;
+export type NodeDeps = { tree: TreeStore; localFirst(): boolean; caps(node?: string): Caps; strategy: Strategy; arms(node?: string): Arms;
+  /** LF17.T2 (D131): the unit arms of node `node` alone (E6, E7, E9 of its request; E8 of the node; E10 of its package), no session arms;
+   *  a composition without them passes `() => ({})`. Required: a forgotten one would drop a unit's arms from its lines silently. */
+  units(node: string): Arms;
   /** LF12.T1 (LOC-2): the arms of the package child of node `node` (E12, E13, E18: the factors whose unit is a child), as drawn from
    *  the session's snapshot. Required (rv-lf12 M5, like `reviewArms`): a composition that forgot it would silently run every child at
    *  xhigh and draw no E12, so it fails to typecheck; a rig without those factors passes `() => ({})`. */
@@ -82,7 +85,7 @@ export async function startNode(d: StartDeps, n: NodeDeps, input: unknown, cwd: 
     return startBranch(d, input, cwd);
   }
   if (i.parent !== undefined && typeof i.parent !== "string") return fail("parent must be a node id");
-  const tree = n.tree.tree(), caps = n.caps();
+  const tree = n.tree.tree(), caps = n.caps(typeof i.parent === "string" ? i.parent : String(i.slug ?? ""));
   // TREE-5: a package of the parent's split brings its slug, goal, check, estimate and files
   let pkg: SplitChild | undefined;
   if (i.child !== undefined) {

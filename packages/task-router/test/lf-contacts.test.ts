@@ -29,7 +29,7 @@ test("CON-3 the review points' table", () => {
   // one elevated child → plan review iff E7 on
   assert.equal(points(node({ cls: "elevated" }), { E7: "on", E9: "off" }).planReview, true);
   assert.equal(points(node({ cls: "elevated" }), { E7: "off", E9: "off" }).planReview, false);
-  // below the root: plan review iff E9 on (E7 reads the root only)
+  // below the root: plan review iff E9 on (E7 reads the root only, and only where E9 is off: D130)
   assert.equal(points(node({ depth: 1, children: 2 }), { E7: "on", E9: "off" }).planReview, false);
   assert.equal(points(node({ depth: 1, children: 2 }), { E7: "off", E9: "on" }).planReview, true);
   assert.equal(points(node({ depth: 2, cls: "elevated" }), { E7: "off", E9: "on" }).planReview, true);

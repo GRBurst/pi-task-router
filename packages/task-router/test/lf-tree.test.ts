@@ -175,7 +175,7 @@ test("E6", () => {
     { op: "add", node: node("auth", undefined, { state: "split", split: { summary: "s", children: [child("form")] }, started: ["form"] }) },
     { op: "add", node: node("auth.form", { id: "auth", depth: 0 }) },
   ]);
-  const view = (arms: Record<string, string>) => ({ tree, strategy, arms, childArms: () => ({}), submitSplit: () => ({ name: "submit_split" }) as never });
+  const view = (arms: Record<string, string>) => ({ tree, strategy, arms, nodeArms: () => arms, childArms: () => ({}), submitSplit: () => ({ name: "submit_split" }) as never });
   const card = { kind: "implement", files: ["src/form/a.ts"], package: "auth.form", t2: [] } as never;
   const flat = placePackage(card, view({ E6: "flat" }) as never) as { value: Placement };
   assert.equal(flat.value.childTools, undefined, "flat: the depth-1 package has no submit_split");

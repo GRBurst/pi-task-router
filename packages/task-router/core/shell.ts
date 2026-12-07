@@ -30,6 +30,7 @@ import { cardSection, coordinatorSection } from "./prompt.ts";
 import { componentOn, statusText } from "./local/mode.ts";
 import { installLocal } from "./local/install.ts";
 import { createTreeStore } from "./local/treestore.ts";
+import { requestOf } from "./local/tree.ts";
 import { createMergeQueue } from "./local/mqueue.ts";
 import { createContacts } from "./local/contacts.ts";
 import { createContactGate } from "./local/contacts.ts";
@@ -148,9 +149,16 @@ export function install(pi: PiLike, deps: Deps) {
   // arm while it is drawn).
   const armed = deps.armed ?? (() => profile.current() === "local-first");
   const sessionArms = (): string[] => [...(e0drawn ? [`E0=${e0}`] : []), ...(armed() ? arms.armsFor("session", sessionId ?? "") : [])].sort();
-  const log = createOutcomeLog({ append, now, armed, arms: sessionArms });
+  // LF17.T2 (D131): a node's unit arms, keyed `<session>:<id>`: E6, E7, E9 of its request (keyed by the root), E8 of the node, E10 of its package
+  const unitLines = (node: string): string[] => {
+    const sid = sessionId ?? "", root = requestOf(tree.tree(), node);
+    return [...arms.armsFor("request", `${sid}:${root}`), ...arms.armsFor("node", `${sid}:${node}`), ...arms.armsFor("package", `${sid}:${node}`)].sort();
+  };
+  const log = createOutcomeLog({ append, now, armed, arms: sessionArms, unitLines });
   /** The session's arms as a map (S33): what the strategy parts read. */
   const armMap = (): Record<string, string> => armsToMap(arms.armsFor("session", sessionId ?? ""));
+  /** LF17.T2: the session's arms, with a node's unit arms when a node is given (the caps, the points, the ladder read them). */
+  const nodeArms = (node?: string): Record<string, string> => (node === undefined ? armMap() : { ...armMap(), ...armsToMap(unitLines(node)) });
   /** LF12.T1 (LOC-2): a package child's arms (E12, E13, ...): the draws of its unit `<session>:<node>` from the snapshot. */
   const childArms = (node: string): Record<string, string> => armsToMap(arms.armsFor("child", `${sessionId ?? ""}:${node}`));
 
@@ -193,7 +201,7 @@ export function install(pi: PiLike, deps: Deps) {
     // TREE-6, PRO-10 b: the placement view of a local-first session (LF4.T12); its arms are the session's (S33).
     localFirst: () => (profile.current() !== "local-first" ? undefined : {
       tree: tree.tree(), strategy, startMember: settings.localFirst.startMember, submitSplit: (node: string) => lm.submitSplit(node),
-      arms: armMap(), childArms, api3: api3Of(api()).level === 3,
+      arms: armMap(), nodeArms, childArms, api3: api3Of(api()).level === 3,
     }),
   };
   // L8: the names this instance's policy accepted (and, after a reload, the agents listed then); a listed agent outside them was
@@ -546,8 +554,8 @@ export function install(pi: PiLike, deps: Deps) {
     packageChildren: (node) => [...[...pd.children].filter(([, c]) => c.card.package === node).map(([name, c]) => ({ name, card: c.card })),
       ...listedSafe().filter((x) => restoredPackage(x.name) === node).map((x) => ({ name: x.name }))], waiting, contactGate, episodes: quota,
     // LF12.T10 (PRO-9 b, D81): the work tree needs no `localFirst.experimental`; every session has one (RET-1 a: no legacy local mode)
-    nodes: { tree, localFirst: () => profile.current() === "local-first", caps: () => strategy.treeCaps(armMap()),
-      strategy, arms: armMap, log: nodeLog, mqueue,
+    nodes: { tree, localFirst: () => profile.current() === "local-first", caps: (node) => strategy.treeCaps(nodeArms(node)),
+      strategy, arms: nodeArms, units: (node) => armsToMap(unitLines(node)), log: nodeLog, mqueue,
       // LF14.T1: E3's unit is the review: the session's id, the node and the reviewed commit (the same node's same commit keeps its draw)
       reviewArms: (unit) => armsToMap(arms.armsFor("review", `${sessionId ?? ""}:${unit}`)),
       // LF12.T1 (LOC-2): E12, E13 are drawn per package child, from the session's snapshot, at its node's start

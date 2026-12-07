@@ -225,7 +225,7 @@ export type MergePorts = {
    *  branch without a node too. Absent: no (a cloud-first session with the merge gate on keeps the size refusal). */
   local?(): boolean;
   /** The work tree (local-first, TREE-7): a node merges into its parent node's branch; absent: every branch into the main branch. */
-  nodes?: Pick<NodeDeps, "tree" | "log" | "strategy" | "arms" | "reviewArms" | "mqueue">;
+  nodes?: Pick<NodeDeps, "tree" | "log" | "strategy" | "arms" | "units" | "reviewArms" | "mqueue">;
   /** The policy file's reader (local-first, CLS-2): `policyGit` over the runner `git` is built on; absent: the class fails closed. */
   policy?: PolicyGit;
   /** CON-1, CON-4 (LF8.T3): a local-first node whose review rounds are used up enters the escalation ladder; its `detail` is the
@@ -693,7 +693,7 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
       : lfs.reviewer({ cls: c.cls, actual: actualTier, inertLike: c.inertLike, review: drawn });
     if (merging) {
       const n = self!;
-      checksOnly = !lfs.points({ depth: n.depth, kind: n.kind, children: n.split?.children.length ?? 0, cls: c.cls, lines: z.lines }, arms).integrationReview;
+      checksOnly = !lfs.points({ depth: n.depth, kind: n.kind, children: n.split?.children.length ?? 0, cls: c.cls, lines: z.lines }, p.nodes!.arms(n.id)).integrationReview;
     }
     Object.assign(seen, { class: c.cls, classBy: c.why, tier, actualTier, node: self!.id });
     counted = { class: c.cls, tier };
@@ -766,9 +766,11 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     const rereview = since !== undefined || (rebased && last !== undefined); // CON-1, MQ-2
     if (rereview) seen.rereview = true;
     let tried: { member: string; model: string } | undefined; // the last attempt that ran (a failed review's contact)
+    // LF17.T2 (D131): the review line carries its node's unit arms (E8 of the node, E10 of its package, E6–E9 of its request) too
+    const lineArms = armsToLines({ ...drawn, ...(self && p.nodes!.units(self.id)) });
     const out = await p.overseer.run({ role: merging ? "integration" : "merge", input: text, onAttempt: (a) => { tried = a; }, cwd: p.branches.facts.mainCheckout.get(repo) ?? repo, worktree: wt.dir,
       submit: verdictSubmit(new Set(paths)), commit, branch, signal: p.signal, ...(overCap && { overCap }),
-      ...(Object.keys(drawn).length > 0 && { arms: armsToLines(drawn) }), ...(lf && { retryTransient: true }), ...(choice && { choice }),
+      ...(lineArms.length > 0 && { arms: lineArms }), ...(lf && { retryTransient: true }), ...(choice && { choice }),
       ...(line && { line: rereview ? { ...line, rereview: true } : line }) });
     // CON-2 (LF8.T3): a local-first review is a counted contact on its node; a verdict carries the reviewed commit into the tree
     if (counted && (out.ok || tried !== undefined)) {
@@ -799,7 +801,7 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
           return { status: "revise", detail: `${REVISE_TEXT}; an integration review has no rounds`, ...answer };
         }
         const n = self!, rounds = p.nodes!.strategy.points({ depth: n.depth, kind: n.kind, children: n.split?.children.length ?? 0,
-          cls: counted.class, lines: z.lines }, p.nodes!.arms()).rounds;
+          cls: counted.class, lines: z.lines }, p.nodes!.arms(n.id)).rounds;
         if (rej.rejections < rounds) return { status: "revise", detail: REVISE_TEXT, ...answer };
         seen.ladder = { node: n.id, reason: "check", failure: findings.join("\n"), reviewId: out.reviewId, commit }; // M2: after the release
         return { status: "revise", detail: `${REVISE_TEXT}; the review rounds are used up (${rounds})`, ...answer };
@@ -902,6 +904,7 @@ async function reviewBatch(p: MergePorts, x: { repo: string; mainSha: string; se
   const actual = lfs.tierOfLines(lines), tier = lfs.sessionTier(nodes.arms());
   const drawn: Arms = Object.fromEntries(Object.entries(nodes.reviewArms(`${n.id}:batch:${b.base}..${to}`)).filter(([k]) => k !== "E17"));
   const choice = lfs.reviewer({ cls: c.cls, actual, inertLike: c.inertLike, review: drawn });
+  const lineArms = armsToLines({ ...drawn, ...nodes.units(n.id) }); // LF17.T2 (D131): the batch's node's unit arms on its review line
   if (choice.reviewer === "none") { mark("approve"); return undefined; }
   const line: ReviewFields = { class: c.cls, classBy: c.why, tier, actualTier: actual, reviewer: choice.reviewer, binding: choice.binding, batch: [...b.leaves] };
   const globs = riskGlobsOf(s), risk = (f: string): boolean => globs.some((g) => globMatch(g, f));
@@ -918,7 +921,7 @@ async function reviewBatch(p: MergePorts, x: { repo: string; mainSha: string; se
   let tried: { member: string; model: string } | undefined;
   const out = await p.overseer.run({ role: "merge", input: text, onAttempt: (a) => { tried = a; }, cwd: p.branches.facts.mainCheckout.get(repo) ?? repo,
     worktree: x.worktree, submit: verdictSubmit(new Set(st.map((f) => f.path))), commit: to, branch: n.branch, signal: p.signal, ...(overCap && { overCap }),
-    ...(Object.keys(drawn).length > 0 && { arms: armsToLines(drawn) }), retryTransient: true, choice, line });
+    ...(lineArms.length > 0 && { arms: lineArms }), retryTransient: true, choice, line });
   if (out.ok || tried !== undefined) {
     createContacts(nodes.tree, nodes.log).record({ node: n.id, kind: "review", shape: "bounded", class: c.cls, tier, round, durationMs: Math.max(0, clock() - t0),
       ...(out.ok ? { member: out.member, model: out.model, reviewId: out.reviewId, outcome: approve(out.value.findings) ? "approve" : "revise" }
@@ -933,7 +936,7 @@ async function reviewBatch(p: MergePorts, x: { repo: string; mainSha: string; se
     const findings = out.value.findings.map(findingLine), answer = { commit: x.commit, reviewId: out.reviewId, findings };
     const rec = p.branches.get(repo, n.branch), rejections = (rec?.rejections ?? 0) + 1;
     if (rec) p.branches.update({ ...rec, rejections });
-    const rounds = lfs.points({ depth: n.depth, kind: n.kind, children: n.split?.children.length ?? 0, cls: c.cls, lines }, nodes.arms()).rounds;
+    const rounds = lfs.points({ depth: n.depth, kind: n.kind, children: n.split?.children.length ?? 0, cls: c.cls, lines }, nodes.arms(n.id)).rounds;
     if (p.ladder && rejections >= rounds) {
       x.seen.ladder = { node: n.id, reason: "check", failure: findings.join("\n"), reviewId: out.reviewId, commit: x.commit }; // M2: after the release
       return { status: "revise", detail: `${REVISE_TEXT} (${what}); the review rounds are used up (${rounds})`, ...answer };

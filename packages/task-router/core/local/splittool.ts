@@ -86,14 +86,14 @@ async function splitNow(d: SplitDeps, n: Node | undefined, p: Record<string, unk
   // SIZE-4 (review lf56 M2): a code child above the session tier's package budget is refused here, not at its start
   const tier = d.nodes.strategy.sessionTier(d.nodes.arms()), budget = { lines: d.nodes.strategy.tierBudget(tier, "standard"), tier };
   // R3A.T2 (owner B10): a package node's children stay inside its contract and inherit its `forbidden`
-  const caps = d.nodes.caps(), contract = n && contractOf(d.nodes.tree.tree(), n), why = validateSplit(plan, n, caps, budget, contract);
+  const caps = d.nodes.caps(n?.id ?? ""), contract = n && contractOf(d.nodes.tree.tree(), n), why = validateSplit(plan, n, caps, budget, contract);
   if (why.length > 0) return { ok: false, errors: [why.join("; ")] };
   const norm = inheritForbidden(normalizeSplit(plan as SplitPlan), contract?.forbidden);
   const c = await commitSplit(d.git, n!.worktree, d.settings.plans.dir, n!.id, norm);
   if (!c.ok) return c;
   // CON-12 (LF8.T4b): at a plan-review point (CON-3) the split waits for its review: the op marks the node, no child starts meanwhile
   const cls = splitClass(d, norm), due = d.review !== undefined && n!.profile === "local-first" && d.review.overseer.ready() &&
-    d.nodes.strategy.points({ depth: n!.depth, kind: n!.kind, children: norm.children.length, cls, lines: 0 }, d.nodes.arms()).planReview;
+    d.nodes.strategy.points({ depth: n!.depth, kind: n!.kind, children: norm.children.length, cls, lines: 0 }, d.nodes.arms(n!.id)).planReview;
   const problem = d.nodes.tree.apply({ op: "split", node: n!.id, plan: norm, ...(due && { review: true as const }) });
   if (problem !== undefined) return { ok: false, errors: [`the split of ${n!.id} was committed at ${c.value.commit.slice(0, 7)} but not recorded: ${problem}`] };
   const lines = planLinesOf(n!.id, norm);

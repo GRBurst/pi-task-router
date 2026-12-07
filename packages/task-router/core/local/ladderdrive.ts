@@ -23,7 +23,7 @@ export type StepResult = { ok: boolean; detail: string };
 export type LadderActions = Partial<Record<LadderStep, (n: Node, e: LadderEntry, failures?: readonly string[]) => Promise<StepResult>>>;
 const KEPT_FAILURES = 8;
 export type LadderDriveDeps = {
-  tree: Pick<TreeStore, "tree" | "apply">; strategy: Pick<Strategy, "ladder" | "treeCaps">; arms(): Arms;
+  tree: Pick<TreeStore, "tree" | "apply">; strategy: Pick<Strategy, "ladder" | "treeCaps">; arms(node?: string): Arms;
   /** Q-3 (LF9.T5): a quota wait is active for node `node` (one of its package children waits). */
   log: { ladder(i: Omit<LadderInput, "now">): void }; quotaWait(node: string): boolean; actions: LadderActions;
 };
@@ -41,7 +41,7 @@ export function createLadderDrive(d: LadderDriveDeps): LadderDrive {
       if (!n) return { step: "none", detail: `unknown node ${e.node}` };
       if (!isOpen(n) || n.ladder.includes("stop")) return { step: "none", detail: `node ${n.id} is ${n.ladder.includes("stop") ? "stopped" : n.state}: no ladder step` };
       const a = d.arms(), step = d.strategy.ladder({ effort: n.effort, taken: n.ladder, mergedChildren: n.merged.length, state: n.state,
-        depth: n.depth, maxDepth: d.strategy.treeCaps(a).maxDepth, quotaWait: d.quotaWait(n.id) }, a);
+        depth: n.depth, maxDepth: d.strategy.treeCaps(d.arms(n.id)).maxDepth, quotaWait: d.quotaWait(n.id) }, a);
       if (step === "wait") return { step, detail: `node ${n.id} waits: a quota wait is active` };
       const problem = d.tree.apply({ op: "ladder", node: n.id, step });
       if (problem !== undefined) return { step: "none", detail: problem };

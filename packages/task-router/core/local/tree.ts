@@ -185,3 +185,11 @@ export function parentOf(t: Tree, branch: string): Node | undefined {
   const n = nodeOfBranch(t, branch);
   return n?.parent === undefined ? undefined : nodeOf(t, n.parent);
 }
+
+/** LF17.T2 (D131): the request a node belongs to, its root (level 0) ancestor's id; an id not in the tree is its own request (a root
+ *  being started). The unit of E6, E7 and E9. */
+export function requestOf(t: Tree, id: string): string {
+  let n = nodeOf(t, id);
+  while (n?.parent !== undefined && nodeOf(t, n.parent)) n = nodeOf(t, n.parent);
+  return n?.id ?? id;
+}

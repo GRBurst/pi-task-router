@@ -10,6 +10,8 @@ export type OutcomeLogDeps = {
   append: (e: OutcomeEvent) => void; now: () => Date;
   /** Local-first spec §2.4, RND-6 (S33): an armed (local-first) session's lines carry `arms`, its session's `id=level`. */
   armed?: () => boolean; arms?: () => string[];
+  /** LF17.T2 (D131): the unit arms (`id=level`, E6–E10) of a node, written on the lines about that node in an armed session. */
+  unitLines?: (node: string) => readonly string[];
 };
 
 export function createOutcomeLog(d: OutcomeLogDeps) {
@@ -49,14 +51,14 @@ export function createOutcomeLog(d: OutcomeLogDeps) {
     gatebypass(i: Omit<Parameters<typeof gatebypassEvent>[0], "now">) { w(gatebypassEvent({ ...i, now: d.now() })); },
     plan(i: PlanLogInput) { w(planEvent({ ...i, now: d.now() })); },
     /** A node's state change and a split (TREE-11). */
-    node(i: Omit<NodeLogInput, "now">) { w(nodeEvent({ ...i, now: d.now() })); },
-    split(i: Omit<SplitLogInput, "now">) { w(splitEvent({ ...i, now: d.now() })); },
+    node(i: Omit<NodeLogInput, "now">) { w(nodeEvent({ ...i, now: d.now() }), d.unitLines?.(i.node)); },
+    split(i: Omit<SplitLogInput, "now">) { w(splitEvent({ ...i, now: d.now() }), d.unitLines?.(i.node)); },
     crossing(i: Omit<CrossingInput, "now">) { w(crossingEvent({ ...i, now: d.now() })); },
     /** A wait in the local queue (LOC-6). */
     lqueue(i: Omit<LQueueInput, "now">) { w(lqueueEvent({ ...i, now: d.now() })); },
     /** A contact counted on a node (CON-2) and a ladder step taken (CON-4). */
-    contact(i: Omit<ContactInput, "now">) { w(contactEvent({ ...i, now: d.now() })); },
-    ladder(i: Omit<LadderInput, "now">) { w(ladderEvent({ ...i, now: d.now() })); },
+    contact(i: Omit<ContactInput, "now">) { w(contactEvent({ ...i, now: d.now() }), d.unitLines?.(i.node)); },
+    ladder(i: Omit<LadderInput, "now">) { w(ladderEvent({ ...i, now: d.now() }), d.unitLines?.(i.node)); },
     /** A quota reading's threshold, a quota-wait event seen, a fallback decision (LF9, spec §2.4). */
     quota(i: Omit<QuotaInput, "now">) { w(quotaEvent({ ...i, now: d.now() })); },
     /** A queued request_merge's turn in the merge queue (MQ-5). */

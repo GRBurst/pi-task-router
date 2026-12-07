@@ -17,6 +17,8 @@ import type { Node, SplitChild, Tree } from "./tree.ts";
 /** What the policy reads of a local-first session (absent in every other session); no `startMember` in E0's cloud-only arm.
  *  `submitSplit`: the child tool `submit_split` for a package node (TREE-13). */
 export type LocalFirstView = { tree: Tree; strategy: Strategy; arms: Arms; startMember?: string;
+  /** LF17.T2 (D131): the arms of `node` (its request's E6, E7, E9 and its own E8, E10) with the session's: the caps of its tree. */
+  nodeArms(node: string): Arms;
   /** The arms of the package child of `node` (E12, E13: the draws of its unit, `NodeDeps.childArms`). */
   childArms(node: string): Arms; submitSplit?(node: string): ChildTool | undefined;
   /** The actor's policy API is 3 (LF13.T2, XR-2): the lean brief's `systemPrompt`, `tools` and `contextFiles` need it; absent = below 3. */
@@ -108,7 +110,7 @@ export function placePackage(card: Card & { package: string }, v: LocalFirstView
   const c = contractOf(v.tree, n);
   if (!c) return no("the node is no package of a split (start it with start_branch({parent, child}))");
   // TREE-13: submit_split and its rule while the node's depth is below the cap
-  const caps = v.strategy.treeCaps(v.arms), tool = n.depth < caps.maxDepth ? v.submitSplit?.(id) : undefined;
+  const caps = v.strategy.treeCaps(v.nodeArms(id)), tool = n.depth < caps.maxDepth ? v.submitSplit?.(id) : undefined;
   const budgets = budgetLine(v.strategy.sessionTier(v.arms), v.strategy, v.arms);
   const text = packageBrief(n, c, tool && caps.maxChildren, budgets), arms = v.childArms(id);
   // LOC-7 (LF13.T2): E18 `lean` at API 3 puts the brief in the system prompt; below API 3 (the preview) the child stays full.
