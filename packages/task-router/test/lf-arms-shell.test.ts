@@ -292,3 +292,50 @@ test("stage 2", async () => {
   assert.equal(off.placed.thinkingLevel, "xhigh");
   assert.deepEqual(off.line.arms ?? [], []);
 });
+
+// LF16.T2 (spec CON-9, E4, E5, REV-5, RND-6; design §5.5): E4 (batching) and E5 (the batch cap) end to end. Both are drawn per
+// session: every line of the session carries them, the batch's one review line too. A batched leaf merges with its checks only,
+// and a batch review never draws E17 (REV-5): its line has no E17 arm. Without E5 the cap is the default 150.
+/** A local-first session: a plan node `auth` with `n` leaves of 50 lines (small), each merged (E4 batches them, no review), then the
+ *  plan's merge up, which reviews each open batch once (approved by default). */
+async function batched(factors: Record<string, unknown>, n: number) {
+  const raw = { ...LF, experiments: { cloudOnlyShare: 0, factors } };
+  const s = treeRig(raw, undefined, { apiExt: true, extra: { settings: parseSettings(raw, LATER).settings } });
+  let answered = 0;
+  s.h.hooks.onSleep = () => {
+    if (s.h.a.apiSpawns.length <= answered) return;
+    const sp = s.h.a.apiSpawns[answered++]!;
+    const submit = (sp.policy as { childTools?: { execute(v: unknown): unknown }[] } | undefined)?.childTools?.[0];
+    if (sp.result.ok && submit) void submit.execute(APPROVE);
+  };
+  const root = await s.start({ slug: "auth", goal: "plan", check: "true", estimate: { kind: "plan", lines: 0 } });
+  s.r.commit("docs/auth.md", "one\n", "plan", root.details.worktree);
+  for (let i = 0; i < n; i++) {
+    const slug = `l${i}`;
+    const c = await s.start({ parent: "auth", slug, goal: slug, check: "true", estimate: { kind: "code", lines: 50 } });
+    assert.equal(c.isError, undefined, c.content[0]!.text);
+    s.r.commit(`src/${slug}.ts`, code(50), slug, c.details.worktree);
+    assert.deepEqual([(await s.call("request_merge", { branch: c.details.branch })).details.status], ["merged"], slug);
+  }
+  const up = (await s.call("request_merge", { branch: root.details.branch })).details;
+  return { s, up, lines: () => s.h.lines() as Record<string, any>[] };
+}
+
+test("stage 3", async () => {
+  // E4 on, E5 300, E17 qwen: four 50-line leaves are one batch of 200 lines, reviewed once at the plan's merge up
+  const a = await batched({ E4: { enabled: true, weights: [0, 1] }, E5: { enabled: true, weights: [0, 1] }, E17: { enabled: true, weights: [0, 1] } }, 4);
+  assert.equal(a.up.status, "merged", a.up.detail);
+  const batches = a.lines().filter((l) => l.batch !== undefined);
+  assert.equal(batches.length, 1, JSON.stringify(batches));
+  assert.deepEqual(batches[0]!.batch, ["auth.l0", "auth.l1", "auth.l2", "auth.l3"]);
+  assert.deepEqual(batches[0]!.arms, ["E4=on", "E5=300"], "E4 and E5 on the batch's review line; no E17 (REV-5)");
+  // per session: every line carries E4 and E5 (the plan's integration review may draw E17: its own unit, not a batch's)
+  for (const l of a.lines()) assert.deepEqual(l.arms.filter((x: string) => !x.startsWith("E17=")), ["E4=on", "E5=300"], JSON.stringify(l));
+  // without E5: the cap is 150, so the leaves make two batches (3 leaves, then 1) and two reviews; the lines carry E4 only
+  const b = await batched({ E4: { enabled: true, weights: [0, 1] }, E17: { enabled: true, weights: [0, 1] } }, 4);
+  assert.equal(b.up.status, "merged", b.up.detail);
+  const rb = b.lines().filter((l) => l.batch !== undefined);
+  assert.deepEqual(rb.map((l) => l.batch), [["auth.l0", "auth.l1", "auth.l2"], ["auth.l3"]], JSON.stringify(rb));
+  for (const l of rb) assert.deepEqual(l.arms, ["E4=on"], JSON.stringify(l));
+  for (const l of b.lines()) assert.deepEqual(l.arms.filter((x: string) => !x.startsWith("E17=")), ["E4=on"], JSON.stringify(l));
+});

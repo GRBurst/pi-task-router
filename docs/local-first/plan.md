@@ -2317,8 +2317,10 @@ gains E0b, `EVENTS_V2` `refuse`, `ENUMS_V2` `refuse.reason`), the commit message
 - Files: `core/local/batch.ts`; test `lf-batching` "E5".
 - RED: `{E5: "300"}` → the batch closes at 300 lines; default 150.
 
-#### LF16.T2 E4 and E5 end to end `[ ] todo`
-- Files: `core/local/batch.ts`; test `lf-arms-shell` "stage 3".
+#### LF16.T2 E4 and E5 end to end `[x] done`
+- Files: `core/local/batch.ts`; test `lf-arms-shell` "stage 3". As built: `core/local/merge.ts` too (a third production file: the
+  two call sites hard-coded `BATCH_CAP`, the leaf's `joins` decision and the batch op's `cap`; both now take `batchCap(arms)`, the
+  session's snapshot). Red seen: E5=300 batched 3+1 leaves (the cap stayed 150). Planted E5 drawn without its setting: 7 failures.
 - RED: E4, E5 enabled by settings → E4 per session, E5 per session, both on the batch's `review` line; a batched
   leaf's `review` line has no `E17` arm (REV-5).
 - GREEN: `batchCap(arms)` read from the snapshot. Then release R4 (with LF13, LF19).
