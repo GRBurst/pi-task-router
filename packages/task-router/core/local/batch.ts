@@ -6,9 +6,11 @@ import type { Arms, RiskClass, Tier } from "../strategy/types.ts";
 
 /** Design §5.5: the batch cap's default, the standard tier's 150 changed lines (E5's first level). */
 export const BATCH_CAP = 150;
+/** E5's second level (spec table): the batch cap when a session draws E5=300. */
+export const BATCH_CAP_HIGH = 300;
 
 /** E5 (spec table): the session's batch cap, the drawn level (`150` or `300`); no E5 arm (off): the default. No settings read. */
-export const batchCap = (arms: Arms): number => (arms.E5 === "300" ? 300 : BATCH_CAP);
+export const batchCap = (arms: Arms): number => (arms.E5 === "300" ? BATCH_CAP_HIGH : BATCH_CAP);
 
 /** A leaf merged into its parent: its class, its diff's actual size tier and changed lines, the parent's tip before (`base`) and
  *  after (`head`, the leaf's commit: the merge is a fast-forward) its merge. */
