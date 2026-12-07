@@ -119,3 +119,16 @@ test("review F11: Esc during the red run kills it and answers aborted; no review
   assert.deepEqual([d.status, d.reason], ["error", "aborted"], JSON.stringify(d));
   assert.equal(m.h.a.apiSpawns.length, 0);
 });
+
+// rv-lf19 m5 (spec RET-1 b, SIZE-8 through the shell's port): the install hands request_merge the session's profile as `local`;
+// a cloud-first session with the merge gate on keeps the size refusal, a local session's branch reaches the review.
+test("RET-1 b shell: over maxDiffLines, request_merge refuses size in a cloud-first session and reviews in a local one", async () => {
+  for (const cloud of [true, false]) {
+    const m = reviewRig(cloud ? { settings: { profile: "cloud-first", worktrees: { enabled: "on" }, mergeGate: { enabled: "on" } } } : {});
+    const rec = await m.start("x");
+    m.r.commit("big.ts", Array.from({ length: 151 }, (_, i) => `${i}\n`).join(""), "big", rec.worktree);
+    const d = (await m.h.f.tools.get("request_merge")!.execute("t1", {}, undefined, undefined, m.ctx)).details as MergeResult;
+    if (cloud) assert.deepEqual([d.status, d.reason, m.h.a.apiSpawns.length], ["refused", "size", 0], d.detail);
+    else assert.deepEqual([d.status, m.h.a.apiSpawns.length], ["merged", 1], d.detail);
+  }
+});
