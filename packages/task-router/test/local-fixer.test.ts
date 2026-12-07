@@ -1,6 +1,9 @@
 // Local mode L6.T11 (design §3.4.4, AC-M5; plan S28, D45–D47): after `rejectionsBeforeFixer` rejections the router spawns the
 // fixer itself (a ticket, `fixerMember` at `fixerEffort`, in the worktree, not quiet); the branch is the fixer's until its report
 // or its death; a fixer round rejected again with `fixerRounds` used up blocks the branch.
+// LF19.T5 (local mode retired, D59; superseded by CON-4; D129): the gate fixer stays for a branch without a node in every session
+// (these cases: start_branch's plain branch, as an L7 plan unit or a hand-made branch is); a local session's slug start is a node,
+// which has no gate fixer: its review rounds, then the ladder, whose hand-off is the fixer one tier up ("RET-1 e" below).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -226,4 +229,22 @@ test("review F11: fixerRounds 0 spawns no fixer; every rejection answers revise 
   assert.equal(m.h.a.apiSpawns.length, 3, "three reviews, no fixer");
   assert.ok(m.h.a.apiSpawns.every((s) => !s.args.name.startsWith("fixer-")));
   assert.deepEqual([m.get().state, m.get().rejections, m.get().fixerRuns], ["active", 3, 0]);
+});
+
+test("RET-1 e: a local session's slug branch is a node: no gate fixer; revise until the rounds are used up, then the ladder", async () => {
+  const m = reviewRig();
+  const call = async (tool: string, params: Record<string, unknown>) =>
+    (await m.h.f.tools.get(tool)!.execute("t", params, undefined, undefined, m.ctx)) as { details: Record<string, any> };
+  const started = (await call("start_branch", { slug: "x", goal: "add x", check: "true", estimate: { lines: 10, kind: "code" } })).details;
+  assert.deepEqual([started.branch, started.node], ["lm/x", "x"], JSON.stringify(started));
+  m.r.commit("x.ts", "x\n", "x", started.worktree);
+  m.verdicts.push(REVISE, REVISE);
+  const first = (await call("request_merge", {})).details, second = (await call("request_merge", {})).details;
+  assert.deepEqual([first.status, first.detail], ["revise", "the review asks for changes: fix the blocking findings, commit, then call request_merge again"]);
+  assert.equal(second.status, "revise", JSON.stringify(second));
+  assert.match(second.detail, /the review rounds are used up \(2\)/);
+  assert.ok(m.h.a.apiSpawns.every((s) => !s.args.name.startsWith("fixer-")), "no gate fixer");
+  const rec = m.h.router.branches.get(m.r.dir, "lm/x")!;
+  assert.deepEqual([rec.state, rec.fixerRuns, rec.rejections], ["active", 0, 2]);
+  assert.ok(m.h.lines().some((l) => l.event === "ladder" && l.node === "x"), "the node entered the ladder (CON-4)");
 });
