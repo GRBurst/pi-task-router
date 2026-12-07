@@ -240,9 +240,9 @@ const BAD: [string, Record<string, unknown>, string][] = [
   ["a cap of −1", { dailyCap: -1 }, "dailyCap must be a non-negative integer (0 = never selected)"],
   ["a health url of 3", { health: 3 }, "health must be a string"],
   // r081: a cloud member's model names its provider, the key of its quota readings (a blank model stays legal: no member)
-  ["a model without a provider", { model: "/y" }, "model must be provider/id for a non-local member (its quota key is the provider)"],
-  ["a model without an id", { model: "x/" }, "model must be provider/id for a non-local member (its quota key is the provider)"],
-  ["a model that is no provider/id", { model: "y" }, "model must be provider/id for a non-local member (its quota key is the provider)"],
+  ["a model without a provider", { model: "/y" }, "model must be provider/id for a non-local member (pi runs a bare id as the foreground model; its quota key is the provider)"],
+  ["a model without an id", { model: "x/" }, "model must be provider/id for a non-local member (pi runs a bare id as the foreground model; its quota key is the provider)"],
+  ["a model that is no provider/id", { model: "y" }, "model must be provider/id for a non-local member (pi runs a bare id as the foreground model; its quota key is the provider)"],
 ];
 for (const [what, patch, why] of BAD) {
   test(`member validation: ${what} → the default member is kept and the problem named`, () => {

@@ -38,7 +38,11 @@ on. Spawns, moves, escalations and verdicts go to the outcome log
 | `profile` | `"cloud-first"` | the routing profile a session starts with ("Routing profiles", below): `"local-first"` defines `settings.profile = lib.mkDefault "local-first"` (a `settings.profile` given in `settings` wins); the default writes nothing; local-first needs an actor with `passthru.spawnPolicyApi >= 3` unless `settings.localFirst.experimental = true` (the degraded preview) is set (an assertion) |
 | `localMode.enable` | `false` | the retired local mode's switch ("Local components", below; changed in LF19, a breaking change): defines `settings.profile = lib.mkDefault "local-first"` (no longer `settings.mode = "local"`), so the settings file is written even for `settings = {}`, and local-first's assertion applies (`pi-task-router: profile local-first needs programs.pi.actorSubagents with passthru.spawnPolicyApi >= 3 (or settings.localFirst.experimental = true)`; the former `>= 2` assertion is gone); asserts `enable` (`pi-task-router: programs.piTaskRouter.localMode.enable requires programs.piTaskRouter.enable`) and that a given `settings.profile` is `"local-first"` (`pi-task-router: programs.piTaskRouter.localMode.enable needs programs.piTaskRouter.settings.profile = "local-first" (found …)`; a `settings.mode` stands in only when no profile is set, and the module always sets one) |
 
-Models are configured through `settings.models`, as in the option's example:
+Models are configured through `settings.models`, as in the option's example. A
+non-local member's `model` must be `provider/id` (a blank one is no member, a
+local member's is not held to it): the provider keys its quota readings, and a
+bare id would run on the foreground model, so such a member is a settings
+problem, from 0.8.1 (a new member is dropped, a default one keeps its default):
 
 ```nix
 programs.piTaskRouter.settings = {
