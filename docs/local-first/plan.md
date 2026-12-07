@@ -2390,9 +2390,13 @@ gains E0b, `EVENTS_V2` `refuse`, `ENUMS_V2` `refuse.reason`), the commit message
 Each task rewrites the named superseded local-mode cases to the local-first expectation; the reason in each
 commit: "local mode retired (D59); superseded by REQ-…".
 
-#### LF19.T1 `mode: "local"` aliases local-first (RET-1 a) `[ ] todo`
+#### LF19.T1 `mode: "local"` aliases local-first (RET-1 a) `[x] done`
 - Files: `core/settings.ts`, `core/profile.ts`; tests `lf-settings` "RET-1", `local-settings` (X37c).
 - RED: `{mode: "local"}` → profile `local-first` + the problem `mode is deprecated; use profile`.
+- As built (after T6a, T6b, T2–T4: the alias first broke ~120 cases): `mode` "local" or "default" is read as `profile` and reported
+  deprecated (an invalid value keeps the enum problem); `s.mode` stays "default"; `SessionProfile` loses `local-mode` (no
+  `/profile` refusal, entries restore, nodes and arms in every session); the status line's legacy "local" part is gone. The legacy
+  local-mode test rigs run at API 3 (`policyApi: 3`, XR-2); `pi-install-local` reads `{"mode":"local"}` as local-first.
 
 #### LF19.T2 The gate (RET-1 b) `[x] done`
 - Files: `core/local/merge.ts`; tests `local-merge-refuse`, `local-merge-plan` (size cases → SIZE-8 expectations).

@@ -66,11 +66,12 @@ test("write guard property: blocked ⇔ tool ∈ {edit, write} ∧ inside(p, mai
 
 function rig(settings: Record<string, unknown> = { mode: "local" }) {
   const r = tempRepo();
-  const h = harness({ settings: settings as never, extra: { git: createGit(gitRunner("git", r.env)) } as never });
+  const h = harness({ policyApi: 3, settings: settings as never, extra: { git: createGit(gitRunner("git", r.env)) } as never });
   const ctx = { sessionManager: { getSessionId: () => "s-main", getBranch: () => [] }, cwd: r.dir };
   h.f.fire("session_start", {}, ctx);
   const call = (toolName: string, input: unknown, c: unknown = ctx) => h.f.fire("tool_call", { toolName, toolCallId: `t${Math.random()}`, input }, c);
-  const start = () => h.f.callTool("start_branch", { slug: "a", goal: "g", check: "true" }, ctx);
+  // LF19.T1 (RET-1 a): `mode: "local"` is a local-first session, whose start_branch takes an estimate (TREE-1)
+  const start = () => h.f.callTool("start_branch", { slug: "a", goal: "g", check: "true", estimate: { lines: 10, kind: "code" } }, ctx);
   const hints = () => h.lines().filter((l) => l.event === "hint" && l.trip === "outside-worktree");
   return { r, h, ctx, call, start, hints };
 }

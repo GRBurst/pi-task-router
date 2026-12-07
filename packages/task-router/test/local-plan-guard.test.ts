@@ -75,7 +75,7 @@ function rig() {
   void g.git.worktreeAdd(repo, wt, "lm/p/M1.T1", "main");
   mkdirSync(join(wt, "docs/plans"), { recursive: true });
   writeFileSync(join(wt, "docs/plans/p.md"), TEXT);
-  const h = harness({ settings: { mode: "local" } as never, extra: { git: g.git } as never });
+  const h = harness({ policyApi: 3, settings: { mode: "local" } as never, extra: { git: g.git } as never });
   const rec = { slug: "p", repo, file: "docs/plans/p.md", skeletonHash: skeletonHash(SK), approvedBy: "rv-1", triggers: [] };
   const ctx = (cwd = repo) => ({ sessionManager: { getSessionId: () => "s-main", getBranch: () => [{ type: "custom", customType: PLAN_TYPE, data: rec }] }, cwd });
   h.f.fire("session_start", {}, ctx());
@@ -106,7 +106,7 @@ test("AC-P5 a routed child: the same guard in its composed toolGuard", async () 
 test("AC-P5 plans off: no plan guard", async () => {
   const { repo, file } = planDir();
   const g = fakeGit({ repos: [{ root: repo }] });
-  const h = harness({ settings: { mode: "local", plans: { enabled: "off" } } as never, extra: { git: g.git } as never });
+  const h = harness({ policyApi: 3, settings: { mode: "local", plans: { enabled: "off" } } as never, extra: { git: g.git } as never });
   const rec = { slug: "p", repo, file: "docs/plans/p.md", skeletonHash: skeletonHash(SK), approvedBy: "rv-1", triggers: [] };
   const ctx = { sessionManager: { getSessionId: () => "s-main", getBranch: () => [{ type: "custom", customType: PLAN_TYPE, data: rec }] }, cwd: repo };
   h.f.fire("session_start", {}, ctx);
@@ -166,7 +166,8 @@ test("AC-L2 plan: the trigger the guard opens is one plan line in the outcome lo
   await x.call("write", { path: join(x.wt, "src/c.ts"), content: "x" });
   await x.call("write", { path: join(x.wt, "src/d.ts"), content: "x" });
   assert.deepEqual(x.h.lines().filter((l) => l.event === "plan").map(({ v, ts, ...rest }) => rest),
-    [{ event: "plan", taskId: "p", action: "trigger", trigger: "non-whitelisted", sessionId: "s-main" }]);
+    // LF19.T1 (RET-1 a): a local-first session's lines carry its arms (none enabled here)
+    [{ event: "plan", taskId: "p", action: "trigger", trigger: "non-whitelisted", sessionId: "s-main", arms: [] }]);
 });
 
 test("AC-P7 a child of that branch: the same guard in its toolGuard (its cwd is the worktree)", async () => {

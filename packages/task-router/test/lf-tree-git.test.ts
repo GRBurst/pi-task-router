@@ -2,7 +2,7 @@
 // level-0 node off the main tip (the request node, D65); `parent`: a node one level below, off the parent node's tip. Real git.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { START_BRANCH_SCHEMA } from "../core/local/branchtool.ts";
+import { START_NODE_SCHEMA } from "../core/local/branchtool.ts";
 import { LF, treeRig } from "./tree-rig.ts";
 
 const ROOT = { slug: "auth", goal: "add a login", check: "true", estimate: { kind: "plan", lines: 0 } };
@@ -48,9 +48,13 @@ test("TREE-1 refusals", async () => {
   assert.deepEqual([s.ops().length, s.nodes().length], [2, 2], "a refusal adds nothing");
 });
 
-test("TREE-1 legacy: the local mode's schema and branches are unchanged; no node", async () => {
-  const s = treeRig({ mode: "local" });
-  assert.deepEqual(s.h.f.tools.get("start_branch")!.parameters, START_BRANCH_SCHEMA);
-  const x = await s.start({ slug: "auth", goal: "g", check: "true" });
-  assert.deepEqual([x.isError, x.details.branch, "node" in x.details, s.ops().length, s.nodes().length], [undefined, "lm/auth", false, 0, 0]);
+// LF19.T1 (local mode retired, D59; superseded by RET-1 a, TREE-1): `mode: "local"` starts local-first: its start_branch takes the
+// estimate and a slug start is a node (the legacy local mode's schema and plain branches are gone)
+test("TREE-1 mode local: local-first's schema; a slug start is a node", async () => {
+  const s = treeRig({ mode: "local" }, undefined, { policyApi: 3 });
+  assert.deepEqual(s.h.f.tools.get("start_branch")!.parameters, START_NODE_SCHEMA);
+  const no = await s.start({ slug: "auth", goal: "g", check: "true" });
+  assert.deepEqual([no.isError, no.content[0]!.text], [true, "estimate is required in a local-first session"]);
+  const x = await s.start({ slug: "auth", goal: "g", check: "true", estimate: { lines: 10, kind: "code" } });
+  assert.deepEqual([x.isError, x.details.branch, x.details.node, s.ops().length, s.nodes().length], [undefined, "lm/auth", "auth", 1, 1]);
 });

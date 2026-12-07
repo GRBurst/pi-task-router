@@ -149,7 +149,7 @@ export type LocalFirstSettings = {
   overCapBytes: number;
 };
 
-/** A local-mode component's switch (design §2.1): "auto" = on in local mode only. */
+/** A local component's switch (design §2.1): "auto" = on in a local session only (its profile not cloud-first). */
 export type Toggle = "auto" | "on" | "off";
 export type HintSettings = {
   enabled: Toggle; identicalCalls: number; noChangeWrites: number; alternations: number; repeatedErrors: number;

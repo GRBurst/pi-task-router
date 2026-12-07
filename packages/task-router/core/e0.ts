@@ -16,7 +16,7 @@ export const E0B_LEVELS: readonly E0bLevel[] = ["as-used", "cloud-only"];
 
 /** A session's E0 design (D99, D108): `v1` per session (its snapshot taken before 0.5.0), `v2` per task chain (E0b, from 0.5.0), `off`. */
 export type E0Mode = "off" | "v1" | "v2";
-/** `snapVersion`: the router version that took the session's snapshot; undefined without one (a child, the legacy local mode). An
+/** `snapVersion`: the router version that took the session's snapshot; undefined without one (a child). An
  *  unparsable version ("" = an unreadable package.json) proves neither design: off. Eligibility is D93 a. */
 export const e0Mode = (eligible: boolean, share: number, snapVersion: string | undefined): E0Mode =>
   !eligible || !(share > 0) || snapVersion === undefined || !/^\d+\.\d+\.\d+/.test(snapVersion) ? "off"

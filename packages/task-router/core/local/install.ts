@@ -91,7 +91,7 @@ export type LocalDeps = {
   /** The session is local (PRO-7): its profile is not cloud-first (RET-1 f: never the settings' `mode`); the components' "auto"
    *  follows it. Default: no. */
   local?(): boolean;
-  /** The work tree's ports (local-first, TREE-1): given outside the legacy local mode (LF12.T10 ended the `localFirst.experimental` gate). */
+  /** The work tree's ports (local-first, TREE-1): the shell gives them to every session (LF12.T10, RET-1 a). */
   nodes?: NodeDeps;
   /** The calls of a routed child its guard saw (the shell's child tripwires); default 0. */
   childCalls?(child: string): number;
@@ -555,7 +555,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     })().catch(() => undefined).finally(() => { sizing = undefined; });
   };
   /** LOC-5 (LF12.T6): the session is local-first now: its main's context values are the strategy's (E14), not `hints.contextSoftTokens`
-   *  (the legacy local mode keeps that). */
+   *  (a cloud-first session's with the hints on). */
   const lfMain = (): boolean => !!d.nodes && d.nodes.localFirst();
   const context = () => d.nodes!.strategy.context(d.nodes!.arms());
   /** The main's `context-soft` hint in a local-first session names no fold (the router names it, LOC-5 c). */
@@ -685,7 +685,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     if (x.plans) guardPlans();
     if (x.mergeGate) watchMain();
     if (hints) hk("turn_end", hintTurn);
-    // LOC-5 d (LF12.T8): local-first only (NR-7: the legacy local mode's hooks are pinned, even with localFirst.experimental on): once,
+    // LOC-5 d (LF12.T8): local-first only: once,
     // while the hints are on; a switch to local-first attaches again
     if (d.nodes?.localFirst() && !usageAttached && on("hints")) { usageAttached = true; hk("message_end", usageHint); }
   };

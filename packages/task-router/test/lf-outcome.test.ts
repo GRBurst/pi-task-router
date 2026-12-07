@@ -130,12 +130,14 @@ const lacking = (have: readonly (string | number)[], want: readonly string[]): s
  *  LF20.T5a: `localMembers` is a v1 session's field, D98). */
 function written(): Record<string, any>[] {
   const ctx = { sessionManager: { getSessionId: () => "s-main" }, model: { provider: "anthropic", id: "claude-opus-5-5" } };
-  const runs: [Record<string, unknown>, boolean][] = [
-    [{ mode: "local" }, true], [{ experiments: { cloudOnlyShare: 1 } }, false], [{ experiments: { cloudOnlyShare: 0.1 } }, false],
+  // LF19.T1 (local mode retired, D59; superseded by RET-1 a): `mode: "local"` starts local-first (at API 3); "local-mode" stays a
+  // valid value of `session.profile` (old lines; the lists only grow) but no session writes it
+  const runs: [Record<string, unknown>, boolean, number?][] = [
+    [{ mode: "local" }, true, 3], [{ experiments: { cloudOnlyShare: 1 } }, false], [{ experiments: { cloudOnlyShare: 0.1 } }, false],
     [{ experiments: { cloudOnlyShare: 1 }, routing: false }, false],
   ];
-  return runs.flatMap(([settings, apiExt]) => {
-    const h = harness({ routerVersion: "0.4.0", settings: settings as never, apiExt });
+  return runs.flatMap(([settings, apiExt, policyApi]) => {
+    const h = harness({ routerVersion: "0.4.0", settings: settings as never, apiExt, ...(policyApi && { policyApi, extra: { argv: ["--model"] } }) });
     h.f.fire("session_start", { reason: "startup" }, ctx);
     return h.lines().filter((l) => l.event === "session");
   });
@@ -163,7 +165,8 @@ test("LOG-4", () => {
       seen.set(key, (seen.get(key) ?? new Set()).add(l[field]));
     }
   assert.deepEqual(lacking([...(seen.get("session.localMembers") ?? [])], REQUIRED["session.localMembers"]!), []);
-  assert.deepEqual(lacking([...(seen.get("session.profile") ?? [])], ["cloud-first", "local-mode"]), []);
+  assert.deepEqual(lacking([...(seen.get("session.profile") ?? [])], ["cloud-first", "local-first"]), []);
+  assert.ok(ENUMS_V2["session.profile"]!.includes("local-mode"), "an old line's value stays valid");
   // a builder line outside the lists is caught (the plant: `localMembers: "other"`)
   assert.ok(!ENUMS_V2["session.localMembers"]!.includes("other"));
 });

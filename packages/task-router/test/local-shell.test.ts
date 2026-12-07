@@ -1,4 +1,6 @@
 // Local mode L1.T6 (design §2.4, §2.5, LD3, AC-R4, OQ12): no delegation nudge in local mode; the status line says "local".
+// LF19.T1 (local mode retired, D59; superseded by PRO-2): `mode: "local"` is a local-first session, whose status line says
+// "local-first" whatever the main model; statusText keeps the force and the hint.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { statusText } from "../core/local/mode.ts";
@@ -16,7 +18,7 @@ const withStatus = (model?: { provider: string; id: string }) => {
 };
 
 test("AC-R4: local mode, 20 inline edits (one per turn, then 20 in one turn) → no delegation nudge", () => {
-  const h = harness({ settings: { mode: "local" } });
+  const h = harness({ policyApi: 3, settings: { mode: "local" } });
   h.f.fire("session_start", {}, MAIN);
   for (let i = 0; i < 20; i++) h.f.fire("turn_end", turn(["edit"]), MAIN);
   h.f.fire("turn_end", turn(Array(20).fill("edit")), MAIN);
@@ -27,32 +29,29 @@ test("AC-R4: local mode, 20 inline edits (one per turn, then 20 in one turn) →
   assert.ok(nudges(d).length > 0);
 });
 
-test("statusText: local, local with a non-local main, default mode", () => {
-  const localModels = ["llama/qwen3.8"];
+test("statusText: nothing without a force or a hint; the force, then the hint", () => {
   const cases: [Parameters<typeof statusText>[0], string | undefined][] = [
-    [{ local: false, localModels }, undefined],
-    [{ local: false, main: "anthropic/claude-sonnet-5-5", localModels }, undefined],
-    [{ local: true, localModels }, "local"],
-    [{ local: true, main: "llama/qwen3.8", localModels }, "local"],
-    [{ local: true, main: "anthropic/claude-sonnet-5-5", localModels }, "local (main: anthropic/claude-sonnet-5-5)"],
-    [{ local: true, main: "llama/qwen3.8", localModels: [] }, "local (main: llama/qwen3.8)"],
+    [{}, undefined],
+    [{ force: "force a/b" }, "force a/b"],
+    [{ hint: "churn" }, "hint churn"],
+    [{ force: "force a/b", hint: "churn" }, "force a/b · hint churn"],
   ];
   for (const [x, want] of cases) assert.equal(statusText(x), want, JSON.stringify(x));
 });
 
-test("status: local mode sets task-router to local, names a non-local main, follows model_select", () => {
-  const h = harness({ settings: { mode: "local" } });
+test("status: a local session sets task-router to local-first, whatever its main model, also after a model_select", () => {
+  const h = harness({ policyApi: 3, settings: { mode: "local" } });
   const a = withStatus(LOCAL);
   h.f.fire("session_start", {}, a.ctx);
-  assert.deepEqual(a.calls, [["task-router", "local"]]);
-  const g = harness({ settings: { mode: "local" } });
+  assert.deepEqual(a.calls.at(-1), ["task-router", "local-first"]);
+  const g = harness({ policyApi: 3, settings: { mode: "local" } });
   const b = withStatus(SONNET);
   g.f.fire("session_start", {}, b.ctx);
-  assert.deepEqual(b.calls, [["task-router", "local (main: anthropic/claude-sonnet-5-5)"]]);
+  assert.deepEqual(b.calls.at(-1), ["task-router", "local-first"]);
   g.f.fire("model_select", { model: LOCAL, previousModel: SONNET, source: "set" }, b.ctx);
-  assert.deepEqual(b.calls.at(-1), ["task-router", "local"]);
+  assert.deepEqual(b.calls.at(-1), ["task-router", "local-first"]);
   g.f.fire("model_select", { model: SONNET, previousModel: LOCAL, source: "cycle" }, b.ctx);
-  assert.deepEqual(b.calls.at(-1), ["task-router", "local (main: anthropic/claude-sonnet-5-5)"]);
+  assert.deepEqual(b.calls.at(-1), ["task-router", "local-first"]);
 });
 
 test("status: default mode never touches the status line and registers no model_select hook", () => {
@@ -65,7 +64,7 @@ test("status: default mode never touches the status line and registers no model_
 });
 
 test("status: a session without ui or model does not throw", () => {
-  const h = harness({ settings: { mode: "local" } });
+  const h = harness({ policyApi: 3, settings: { mode: "local" } });
   h.f.fire("session_start", {}, undefined);
   h.f.fire("session_start", {}, {});
   h.f.fire("model_select", {}, {});

@@ -48,12 +48,11 @@ const start = (s: Partial<RouterSettings> = {}) => {
   return { h, c };
 };
 
-test("statusText: the force part, alone in default mode, after local in local mode", () => {
-  const localModels = ["llama/qwen3.8"];
-  assert.equal(statusText({ local: false, localModels, force: "force a/b high" }), "force a/b high");
-  assert.equal(statusText({ local: false, localModels, force: undefined }), undefined);
-  assert.equal(statusText({ local: true, main: "llama/qwen3.8", localModels, force: "force a/b" }), "local · force a/b");
-  assert.equal(statusText({ local: true, main: SONNET, localModels, force: "force a/b" }), `local (main: ${SONNET}) · force a/b`);
+// LF19.T1 (local mode retired, D59; superseded by PRO-2): the legacy "local" part is gone; a local session's status starts
+// "local-first" (the shell), whatever its main model.
+test("statusText: the force part", () => {
+  assert.equal(statusText({ force: "force a/b high" }), "force a/b high");
+  assert.equal(statusText({ force: undefined }), undefined);
 });
 
 test("AC-F3: /force nosuch/model leaves the state unchanged, one error notification, one force rejected line", async () => {
@@ -108,17 +107,17 @@ test("set/show/off: entries, notifications, force lines and the status line in d
   ]);
 });
 
-test("set/show/off: in local mode the status line keeps local and adds the force", async () => {
-  const h = harness({ settings: { mode: "local" } });
+test("set/show/off: in a local session the status line keeps local-first and adds the force", async () => {
+  const h = harness({ policyApi: 3, settings: { mode: "local" }, extra: { argv: ["--model"] } });
   const c = ctxOf(h, { model: { provider: "llama", id: "qwen3.8" } });
   h.f.fire("session_start", {}, c.ctx);
-  assert.deepEqual(c.status, [["task-router", "local"]]);
+  assert.deepEqual(c.status, [["task-router", "local-first"]]);
   await force(h, "sonnet high", c.ctx);
-  assert.deepEqual(c.status.at(-1), ["task-router", `local · force ${SONNET} high`]);
+  assert.deepEqual(c.status.at(-1), ["task-router", `local-first · force ${SONNET} high`]);
   h.f.fire("model_select", { model: { provider: "anthropic", id: "claude-opus-5-5" } }, c.ctx);
-  assert.deepEqual(c.status.at(-1), ["task-router", `local (main: anthropic/claude-opus-5-5) · force ${SONNET} high`]);
+  assert.deepEqual(c.status.at(-1), ["task-router", `local-first · force ${SONNET} high`]);
   await force(h, "off", c.ctx);
-  assert.deepEqual(c.status.at(-1), ["task-router", "local (main: anthropic/claude-opus-5-5)"]);
+  assert.deepEqual(c.status.at(-1), ["task-router", "local-first"]);
 });
 
 test("rebuild: a second install on the same branch restores the command force at session_start", async () => {

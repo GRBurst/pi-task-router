@@ -20,7 +20,7 @@ function ctxOf(h: H) {
   return { ctx, notes, status };
 }
 const start = (s: Partial<RouterSettings>, apiExt: boolean, entries: H["f"]["entries"] = []) => {
-  const h = harness({ settings: s, apiExt });
+  const h = harness({ policyApi: 3, settings: s, apiExt });
   h.f.entries.push(...entries);
   const c = ctxOf(h);
   h.f.fire("session_start", {}, c.ctx);
@@ -61,15 +61,14 @@ test("RET-1 d: a local session charges no Opus budget and its status line names 
   const { h, c } = start({ mode: "local", overseer: { budget: 5 } } as never, true);
   for (let i = 0; i < 3; i++) await review(h);
   assert.deepEqual([budgets(h), h.router.budget], [[], { opusUsed: 0, steerUsed: 0 }]);
-  assert.deepEqual(c.status.at(-1), ["task-router", "local"]);
+  assert.deepEqual(c.status.at(-1), ["task-router", "local-first"]);
   const g = start({ mode: "local", overseer: { budget: 5 } } as never, true, [{ type: "task-router/budget", data: { opusUsed: 4, steerUsed: 0 } }]);
-  assert.deepEqual(g.c.status.at(-1), ["task-router", "local"], "a stored budget shows nothing either");
-  assert.equal(statusText({ local: true, localModels: [], force: "force m high", opusLeft: 0, hint: "repeat-call" }),
-    "local · force m high · opus 0 left · hint repeat-call");
+  assert.deepEqual(g.c.status.at(-1), ["task-router", "local-first"], "a stored budget shows nothing either");
+  assert.equal(statusText({ force: "force m high", opusLeft: 0, hint: "repeat-call" }), "force m high · opus 0 left · hint repeat-call");
 });
 
 test("review F5 (LD14): the shell's overseer defaults its cwd to the main session's (the main checkout)", async () => {
-  const h = harness({ settings: { mode: "local" }, apiExt: true });
+  const h = harness({ policyApi: 3, settings: { mode: "local" }, apiExt: true });
   h.f.fire("session_start", {}, { ...ctxOf(h).ctx, cwd: "/main" });
   h.hooks.onSleep = () => { void (h.a.apiSpawns.at(-1)!.policy as Ok).childTools![0]!.execute(VALID); };
   assert.equal((await h.router.overseer.run({ role: "merge", input: "review this", submit: verdictSubmit() })).ok, true);

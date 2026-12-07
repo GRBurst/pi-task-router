@@ -308,7 +308,7 @@ export const sessionEvent = (i: SessionInput) =>
 
 export type ProfileInput = { now: Date; sessionId: string; from: (typeof PROFILES)[number]; to: (typeof ROUTING_PROFILES)[number];
   by: (typeof PROFILE_BY)[number] };
-/** A routing-profile switch (PRO-2, spec §2.4): `taskId` is the session id; `from` may be the legacy local mode. */
+/** A routing-profile switch (PRO-2, spec §2.4): `taskId` is the session id; `from` was the legacy local mode in older lines (RET-1 a). */
 export const profileEvent = (i: ProfileInput) =>
   finish({ ...base("profile", i.now, i.sessionId), from: i.from, to: i.to, by: i.by });
 

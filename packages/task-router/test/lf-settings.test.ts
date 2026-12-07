@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { BUILTIN_PROFILES, parseSettings } from "../core/settings.ts";
-import { profileFor } from "../core/profile.ts";
+import { createRoutingProfile, profileFor } from "../core/profile.ts";
 
 test("experiments keys", () => {
   const set = parseSettings({ experiments: { seed: "s", cloudOnlyShare: 0.2 } });
@@ -80,8 +80,9 @@ test("factor ids are own keys", () => {
 });
 
 // LF3.T2 (spec §2.1, PRO-1, D82): the routing profile `profile` beside the card-kind `profiles`; `profile` wins over the
-// legacy `mode` when both are set, `mode: "local"` alone keeps the legacy local mode (until RET-1). An invalid value is a
-// problem and the key is dropped (the effective profile then follows `mode`, cloud-first by default).
+// legacy `mode` when both are set. An invalid value is a problem and the key is dropped (the effective profile then follows
+// `mode`, cloud-first by default). LF19.T1 (local mode retired, D59; superseded by RET-1 a): `mode` alone is read as `profile`
+// with the deprecation problem ("RET-1" below).
 const OPEN = "0.5.0", PREVIEW = "0.4.0"; // the router's version is a parameter, so the cases survive releases
 const XP = { localFirst: { experimental: true } };
 test("PRO-1", () => {
@@ -101,11 +102,27 @@ test("PRO-1", () => {
   // a card-kind profile in the wrong key
   assert.deepEqual(p({ profile: { tools: "all" } }), { profile: undefined, mode: "default",
     problems: ["profile takes cloud-first | local-first; card-kind profiles go under profiles.<kind>"] });
-  // both set: profile wins; mode alone: the legacy local mode, unchanged
-  assert.deepEqual(p({ profile: "cloud-first", mode: "local" }), { profile: "cloud-first", mode: "default", problems: [] });
-  assert.deepEqual(p({ profile: "local-first", mode: "local" }), { profile: "local-first", mode: "default", problems: [] });
-  assert.deepEqual(p({ mode: "local" }), { profile: undefined, mode: "local", problems: [] });
-  assert.deepEqual(p({ mode: "local", profile: 5 }, PREVIEW).mode, "local", "an invalid profile does not override mode");
+  // both set: profile wins (LF19.T1: and `mode` is reported deprecated)
+  const DEPRECATED = "mode is deprecated; use profile";
+  assert.deepEqual(p({ profile: "cloud-first", mode: "local" }), { profile: "cloud-first", mode: "default", problems: [DEPRECATED] });
+  assert.deepEqual(p({ profile: "local-first", mode: "local" }), { profile: "local-first", mode: "default", problems: [DEPRECATED] });
+  assert.deepEqual(p({ mode: "local", profile: 5 }, PREVIEW).profile, "local-first", "an invalid profile: mode decides");
+});
+
+// LF19.T1 (spec RET-1 a, §2.1 `mode`, D59): after the retirement `mode` is read as `profile` ("local" → local-first, "default" →
+// the default, cloud-first) with the problem "mode is deprecated; use profile"; an invalid value is reported as before and changes
+// nothing. The session store starts the aliased profile: there is no legacy local mode any more.
+test("RET-1", () => {
+  const DEPRECATED = "mode is deprecated; use profile";
+  const p = (raw: Record<string, unknown>) => {
+    const r = parseSettings(raw);
+    return { profile: r.settings.profile, mode: r.settings.mode, problems: r.problems };
+  };
+  assert.deepEqual(p({ mode: "local" }), { profile: "local-first", mode: "default", problems: [DEPRECATED] });
+  assert.deepEqual(p({ mode: "default" }), { profile: undefined, mode: "default", problems: [DEPRECATED] });
+  assert.deepEqual(p({ mode: "x" }), { profile: undefined, mode: "default", problems: ['mode: must be "default" or "local"; default kept'] });
+  assert.equal(createRoutingProfile(parseSettings({ mode: "local" }).settings, () => undefined).current(), "local-first");
+  assert.equal(createRoutingProfile(parseSettings({ mode: "default" }).settings, () => undefined).current(), "cloud-first");
 });
 
 // LF3.T2 (spec §2.1): the `localFirst` keys and their defaults, one nested object; `experimental` false (D81).

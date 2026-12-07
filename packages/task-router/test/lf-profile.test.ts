@@ -1,5 +1,5 @@
 // Local-first plan LF3.T3 (spec §2.2, PRO-3, S34, D82): the session's routing profile lives in `task-router/profile` entries.
-// Restored = the last entry's profile; none → the settings (`profile`, else the legacy `mode: "local"` → `local-mode`, else
+// Restored = the last entry's profile; none → the settings (`profile`, else `mode: "local"` → `local-first` (LF19.T1, RET-1 a), else
 // cloud-first). The first local-first session_start writes the settings' entry; an armed (local-first) session's lines
 // carry `arms` (RND-6, the log's `armed()` port).
 import { test } from "node:test";
@@ -15,7 +15,7 @@ import { MERGE_REASON } from "../core/local/gitcmd.ts";
 
 const PROFILES = ["cloud-first", "local-first"] as const;
 const SETTINGS: [Record<string, unknown>, string][] = [
-  [{}, "cloud-first"], [{ mode: "local" }, "local-mode"], [{ profile: "cloud-first" }, "cloud-first"],
+  [{}, "cloud-first"], [{ mode: "local" }, "local-first"], [{ profile: "cloud-first" }, "cloud-first"],
   [{ profile: "local-first", localFirst: { experimental: true } }, "local-first"], [{ profile: "local-first" }, "local-first"],
   [{ localFirst: { experimental: true } }, "cloud-first"], [{ profile: "cloud-first", localFirst: { experimental: true } }, "cloud-first"],
 ];
@@ -40,7 +40,6 @@ test("PRO-3", () => {
     }
     const settings = parseSettings(raw, "0.4.0").settings;
     // PRO-9 b (LF12.T10): no gate: a stored local-first entry stands without `localFirst.experimental`
-    if (fromSettings === "local-mode") want = fromSettings; // the legacy local mode ignores entries (D59)
     if (want !== fromSettings) restored++;
     const written: unknown[] = [];
     const store = createRoutingProfile(settings, (type, data) => written.push({ type, data }));
@@ -71,9 +70,9 @@ test("PRO-3 shell: the first local-first session_start writes the settings' entr
   const resumed = start("s-lf", { localFirst: { experimental: true } }, first.h.f.entries);
   assert.deepEqual(resumed.written, []);
   assert.deepEqual(resumed.h.lines().filter((l) => l.event === "session").map((l) => l.profile), ["local-first"]);
-  // cloud-first and legacy local mode write no entry
+  // cloud-first writes no entry; `mode: "local"` is local-first (LF19.T1, RET-1 a): it writes the settings' entry
   assert.deepEqual(start("s-cf", {}).written, []);
-  assert.deepEqual(start("s-lm", { mode: "local" }).written, []);
+  assert.deepEqual(start("s-lm", { mode: "local", localFirst: { experimental: true } }).written.map((e) => (e as { profile: string }).profile), ["local-first"]);
   // RND-6: the store arms the log; a cloud-first session's lines carry no arms
   for (const [raw, armed] of [[XP, true], [{}, false]] as const) {
     const { h } = start("s-arm", raw);
@@ -139,31 +138,26 @@ test("PRO-9 restore: a stored local-first entry stands without the flag (API 3);
   assert.deepEqual([low.notes.map(([, l]) => l), low.h.router.profile.current()], [["warning"], "cloud-first"], "XR-2's refusal");
 });
 
-// LF3 review A (D59, Q24): the legacy local mode (`mode: "local"` without `profile`) has no switch before its retirement: `/profile`
-// shows it and refuses every switch with a notice; a stored profile entry (an older session's) does not leave it either.
-test("PRO-2 legacy local mode: /profile refuses a switch", async () => {
-  for (const raw of [{ mode: "local" }, { mode: "local", localFirst: { experimental: true } }]) {
-    const s = withUi("s-p2l", raw);
-    const sets = s.h.f.activeSets.length;
-    for (const to of ["cloud-first", "local-first"]) {
-      const n = s.notes.length;
-      await s.run(to);
-      assert.deepEqual(s.notes.slice(n), [['task-router: /profile is not available in local mode (mode: "local") before its retirement', "warning"]], to);
-    }
-    await s.run("");
-    assert.deepEqual(s.notes.at(-1), ["task-router profile: local-mode", "info"]);
-    assert.deepEqual([s.entries(), s.lines(), s.h.router.profile.current(), s.h.f.activeSets.length - sets], [[], [], "local-mode", 0], JSON.stringify(raw));
-  }
+// LF3 review A (D59, Q24) had the legacy local mode refuse every switch. LF19.T1 (local mode retired, D59; superseded by RET-1 a,
+// PRO-2, PRO-3): `mode: "local"` starts local-first, so `/profile` switches it as any local-first session, and a stored entry decides.
+test("PRO-2 mode local: /profile switches a session that `mode: \"local\"` started", async () => {
+  const s = withUi("s-p2l", { mode: "local" }, [], true);
+  await s.run("");
+  assert.deepEqual(s.notes.at(-1), ["task-router profile: local-first", "info"]);
+  assert.equal(s.status.get("task-router"), "local-first");
+  await s.run("cloud-first");
+  assert.deepEqual(s.entries().map((e) => [e.profile, e.by]), [["local-first", "settings"], ["cloud-first", "command"]]);
+  assert.deepEqual(s.lines().map((l) => [l.from, l.to]), [["local-first", "cloud-first"]]);
+  assert.deepEqual([s.h.router.profile.current(), s.status.get("task-router")], ["cloud-first", undefined]);
 });
 
-test("PRO-3 legacy local mode: a stored profile entry is ignored", () => {
+test("PRO-3 mode local: a stored profile entry decides", () => {
   const at = "2026-10-02T12:00:00.000Z";
   for (const profile of PROFILES) {
     const entries = [{ type: PROFILE_TYPE, data: { v: 1, profile, by: "command", at } }];
-    const lm = start("s-lm-e", { mode: "local" }, entries);
-    assert.deepEqual([lm.h.router.profile.current(), lm.written], ["local-mode", []], profile);
-    assert.deepEqual(lm.h.lines().filter((l) => l.event === "session").map((l) => [l.profile, l.localMembers, "arms" in l]), [["local-mode", "on", false]], profile);
-    assert.equal(lm.h.f.entries.filter((e) => e.type === "task-router/arms").length, 0, "legacy local mode draws no arms");
+    const lm = start("s-lm-e", { mode: "local", localFirst: { experimental: true } }, entries);
+    assert.deepEqual([lm.h.router.profile.current(), lm.written], [profile, []], profile);
+    assert.deepEqual(lm.h.lines().filter((l) => l.event === "session").map((l) => l.profile), profile === "local-first" ? ["local-first"] : [], profile);
   }
 });
 
@@ -221,9 +215,10 @@ test("PRO-7", async () => {
   assert.deepEqual(s.h.f.hookNames(), hooks, "hooks registered once");
 });
 
-// LF19.T3 (local mode retired, D59; superseded by REQ-PRO-8, S41): its section is the coordinator's.
-test("PRO-7 legacy local mode: the install-time tools and the coordinator section, no setActiveTools", async () => {
-  const s = rig7("s-p7l", { mode: "local" });
+// LF19.T3 (local mode retired, D59; superseded by REQ-PRO-8, S41): its section is the coordinator's. LF19.T1 (RET-1 a): `mode:
+// "local"` is a local-first start, which registers its tools at install time as the legacy mode did.
+test("PRO-7 mode local: the install-time tools and the coordinator section, no setActiveTools", async () => {
+  const s = rig7("s-p7l", { mode: "local", localFirst: { experimental: true } });
   assert.deepEqual([s.tools(), s.active(), s.h.f.activeSets], [LOCAL_TOOLS, LOCAL_TOOLS, []]);
   assert.ok(String(s.section()).startsWith("You coordinate; local children do the work. "), String(s.section()));
   assert.equal(await s.blocks(), 1);

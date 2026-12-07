@@ -21,7 +21,7 @@ const ticketOf = (h: H, o: Partial<Ticket> = {}): Ticket => {
 const OPUS = "anthropic/claude-opus-5-5";
 
 test("AC-O1 policy: a ticket spawn gets the ticket's model, effort, cwd, overseer tools, its child tool, the guard and meta", async () => {
-  const h = harness({ settings: { mode: "local" }, apiExt: true });
+  const h = harness({ policyApi: 3, settings: { mode: "local" }, apiExt: true });
   const id = h.router.tickets.issue(ticketOf(h));
   assert.match(id, /^[0-9a-f]{32}$/);
   const r = accepted(await h.a.spawn({ name: "ovs-merge-1", task: { ticket: id } })) as Ok;
@@ -40,27 +40,27 @@ test("AC-O1 policy: a ticket spawn gets the ticket's model, effort, cwd, oversee
 });
 
 test("single use: the same ticket again → card routing (the result for a task without a card)", async () => {
-  const h = harness({ settings: { mode: "local" }, apiExt: true });
+  const h = harness({ policyApi: 3, settings: { mode: "local" }, apiExt: true });
   const id = h.router.tickets.issue(ticketOf(h));
   accepted(await h.a.spawn({ name: "ovs-merge-1", task: { ticket: id } }));
   const again = await h.a.spawn({ name: "ovs-merge-2", task: { ticket: id } });
-  assert.deepEqual(again, await harness({ settings: { mode: "local" } }).a.spawn({ name: "ovs-merge-2", task: {} }));
+  assert.deepEqual(again, await harness({ policyApi: 3, settings: { mode: "local" } }).a.spawn({ name: "ovs-merge-2", task: {} }));
   assert.ok("reject" in again);
 });
 
 test("AC-O6: a forged ticket is a card without its fields: the result equals the one without the ticket", async () => {
-  const hf = harness({ settings: { mode: "local" }, apiExt: true });
+  const hf = harness({ policyApi: 3, settings: { mode: "local" }, apiExt: true });
   hf.router.tickets.issue(ticketOf(hf)); // an open ticket the forged id must not reach (plan §11)
   const forged = await hf.a.spawn({ name: "x", task: { ticket: "forged" } });
-  assert.deepEqual(forged, await harness({ settings: { mode: "local" }, apiExt: true }).a.spawn({ name: "x", task: {} }));
-  const withCard = await harness({ settings: { mode: "local" } }).a.spawn({ name: "c1", task: { ...card(), ticket: "0".repeat(32) } });
-  const plain = await harness({ settings: { mode: "local" } }).a.spawn({ name: "c1", task: card() });
+  assert.deepEqual(forged, await harness({ policyApi: 3, settings: { mode: "local" }, apiExt: true }).a.spawn({ name: "x", task: {} }));
+  const withCard = await harness({ policyApi: 3, settings: { mode: "local" } }).a.spawn({ name: "c1", task: { ...card(), ticket: "0".repeat(32) } });
+  const plain = await harness({ policyApi: 3, settings: { mode: "local" } }).a.spawn({ name: "c1", task: card() });
   assert.equal(JSON.stringify(withCard), JSON.stringify(plain));
   assert.ok(!("reject" in plain));
 });
 
 test("AC-F6: a settings force does not touch a ticket spawn (the ticket's model, nothing used); the next card spawn is forced", async () => {
-  const h = harness({ settings: { mode: "local", force: { model: "sonnet", thinkingLevel: "" } }, apiExt: true });
+  const h = harness({ policyApi: 3, settings: { mode: "local", force: { model: "sonnet", thinkingLevel: "" } }, apiExt: true });
   // The settings force resolves at session_start against the model registry (core/forceinstall.ts).
   h.f.fire("session_start", {}, { modelRegistry: { find: (p: string, id: string) => ({ provider: p, id }), getAvailable: () => [] } });
   const r = accepted(await h.a.spawn({ name: "ovs-merge-1", task: { ticket: h.router.tickets.issue(ticketOf(h)) } })) as Ok;
@@ -71,7 +71,7 @@ test("AC-F6: a settings force does not touch a ticket spawn (the ticket's model,
 });
 
 test("routing off: the ticket is still honoured", async () => {
-  const h = harness({ settings: { mode: "local", routing: false }, apiExt: true });
+  const h = harness({ policyApi: 3, settings: { mode: "local", routing: false }, apiExt: true });
   const r = accepted(await h.a.spawn({ name: "ovs-merge-1", task: { ticket: h.router.tickets.issue(ticketOf(h)) } })) as Ok;
   assert.equal(r.model, OPUS);
   assert.equal(r.cwd, "/wt");
@@ -95,7 +95,7 @@ test("tickets: 32 hex from the source, single use, owner by name with the caller
 });
 
 test("the fake API's spawn (ext) runs the policy as `by`, records it, lists the child and emits spawn; kill removes it", async () => {
-  const h = harness({ settings: { mode: "local" }, apiExt: true });
+  const h = harness({ policyApi: 3, settings: { mode: "local" }, apiExt: true });
   const id = h.router.tickets.issue(ticketOf(h));
   const r = await h.a.api.spawn!({ name: "ovs-merge-1", systemPrompt: "s", message: "m", task: { ticket: id } }, { by: "main", quiet: true });
   assert.deepEqual(r, { ok: true, name: "ovs-merge-1", sessionId: "s-ovs-merge-1" });
@@ -114,7 +114,7 @@ const apiSpawn = (h: H, name: string, t: Ticket) =>
   h.a.api.spawn!({ name, systemPrompt: "s", message: "m", task: { ticket: h.router.tickets.issue(t) } }, { by: "main", quiet: true });
 
 test("caps: a ticket spawn on a member at its dailyCap is refused, its ticket spent; under the cap it runs", async () => {
-  const h = harness({ settings: { mode: "local", models: { opus: { dailyCap: 2 } } } as never, apiExt: true });
+  const h = harness({ policyApi: 3, settings: { mode: "local", models: { opus: { dailyCap: 2 } } } as never, apiExt: true });
   counterOf(h).bump("opus");
   assert.equal((await apiSpawn(h, "ovs-merge-1", ticketOf(h))).ok, true, "1 of 2 used");
   counterOf(h).bump("opus");
@@ -126,7 +126,7 @@ test("caps: a ticket spawn on a member at its dailyCap is refused, its ticket sp
 });
 
 test("caps: a ticket child's turns count toward its member's dailyCap; a forced ticket's do not (it runs on another model)", async () => {
-  const h = harness({ settings: { mode: "local", models: { opus: { dailyCap: 9 }, sonnet: { dailyCap: 9 } } } as never, apiExt: true });
+  const h = harness({ policyApi: 3, settings: { mode: "local", models: { opus: { dailyCap: 9 }, sonnet: { dailyCap: 9 } } } as never, apiExt: true });
   assert.equal((await apiSpawn(h, "ovs-merge-1", ticketOf(h))).ok, true);
   h.a.emit({ type: "turn", name: "ovs-merge-1", ts: 0 });
   h.a.emit({ type: "turn", name: "ovs-merge-1", ts: 0 });
@@ -138,7 +138,7 @@ test("caps: a ticket child's turns count toward its member's dailyCap; a forced 
 });
 
 test("slots: a ticket child holds a slot of its member (pending or running); a ticket spawn on a full member is refused", async () => {
-  const h = harness({ settings: { mode: "local", models: { opus: { slots: 1 } } } as never, apiExt: true });
+  const h = harness({ policyApi: 3, settings: { mode: "local", models: { opus: { slots: 1 } } } as never, apiExt: true });
   assert.equal((await apiSpawn(h, "ovs-merge-1", ticketOf(h))).ok, true);
   const full = await apiSpawn(h, "ovs-merge-2", ticketOf(h));
   assert.equal(full.ok, false, "the first child is pending (just spawned)");
@@ -151,7 +151,7 @@ test("slots: a ticket child holds a slot of its member (pending or running); a t
 });
 
 test("slots: routed spawns count the ticket children on a member (memberState)", async () => {
-  const h = harness({ settings: { mode: "local", models: { opus: { slots: 1 } } } as never, apiExt: true });
+  const h = harness({ policyApi: 3, settings: { mode: "local", models: { opus: { slots: 1 } } } as never, apiExt: true });
   const m = { ...h.router.settings.models.opus!, name: "opus" } as never;
   const tickets = createTickets(() => "0".repeat(32));
   const d = { blocks: new Map(), counter: { today: () => 0 }, children: new Map(), tickets } as never;
@@ -169,7 +169,7 @@ test("slots: routed spawns count the ticket children on a member (memberState)",
 // down or busy, or that a provider limit blocked, is unavailable: its ticket spawn is refused, so the overseer's fallback
 // attempt or the fail-closed path applies. ──
 test("health: a ticket spawn on a member whose server is down is refused; a busy server has no free slot; an up one runs", async () => {
-  const h = harness({ settings: { mode: "local", models: { opus: { health: "http://localhost:11546" } } } as never, apiExt: true });
+  const h = harness({ policyApi: 3, settings: { mode: "local", models: { opus: { health: "http://localhost:11546" } } } as never, apiExt: true });
   h.health.health = 0;
   const down = await apiSpawn(h, "ovs-merge-1", ticketOf(h));
   assert.deepEqual(down, { ok: false, reason: "task-router: opus is down (its health check fails)" });
@@ -182,7 +182,9 @@ test("health: a ticket spawn on a member whose server is down is refused; a busy
 });
 
 test("blocks: a ticket spawn on a member a provider limit blocked is refused until the block ends", async () => {
-  const h = harness({ base: "today", settings: { mode: "local" } as never, apiExt: true });
+  // LF19.T1 (RET-1 a): a local session places the card on its start member (local-first), so the free cloud member's block is
+  // set up in a cloud-first session with the merge gate switched on (the ticket rule is the same)
+  const h = harness({ policyApi: 3, base: "today", settings: { mergeGate: { enabled: "on" } } as never, apiExt: true });
   accepted(await h.a.spawn({ name: "q1", task: card() })); // routed to the free cloud member
   h.a.emit({ type: "error", name: "q1", reason: "429: free-models-per-day", ts: 1 });
   await new Promise((r) => setImmediate(r));

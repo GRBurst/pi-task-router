@@ -34,7 +34,8 @@ test("XR-2 requireApi3", () => {
     assert.deepEqual(requireApi3("local-first", s(true), level), { profile: "local-first", notice: PREVIEW(level) });
   }
   assert.deepEqual(requireApi3("local-first", s(false), 3), { profile: "local-first" });
-  for (const p of ["cloud-first", "local-mode"] as const) assert.deepEqual(requireApi3(p, s(false), 1), { profile: p });
+  // LF19.T1 (RET-1 a): no legacy "local-mode" profile any more
+  assert.deepEqual(requireApi3("cloud-first", s(false), 1), { profile: "cloud-first" });
 });
 
 /** A main session with a UI on an actor at `policyApi` (undefined: API 2; 1: no spawn API), `raw` settings parsed for `version`. */

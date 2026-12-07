@@ -16,7 +16,7 @@ const A: Call = ["read", { path: "a" }], B: Call = ["read", { path: "b" }], W: C
 const NOTICE = "[router] c1 looks stuck (identical-call ×3); consider killing it and respawning with attemptOf";
 
 async function child(settings: Record<string, unknown>, task = card()) {
-  const h = harness({ settings: settings as never });
+  const h = harness({ policyApi: 3, settings: settings as never });
   h.f.fire("session_start", {}, MAIN);
   provideSkills(h, ["tdd-implementation-planner"]);
   const r = accepted(await h.a.spawn({ name: "c1", task })) as { toolGuard?: Guard };

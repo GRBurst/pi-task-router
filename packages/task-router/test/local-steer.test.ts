@@ -27,7 +27,7 @@ const STUCK: Verdict = { verdict: "REVISE", summary: "The file is read again and
 const HINTS_ON = { hints: { enabled: "on" } };
 function rig(settings: Record<string, unknown> = HINTS_ON, entries: Array<{ type: string; data: unknown }> = [], o: Partial<Deps> & { active?: BranchRecord } = {}) {
   const { active, ...extra } = o;
-  const h = harness({ settings: settings as never, apiExt: true, extra });
+  const h = harness({ policyApi: 3, settings: settings as never, apiExt: true, extra });
   h.f.entries.push(...entries);
   const ctx = {
     sessionManager: { getSessionId: () => "s-main", getBranch: () => h.f.entries.map((e) => ({ type: "custom", customType: e.type, data: e.data })) },

@@ -356,14 +356,13 @@ export function install(pi: PiLike, deps: Deps) {
   // check there is load-order independent; until then (and without the API) the router is off.
   let active = false;
   let told = false;
-  // The status line (design §2.5, OQ12): local mode, and an active force (plan Q4); default mode without a force never touches
-  // it. A force can change outside an event with a ctx (a forced spawn counts down), so the last UI and main model are kept.
-  const localModels = enabled(settings.models).filter((m) => m.route === "local").map((m) => m.model);
+  // The status line (design §2.5, OQ12): local-first (PRO-2), and an active force (plan Q4); cloud-first without a force or a hint
+  // never touches it. A force can change outside an event with a ctx (a forced spawn counts down), so the last UI and main model are kept.
   let ui: any, main: string | undefined, shown = false, hint: Trip | undefined;
   const render = (): void => {
-    const f = force.port.active(), p = profile.current(), local = p === "local-mode";
+    const f = force.port.active(), p = profile.current();
     // CON-11 (RET-1 d): a local session has no Opus budget to show; a cloud-first one never showed it
-    const s = statusText({ local, main, localModels, force: f && describeForce(f), hint });
+    const s = statusText({ force: f && describeForce(f), hint });
     const t = p === "local-first" ? ["local-first", ...(s === undefined ? [] : [s])].join(" · ") : s; // PRO-2
     if (t !== undefined) { ui?.setStatus?.("task-router", t); shown = true; }
     else if (shown) { ui?.setStatus?.("task-router", undefined); shown = false; }
@@ -416,32 +415,31 @@ export function install(pi: PiLike, deps: Deps) {
     showStatus(ctx, ctx?.model);
     const a = api();
     active = hasSubagentsApiV1(a);
-    // MEAS-1 (local-first spec §2.4): a session line in legacy local mode, and in cloud-first while E0 runs (G7: none at share 0).
+    // MEAS-1 (local-first spec §2.4): a session line in local-first, and in cloud-first while E0 runs (G7: none at share 0).
     // Only a main session with an id has one: a child inherits the root's arm and writes none, and an empty id would draw one
     // arm for every such session. E0 (MEAS-2) is drawn only where routing can place a spawn and a cloud member can take it;
-    // outside it the line has no `localMembers` (a local-first session is outside it; the legacy local mode's LF1 line says "on").
+    // outside it the line has no `localMembers` (a local-first session is outside it).
     // E0 is drawn here only: a `/profile` switch keeps the session's arm (MEAS-2).
     e0 = "as-used";
     e0drawn = false;
-    const p = profile.current(), local = p === "local-mode";
+    const p = profile.current();
     // PRO-4 (X43): a local-first main session's start, unless the user chose; a reload keeps the model its session started with.
     const start = p === "local-first" && sid && e?.reason !== "reload" && !userChoseModel(deps.argv ?? process.argv, branch) ? startModel(ctx, settings) : undefined;
     if (start && "notice" in start) ctx?.ui?.notify?.(start.notice, "warning");
-    // The experiments snapshot (RND-5), read by every draw of the session: a main session with an id only, and not in legacy
-    // local mode, which draws nothing and keeps its entries (NR-7).
-    arms.start(local ? undefined : sid, branch, settings.experiments, routerVersion);
-    const x = arms.snapshot() ?? { ...settings.experiments, cloudOnlyShare: 0 }; // no snapshot: no E0 (legacy local mode draws none)
+    // The experiments snapshot (RND-5), read by every draw of the session: a main session with an id only.
+    arms.start(sid, branch, settings.experiments, routerVersion);
+    const x = arms.snapshot() ?? { ...settings.experiments, cloudOnlyShare: 0 }; // no snapshot: no E0
     const eligible = settings.routing && active && enabled(settings.models).some((m) => m.route !== "local");
     // E0 v2 (D99, D108): a snapshot taken before 0.5.0 keeps E0 v1 (drawn here, per session); from 0.5.0 E0b draws per triggered task
     // chain at its spawns (the policy); without a snapshot or with an unparsable version, no E0 at all.
     e0mode = e0Mode(eligible, x.cloudOnlyShare, arms.version());
     mainSid = sid;
     chains.restore(branch);
-    // E0 is a cloud-first arm (design §6): a local-first session, like the legacy local mode, draws none and keeps its members.
+    // E0 is a cloud-first arm (design §6): a local-first session draws none and keeps its members.
     if (sid && (p !== "cloud-first" || x.cloudOnlyShare > 0)) {
       if (p === "cloud-first" && e0mode === "v1") { e0 = assign(x, "E0", sid) as E0Level; e0drawn = true; }
       const line = (startSet: boolean): void => append({ ...sessionEvent({ now: now(), sessionId: sid, profile: p, mainModel: main ?? "", startSet,
-        ...(p === "local-mode" || (p === "cloud-first" && e0mode === "v1") ? { localMembers: e0 === "cloud-only" ? "off" as const : "on" as const } : {}),
+        ...(p === "cloud-first" && e0mode === "v1" ? { localMembers: e0 === "cloud-only" ? "off" as const : "on" as const } : {}),
         // I4: every E0 v2 session's line carries its share, whatever its start profile (a switch to cloud-first draws E0b)
         ...(e0drawn || e0mode === "v2" ? { cloudOnlyShare: x.cloudOnlyShare } : {}), routerVersion }),
         ...(armed() || sessionArms().length ? { arms: sessionArms() } : {}) });
@@ -554,17 +552,16 @@ export function install(pi: PiLike, deps: Deps) {
     placed: (n) => placed.has(n), local: () => profile.current() !== "cloud-first", childCalls: (n) => childTrips.calls(n),
     packageChildren: (node) => [...[...pd.children].filter(([, c]) => c.card.package === node).map(([name, c]) => ({ name, card: c.card })),
       ...listedSafe().filter((x) => restoredPackage(x.name) === node).map((x) => ({ name: x.name }))], waiting, contactGate, episodes: quota,
-    // LF12.T10 (PRO-9 b, D81): the work tree needs no `localFirst.experimental`; only the legacy local mode (`mode: "local"`, D59: its
-    // profile never changes) has none, as pinned by PRO-7 / NR-7.
-    ...(profile.current() !== "local-mode" && { nodes: { tree, localFirst: () => profile.current() === "local-first", caps: () => strategy.treeCaps(armMap()),
+    // LF12.T10 (PRO-9 b, D81): the work tree needs no `localFirst.experimental`; every session has one (RET-1 a: no legacy local mode)
+    nodes: { tree, localFirst: () => profile.current() === "local-first", caps: () => strategy.treeCaps(armMap()),
       strategy, arms: armMap, log: nodeLog, mqueue,
       // LF14.T1: E3's unit is the review: the session's id, the node and the reviewed commit (the same node's same commit keeps its draw)
       reviewArms: (unit) => armsToMap(arms.armsFor("review", `${sessionId ?? ""}:${unit}`)),
       // LF12.T1 (LOC-2): E12, E13 are drawn per package child, from the session's snapshot, at its node's start
-      childArms } }) });
+      childArms } });
   // PRO-7 (S34a): a local session registers the local tools and hooks it lacks (a cloud-first default: at its first switch to
   // local-first); the tools whose component the profile turns off leave the active set (pi cannot unregister a tool) and come
-  // back with it. Nothing changes while the set stays (the legacy local mode, a cloud-first session).
+  // back with it. Nothing changes while the set stays.
   let idle: string[] = [];
   const attachMainHold = mainHold(pi, holds, { on: (ctx) => profile.current() === "local-first" && !isChild(ctx),
     queued: localQueued, boundMs: () => lqs.mainHoldSec * 1000 });
@@ -588,7 +585,7 @@ export function install(pi: PiLike, deps: Deps) {
     // The rule is the main session's: a child shares its settings, so `delegation.rule` reads "on" there too.
     // A local main never gets the rule, whatever the settings say; a child that loads the router anyway keeps today's section
     // without the rule (plan D5). PRO-7: the section follows the session's profile (cloud-first: the card section). PRO-8 (S41):
-    // a local main coordinates (RET-1 c: the legacy local mode too); its session tier is `standard` while E2 is disabled (SIZE-3);
+    // a local main coordinates (RET-1 c); its session tier is `standard` while E2 is disabled (SIZE-3);
     // SIZE-9: then the budgets line.
     const p = profile.current(), cloud = p === "cloud-first", child = isChild(ctx);
     const coordinate = (): string => {

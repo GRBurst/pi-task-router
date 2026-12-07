@@ -46,10 +46,11 @@ const kept = (path: string, why: string) => `${path}: ${why}; default kept`;
 
 // --- L1.T2: keys and enums ---------------------------------------------------------------------------------------------
 
-test("AC-R1: mode local parses without problems", () => {
+// LF19.T1 (local mode retired, D59; superseded by RET-1 a): `mode: "local"` is read as `profile: "local-first"`, reported deprecated
+test("AC-R1: mode local parses as profile local-first with the deprecation problem", () => {
   const r = parseSettings({ mode: "local" });
-  assert.equal(r.settings.mode, "local");
-  assert.deepEqual(r.problems, []);
+  assert.deepEqual([r.settings.mode, r.settings.profile], ["default", "local-first"]);
+  assert.deepEqual(r.problems, ["mode is deprecated; use profile"]);
 });
 
 test("AC-R1: an unknown mode is reported and the default kept", () => {
@@ -65,28 +66,30 @@ test("AC-R1: an unknown toggle is reported and the default kept", () => {
   assert.equal(r.settings.hints.enabled, "auto");
 });
 
-test("every component toggle: auto/on/off parse; componentOn = on, or auto in local mode", () => {
-  for (const c of LOCAL_COMPONENTS) for (const v of ["auto", "on", "off"]) for (const mode of ["default", "local"]) {
-    if (c === "plans" && v === "on" && mode === "default") continue; // D40: without worktrees and mergeGate, below
-    const r = parseSettings({ mode, [c]: { enabled: v } });
-    assert.deepEqual(r.problems, [], `${c} ${v} ${mode}`);
-    assert.equal(componentOn(r.settings, c), v === "on" || (v === "auto" && mode === "local"), `${c} ${v} ${mode}`);
+// LF19.T1 (RET-1 a): `mode` is deprecated; the local session below is `profile: "local-first"`, whose session decides "auto"
+test("every component toggle: auto/on/off parse; componentOn = on, or auto in a local session", () => {
+  for (const c of LOCAL_COMPONENTS) for (const v of ["auto", "on", "off"]) for (const profile of ["cloud-first", "local-first"]) {
+    if (c === "plans" && v === "on" && profile === "cloud-first") continue; // D40: without worktrees and mergeGate, below
+    const r = parseSettings({ profile, [c]: { enabled: v } }), local = profile === "local-first";
+    assert.deepEqual(r.problems, [], `${c} ${v} ${profile}`);
+    assert.equal(componentOn(r.settings, c, local), v === "on" || (v === "auto" && local), `${c} ${v} ${profile}`);
   }
 });
 
 test("D40: plans switched on without worktrees and mergeGate active is a problem and switched off; auto is silently inactive", () => {
   const PROBLEM = "plans: needs worktrees and mergeGate; off";
-  for (const o of [{ plans: { enabled: "on" } }, { mode: "local", plans: { enabled: "on" }, mergeGate: { enabled: "off" } },
-    { mode: "local", plans: { enabled: "on" }, worktrees: { enabled: "off" } }, { plans: { enabled: "on" }, worktrees: { enabled: "on" } }]) {
+  const act = (s: ReturnType<typeof parseSettings>["settings"]) => activeSet(s, s.profile === "local-first");
+  for (const o of [{ plans: { enabled: "on" } }, { profile: "local-first", plans: { enabled: "on" }, mergeGate: { enabled: "off" } },
+    { profile: "local-first", plans: { enabled: "on" }, worktrees: { enabled: "off" } }, { plans: { enabled: "on" }, worktrees: { enabled: "on" } }]) {
     const r = parseSettings(o);
     assert.deepEqual(r.problems, [PROBLEM], JSON.stringify(o));
     assert.equal(r.settings.plans.enabled, "off");
-    assert.equal(activeSet(r.settings).plans, false);
+    assert.equal(act(r.settings).plans, false);
   }
   const on = parseSettings({ plans: { enabled: "on" }, worktrees: { enabled: "on" }, mergeGate: { enabled: "on" } });
-  assert.deepEqual([on.problems, activeSet(on.settings).plans], [[], true]);
-  const auto = parseSettings({ mode: "local", mergeGate: { enabled: "off" } });
-  assert.deepEqual([auto.problems, auto.settings.plans.enabled, activeSet(auto.settings).plans], [[], "auto", false]);
+  assert.deepEqual([on.problems, act(on.settings).plans], [[], true]);
+  const auto = parseSettings({ profile: "local-first", mergeGate: { enabled: "off" } });
+  assert.deepEqual([auto.problems, auto.settings.plans.enabled, act(auto.settings).plans], [[], "auto", false]);
 });
 
 test("the other enums: an invalid value is reported at its path and the default kept", () => {
@@ -198,14 +201,14 @@ test("overseer.tools must not write (L4.T14): bash, edit or write is reported, i
   assert.deepEqual([ok.problems, ok.settings.overseer.tools], [[], ["read", "search-ext"]]);
 });
 
-test("MEMBER: in local mode the overseer and fixer name enabled members and efforts on their ladders", () => {
-  const blank = parseSettings({ mode: "local", models: { opus: { model: "" } } });
+test("MEMBER: in a local session the overseer and fixer name enabled members and efforts on their ladders", () => {
+  const blank = parseSettings({ profile: "local-first", models: { opus: { model: "" } } });
   assert.deepEqual(blank.problems.filter((l) => l.startsWith("overseer.")), [kept("overseer.member", '"opus" is not an enabled member')]);
   assert.equal(blank.settings.overseer.member, "opus", "an invalid default is reported and kept");
-  const low = parseSettings({ mode: "local", overseer: { effort: "low" } });
+  const low = parseSettings({ profile: "local-first", overseer: { effort: "low" } });
   assert.deepEqual(low.problems, [kept("overseer.effort", "low is not an effort of opus (high, xhigh)")]);
   assert.equal(low.settings.overseer.effort, "high");
-  const fix = parseSettings({ mode: "local", mergeGate: { fixerMember: "nosuch", fixerEffort: "medium" }, overseer: { fallbackMember: "haiku", fallbackEffort: "xhigh" } });
+  const fix = parseSettings({ profile: "local-first", mergeGate: { fixerMember: "nosuch", fixerEffort: "medium" }, overseer: { fallbackMember: "haiku", fallbackEffort: "xhigh" } });
   assert.deepEqual(fix.problems, [
     kept("overseer.fallbackEffort", "xhigh is not an effort of haiku (medium, high)"),
     kept("mergeGate.fixerMember", '"nosuch" is not an enabled member'),

@@ -1,5 +1,7 @@
 // Local-first plan LF1.T5 (spec §2.4, MEAS-1): a `session` line at every legacy local-mode (later: local-first)
 // session_start, and at a cloud-first one while E0 runs (`experiments.cloudOnlyShare > 0`); none with the share at 0 (G7).
+// LF19.T1 (local mode retired, D59; superseded by RET-1 a, MEAS-1): `mode: "local"` starts a local-first session (at API 3),
+// whose line says `profile: "local-first"`, has no `localMembers` and carries its arms; no line says "local-mode" any more.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -13,8 +15,8 @@ const E0_ALL = { experiments: { cloudOnlyShare: 1 } };
 const V1 = "0.4.0";
 const CTX = { sessionManager: { getSessionId: () => "s-main" }, model: { provider: "anthropic", id: "claude-opus-5-5" } };
 
-const sessions = (settings: Record<string, unknown>, apiExt = false) => {
-  const h = harness({ routerVersion: V1, settings: settings as never, apiExt });
+const sessions = (settings: Record<string, unknown>, apiExt = false, policyApi?: number) => {
+  const h = harness({ routerVersion: V1, settings: settings as never, apiExt, ...(policyApi !== undefined && { policyApi, extra: { argv: ["--model"] } }) });
   h.f.fire("session_start", { reason: "startup" }, CTX);
   return h.lines().filter((l) => l.event === "session");
 };
@@ -23,8 +25,9 @@ test("MEAS-1", () => {
   const want = (profile: string) => [{ v: 2, ts: "2026-10-02T12:00:00.000Z", event: "session", taskId: "s-main", profile,
     mainModel: "anthropic/claude-opus-5-5", startSet: false, localMembers: "on", routerVersion: V1 }];
   assert.match(VERSION, /^\d+\.\d+\.\d+/);
-  // legacy local mode: always, whatever the share
-  assert.deepEqual(sessions({ mode: "local" }, true), want("local-mode"));
+  // `mode: "local"` = local-first: always, whatever the share; no localMembers, its arms
+  const { localMembers: _lm, ...lf } = want("local-first")[0]!;
+  assert.deepEqual(sessions({ mode: "local" }, true, 3), [{ ...lf, arms: [] }]);
   // cloud-first: only while E0 runs (D64's default share 0.1)
   assert.deepEqual(sessions({ experiments: { cloudOnlyShare: 0 } }), []);
   // with E0's arm, drawn from the registry (LF2.T7)
@@ -45,11 +48,11 @@ test("MEAS-3", () => {
   again.f.fire("session_start", { reason: "resume" }, { ...CTX, sessionManager: { getSessionId: () => "s-main",
     getBranch: () => again.f.entries.map((e) => ({ type: "custom", customType: e.type, data: e.data })) } });
   assert.deepEqual(again.lines().filter((l) => l.event === "session").map((l) => l.cloudOnlyShare), [0.5]);
-  // outside E0 the key is absent: the legacy local mode, routing off, a table without an enabled cloud member
+  // outside E0 the key is absent: a local-first session (`mode: "local"`), routing off, a table without an enabled cloud member
   const off = { models: { haiku: { model: "" }, sonnet: { model: "" }, opus: { model: "" } } };
-  for (const [name, settings, apiExt] of [["local mode", { mode: "local" }, true], ["routing off", { ...E0_ALL, routing: false }, false],
-    ["no cloud member", { ...E0_ALL, ...off }, false]] as const) {
-    const lines = sessions(settings, apiExt);
+  for (const [name, settings, apiExt, api] of [["local-first", { mode: "local" }, true, 3], ["routing off", { ...E0_ALL, routing: false }, false, undefined],
+    ["no cloud member", { ...E0_ALL, ...off }, false, undefined]] as const) {
+    const lines = sessions(settings, apiExt, api);
     assert.equal(lines.length, 1, name);
     assert.equal("cloudOnlyShare" in lines[0]!, false, name);
   }

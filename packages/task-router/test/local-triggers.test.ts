@@ -91,7 +91,7 @@ const WT = "/r/x.worktrees/lm--parser--M1.T1";
 function session(settings: Record<string, unknown>) {
   const g = fakeGit({ repos: [{ root: "/r/x" }] });
   void g.git.worktreeAdd("/r/x", WT, "lm/parser/M1.T1", "main");
-  const h = harness({ settings: { mode: "local", ...settings } as never, extra: { git: g.git } as never });
+  const h = harness({ policyApi: 3, settings: { mode: "local", ...settings } as never, extra: { git: g.git } as never });
   const bound: BranchRecord = { ...branch("parser", "M1.T1", "active"), worktree: WT, files: ["a"] };
   let plan: PlanRecord = rec();
   const ctx = { cwd: "/r/x", sessionManager: { getSessionId: () => "s-main", getBranch: () => [

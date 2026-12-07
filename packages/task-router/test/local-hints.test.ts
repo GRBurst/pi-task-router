@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { statusText } from "../core/local/mode.ts";
-import { ESCALATION, HINT_TEXT, block } from "../core/local/hints.ts";
+import { ESCALATION, HINT_TEXT, block, mainSoftText } from "../core/local/hints.ts";
 import { defaults } from "../core/settings.ts";
 import { harness } from "./harness.ts";
 
@@ -12,7 +12,7 @@ type Out = { content: { type: string; text: string }[] } | undefined;
 
 function rig(settings: Record<string, unknown> = { mode: "local" }, extra: Record<string, unknown> = {}) {
   const files = new Map<string, string>();
-  const h = harness({ settings: settings as never, extra: { hash: (abs: string) => files.get(abs), ...extra } as never });
+  const h = harness({ policyApi: 3, settings: settings as never, extra: { hash: (abs: string) => files.get(abs), ...extra } as never });
   const usage = { tokens: 1000, percent: 10 };
   const status: [string, string | undefined][] = [];
   const ctx = { ...MAIN, cwd: "/work", getContextUsage: () => usage, hasUI: true, ui: { setStatus: (k: string, v: string | undefined) => void status.push([k, v]), notify: () => undefined } };
@@ -45,7 +45,8 @@ test("AC-H2: the third identical call's result gets exactly one identical-call b
   assert.match(third.out!.content[1].text, /^<router-hint trip="identical-call" n="1">/);
   assert.deepEqual(third.out!.content[1], { type: "text", text: block("identical-call", 1, HINT_TEXT["identical-call"](H, P)) });
   assert.equal(pair(...READ_A).out, undefined); // within cooldownCalls
-  assert.deepEqual(hints(), [{ taskId: "main", trip: "identical-call", stage: "hint", count: 1, sessionId: "s-main" }]);
+  // LF19.T1 (RET-1 a): a local-first session's lines carry its arms (none enabled here)
+  assert.deepEqual(hints(), [{ taskId: "main", trip: "identical-call", stage: "hint", count: 1, sessionId: "s-main", arms: [] }]);
 });
 
 test("AC-H4 (L3): the fifth identical call gets the fixed escalation; nothing is spawned or sent; a steer line", () => {
@@ -87,11 +88,16 @@ test("turn-end queue: stallTurns turns at or above contextPercent → the next t
   assert.deepEqual(hints().map((l) => l.trip), ["context-stall"]);
 });
 
+// LF19.T1 (local mode retired, D59; superseded by LOC-5): a local session's main crosses the strategy's mainSoftTokens (E14's default
+// level, localFirst.context.mainSoftTokens), not hints.contextSoftTokens; its hint names no fold. The legacy text stays a cloud-first one's.
+const MAIN_SOFT = defaults().localFirst.context.mainSoftTokens;
 test("context-soft: the result of the call that crosses contextSoftTokens carries it, once", () => {
   const { usage, pair } = rig();
   assert.equal(pair("read", { path: "b.ts" }).out, undefined);
   usage.tokens = 40_000;
-  assert.deepEqual(pair("read", { path: "c.ts" }).out!.content[1], { type: "text", text: block("context-soft", 1, HINT_TEXT["context-soft"](H, P)) });
+  assert.equal(pair("read", { path: "b2.ts" }).out, undefined, "below mainSoftTokens");
+  usage.tokens = MAIN_SOFT + 1;
+  assert.deepEqual(pair("read", { path: "c.ts" }).out!.content[1], { type: "text", text: block("context-soft", 1, mainSoftText(MAIN_SOFT)) });
   assert.equal(pair("read", { path: "d.ts" }).out, undefined);
 });
 
@@ -124,7 +130,7 @@ test("AC-H5: a throwing hash likewise (at the call and at the result)", (t) => {
 });
 
 test("default mode: no hint hooks unless hints are on (OQ11); off in local mode removes them", () => {
-  const names = (settings: Record<string, unknown>) => harness({ settings: settings as never }).f.hookNames();
+  const names = (settings: Record<string, unknown>) => harness({ policyApi: 3, settings: settings as never }).f.hookNames();
   const today = names({});
   // L5.T7: the write guard (worktrees on in local mode) adds one tool_call hook of its own, L6.T3 the git guard (mergeGate on)
   // another, L6.T14 the bypass watch (mergeGate on) a tool_result hook, and L7.T10 the plan guard (plans active) a tool_call
@@ -170,7 +176,7 @@ test("nested calls (ctx.executeTool, parentToolCallId): not recorded, never anno
   pair(...READ_A); // two of the main's own: no trip yet
   usage.percent = 90;
   h.f.fire("turn_end", { message: { stopReason: "toolUse" }, toolResults: [] }, ctx); // queues context-stall
-  usage.tokens = 40_000; // crosses contextSoftTokens
+  usage.tokens = MAIN_SOFT + 1; // crosses mainSoftTokens (LF19.T1: a local session's, LOC-5)
   nested("read", { path: "z.ts" });
   assert.deepEqual(hints(), []);
   const third = pair(...READ_A);
@@ -178,14 +184,14 @@ test("nested calls (ctx.executeTool, parentToolCallId): not recorded, never anno
     ["context-stall", "identical-call", "context-soft"]);
 });
 
+// LF19.T1 (local mode retired, D59; superseded by PRO-2): a local session's status starts "local-first", not "local"
 test("status (Q5): a hint adds `hint <trip>` until the next progress", () => {
-  assert.equal(statusText({ local: true, localModels: [], hint: "identical-call" }), "local · hint identical-call");
-  assert.equal(statusText({ local: false, localModels: [], hint: "churn" }), "hint churn");
-  assert.equal(statusText({ local: true, localModels: [], force: "force a/b", hint: "churn" }), "local · force a/b · hint churn");
+  assert.equal(statusText({ hint: "churn" }), "hint churn");
+  assert.equal(statusText({ force: "force a/b", hint: "churn" }), "force a/b · hint churn");
   const { files, status, pair } = rig();
   for (let i = 0; i < 3; i++) pair(...READ_A);
-  assert.deepEqual(status.at(-1), ["task-router", "local · hint identical-call"]);
+  assert.deepEqual(status.at(-1), ["task-router", "local-first · hint identical-call"]);
   files.set("/work/f.ts", "h1");
   pair("edit", { path: "f.ts", oldText: "x", newText: "y" }, { between: () => files.set("/work/f.ts", "h2") });
-  assert.deepEqual(status.at(-1), ["task-router", "local"]);
+  assert.deepEqual(status.at(-1), ["task-router", "local-first"]);
 });

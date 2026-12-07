@@ -27,30 +27,30 @@ const COMPONENTS: Record<string, unknown>[] = [
 
 test("RET-1 c: a local main gets the coordinator section, whatever its components", () => {
   for (const c of COMPONENTS) {
-    const text = fire(harness({ settings: { mode: "local", ...c } as never }));
+    const text = fire(harness({ policyApi: 3, settings: { mode: "local", ...c } as never }));
     assert.equal(text, S41, JSON.stringify(c));
     assert.ok(!text.includes(ORCHESTRATOR_RULE) && !text.includes("## Local mode") && !text.includes("plan_request"), JSON.stringify(c));
   }
-  assert.equal(fire(harness({ settings: { mode: "local" } as never })), fire(harness({ settings: { mode: "local" } as never })), "stable across sessions (cache)");
+  assert.equal(fire(harness({ policyApi: 3, settings: { mode: "local" } as never })), fire(harness({ policyApi: 3, settings: { mode: "local" } as never })), "stable across sessions (cache)");
 });
 
 // The rule is set through settings (local-first LF1.T1b: no experiments read, NR-3); a local main never gets it.
 test("RET-1 c: delegationRule on, local → the coordinator section", () => {
-  assert.equal(fire(harness({ settings: { mode: "local", delegation: { rule: "on" } } as never })), S41);
+  assert.equal(fire(harness({ policyApi: 3, settings: { mode: "local", delegation: { rule: "on" } } as never })), S41);
 });
 
 test("default-mode settings with worktrees on → the card section", () => {
-  assert.equal(fire(harness({ settings: { worktrees: { enabled: "on" } } as never })), cardSection(defaults(), false));
+  assert.equal(fire(harness({ policyApi: 3, settings: { worktrees: { enabled: "on" } } as never })), cardSection(defaults(), false));
 });
 
 test("default mode section", () => {
   const s = defaults();
   assert.equal(fire(harness()), cardSection(s, false));
-  assert.equal(fire(harness({ settings: { delegation: { ...s.delegation, rule: "on" } } })), cardSection(s, true));
+  assert.equal(fire(harness({ policyApi: 3, settings: { delegation: { ...s.delegation, rule: "on" } } })), cardSection(s, true));
 });
 
 test("child in local mode: cardSection without the rule (plan D5)", () => {
-  const h = harness({ settings: { mode: "local" } });
+  const h = harness({ policyApi: 3, settings: { mode: "local" } });
   h.a.agents.push({ name: "c1", parent: "main", sessionId: "s-c1", model: "llama/qwen3.8", thinkingLevel: "xhigh", state: "running" });
   assert.equal(fire(h, { sessionManager: { getSessionId: () => "s-c1" } }), cardSection(defaults(), false));
 });

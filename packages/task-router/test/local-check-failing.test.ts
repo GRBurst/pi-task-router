@@ -11,7 +11,7 @@ const H = defaults().hints, P = defaults().plans;
 type Out = { content: { type: string; text: string }[] } | undefined;
 
 function rig(check: string | null = "npm test -- parse", settings: Record<string, unknown> = { mode: "local" }) {
-  const h = harness({ settings: settings as never, extra: { hash: () => undefined } as never });
+  const h = harness({ policyApi: 3, settings: settings as never, extra: { hash: () => undefined } as never });
   const status: [string, string | undefined][] = [];
   const ctx = { ...MAIN, cwd: "/work", getContextUsage: () => ({ tokens: 1000, percent: 10 }), hasUI: true,
     ui: { setStatus: (k: string, v: string | undefined) => void status.push([k, v]), notify: () => undefined } };
@@ -50,7 +50,7 @@ test("AC-H1: a passing run resets the count and is progress; other commands betw
   assert.deepEqual(texts(bash(CK(1), { fail: true, text: FAIL_TEXT[1] })), [block("check-failing", 1, HINT_TEXT["check-failing"](H, P))]);
   assert.match(status.at(-1)![1]!, /hint check-failing/);
   bash(CK(2)); // passes
-  assert.equal(status.at(-1)![1], "local", "progress clears the status suffix");
+  assert.equal(status.at(-1)![1], "local-first", "progress clears the status suffix (LF19.T1: a local session's status is local-first, PRO-2)");
   assert.equal(bash(CK(3), { fail: true, text: FAIL_TEXT[0] }), undefined, "one failure after the pass");
   assert.deepEqual(hints(), [["check-failing", "hint", 1]]);
 });

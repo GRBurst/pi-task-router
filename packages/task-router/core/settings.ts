@@ -439,15 +439,23 @@ function validate(s: Settings, base: Settings, problems: string[], raw: Record<s
   } else if (isObj(ex.factors)) s.experiments.factors = validateFactors(ex.factors, problems, version);
   validatePlanning(s, base, problems, raw);
   validateProfile(s, problems, raw);
-  // RET-1 f: the local-mode rules follow the start profile (the legacy `mode: "local"` too, until LF19.T1 aliases it)
-  validateLocal(s, base, problems, s.profile === "local-first" || s.mode === "local");
+  // RET-1 f: the local-mode rules follow the start profile
+  validateLocal(s, base, problems, s.profile === "local-first");
   // `breakers.turns` follows `plans.taskTurns` (validated above) unless set
   if (!(isObj(raw.localFirst) && isObj(raw.localFirst.breakers) && "turns" in raw.localFirst.breakers)) s.localFirst.breakers.turns = s.plans.taskTurns;
 }
 
 /** PRO-1 (spec §2.1): `profile` wins over `mode` when set; an invalid value is dropped (then `mode` decides). Local-first has no gate
- *  (PRO-9 b, D81: `localFirst.experimental` only allows the API-2 preview, XR-2). */
+ *  (PRO-9 b, D81: `localFirst.experimental` only allows the API-2 preview, XR-2). RET-1 a (LF19.T1, D59): the legacy `mode` is
+ *  read as `profile` ("local" → local-first, "default" → the default) and reported deprecated; an invalid one is the enum's problem
+ *  (core/local/settings.ts). `s.mode` stays "default": no legacy local mode any more. */
+export const MODE_DEPRECATED = "mode is deprecated; use profile";
 function validateProfile(s: Settings, problems: string[], raw: Record<string, unknown>): void {
+  if (raw.mode === "local" || raw.mode === "default") {
+    problems.push(MODE_DEPRECATED);
+    s.mode = "default";
+    if (raw.mode === "local") s.profile = "local-first";
+  }
   if (!("profile" in raw)) return;
   const p = raw.profile;
   if (isObj(p)) return void problems.push("profile takes cloud-first | local-first; card-kind profiles go under profiles.<kind>");

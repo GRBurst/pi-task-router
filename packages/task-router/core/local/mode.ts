@@ -9,13 +9,12 @@ export const isLocal = (s: RouterSettings): boolean => s.mode === "local";
  *  (local-first PRO-7). */
 export const componentOn = (s: RouterSettings, c: LocalComponent, local = isLocal(s)): boolean =>
   s[c].enabled === "on" || (s[c].enabled === "auto" && local);
-/** The status line `task-router` (design §2.5, OQ12): "local", or "local (main: <model>)" when the main runs on no local member;
- *  an active force adds its description (`force`, design §3.6.3), alone in default mode (plan Q4).
- *  undefined = leave the status line alone (default mode, no force). `hint`: the trip of the last hint until the next progress
- *  (design §3.1.2 "a status entry", plan Q5). `opusLeft`: the Opus budget once it is low (design §2.5, see `opusLeft`). */
-export function statusText(x: { local: boolean; main?: string; localModels: string[]; force?: string; opusLeft?: number; hint?: string }): string | undefined {
+/** The status line `task-router` (design §2.5, OQ12): an active force's description (`force`, design §3.6.3, plan Q4).
+ *  undefined = leave the status line alone (no force, no hint). `hint`: the trip of the last hint until the next progress
+ *  (design §3.1.2 "a status entry", plan Q5). `opusLeft`: the Opus budget once it is low (design §2.5, see `opusLeft`).
+ *  RET-1 a (LF19.T1, D59): the legacy local mode's "local" part is retired; a local-first session's "local-first" comes first (shell). */
+export function statusText(x: { force?: string; opusLeft?: number; hint?: string }): string | undefined {
   const parts: string[] = [];
-  if (x.local) parts.push(x.main !== undefined && !x.localModels.includes(x.main) ? `local (main: ${x.main})` : "local");
   if (x.force) parts.push(x.force);
   if (x.opusLeft !== undefined) parts.push(`opus ${x.opusLeft} left`);
   if (x.hint) parts.push(`hint ${x.hint}`);

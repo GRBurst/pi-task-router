@@ -141,7 +141,8 @@ test("AC-M6 (review F2): the session's first bash call moves main → one gateby
 test("AC-M6 (review F2): a repository start_branch registers is known from then on; its first move is a bypass", async () => {
   const m = await rig();
   const other = tempRepo();
-  const res = await m.h.f.tools.get("start_branch")!.execute("s1", { slug: "y", goal: "add y", check: "true", repo: other.dir }, undefined, undefined, m.ctx);
+  // LF19.T1 (RET-1 a): a local session's start_branch takes an estimate (TREE-1)
+  const res = await m.h.f.tools.get("start_branch")!.execute("s1", { slug: "y", goal: "add y", check: "true", repo: other.dir, estimate: { lines: 10, kind: "code" } }, undefined, undefined, m.ctx);
   assert.equal((res as any).isError, undefined, JSON.stringify(res));
   const from = other.git(["rev-parse", "main"]);
   const to = other.git(["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "by hand"]);

@@ -13,7 +13,7 @@ import { finding, REVISE, reviewRig } from "./merge-rig.ts";
 import { tempRepo } from "./git-repo.ts";
 
 const tools = (settings: Record<string, unknown>) => {
-  const h = harness({ settings: settings as never, apiExt: true });
+  const h = harness({ policyApi: 3, settings: settings as never, apiExt: true });
   h.f.fire("session_start", {}, { cwd: "/r" });
   return h.f.tools;
 };

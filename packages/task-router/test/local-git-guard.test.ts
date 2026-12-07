@@ -12,7 +12,7 @@ const REPO = "/r/x", WT = "/r/x.worktrees/lm--x";
 function rig(settings: Record<string, unknown> = { mode: "local" }) {
   const g = fakeGit({ repos: [{ root: REPO }] });
   void g.git.worktreeAdd(REPO, WT, "lm/x", "main");
-  const h = harness({ settings: settings as never, extra: { git: g.git } as never });
+  const h = harness({ policyApi: 3, settings: settings as never, extra: { git: g.git } as never });
   const ctx = (cwd = REPO) => ({ sessionManager: { getSessionId: () => "s-main", getBranch: () => [] }, cwd });
   h.f.fire("session_start", {}, ctx());
   /** The handlers' answers to one call, awaited; the blocks only. */
@@ -90,7 +90,7 @@ type Guard = (tool: string, input: unknown) => string | undefined | Promise<stri
 async function child(settings: Record<string, unknown>, task = card()) {
   const g = fakeGit({ repos: [{ root: "/work" }] });
   void g.git.worktreeAdd("/work", "/work.worktrees/lm--x", "lm/x", "main");
-  const h = harness({ settings: settings as never, extra: { git: g.git } as never });
+  const h = harness({ policyApi: 3, settings: settings as never, extra: { git: g.git } as never });
   h.f.fire("session_start", {}, { sessionManager: { getSessionId: () => "s-main", getBranch: () => [] }, cwd: "/work" });
   provideSkills(h, ["tdd-implementation-planner"]);
   const r = accepted(await h.a.spawn({ name: "c1", task })) as { toolGuard?: Guard };

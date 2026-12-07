@@ -75,10 +75,11 @@ test("RND-5", () => {
   assert.deepEqual(Object.keys(e.experiments.factors).sort(), Object.keys(FACTORS).sort());
   assert.deepEqual(e.experiments.factors.E2, { enabled: true, levels: ["standard", "small", "large"], weights: [1, 1, 1] });
   assert.deepEqual(e.arms, { E2: old.draws[0]![0]!.slice("E2=".length) });
-  // legacy local mode draws nothing and keeps its entries (NR-7): no snapshot
-  const lm = harness({ settings: { mode: "local" } as never, apiExt: true });
+  // LF19.T1 (local mode retired, D59; superseded by RET-1 a, RND-5): `mode: "local"` starts a local-first session, which takes its
+  // snapshot as every main session does (the legacy local mode took none)
+  const lm = harness({ policyApi: 3, settings: { mode: "local" } as never, apiExt: true, extra: { argv: ["--model"] } });
   lm.f.fire("session_start", { reason: "startup" }, { sessionManager: { getSessionId: () => "s-lm", getBranch: () => [] } });
-  assert.deepEqual(lm.f.entries.filter((x) => x.type === "task-router/arms"), []);
+  assert.deepEqual(lm.f.entries.filter((x) => x.type === "task-router/arms").map((x) => (x.data as { sessionId: string }).sessionId), ["s-lm"]);
 });
 
 // LF2.T6 (spec §2.4, RND-6, S33): every line of an armed (local-first) session carries `arms`, the sorted `id=level` of its

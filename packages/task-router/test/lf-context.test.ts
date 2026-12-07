@@ -100,8 +100,9 @@ test("LOC-5 child soft: a kill forgets the child; a re-spawn of the name starts 
   assert.deepEqual(c.hints().map((t) => t.slice(0, 33)), [block("context-soft", 1, "").slice(0, 33), block("context-soft", 1, "").slice(0, 33)], "n restarts at 1");
 });
 
-// LF12.T6–T8: the main's hints. The main's soft hint is E14m's (96k) in a local-first session; the legacy local mode keeps
-// `hints.contextSoftTokens`.
+// LF12.T6–T8: the main's hints. The main's soft hint is E14m's (96k) in a local-first session; a cloud-first one keeps
+// `hints.contextSoftTokens`. LF19.T1 (local mode retired, D59; superseded by RET-1 a): `mode: "local"` is a local-first session
+// (at API 3; below it XR-2 keeps the session cloud-first, so the cases below that run it at API 2 are cloud-first ones).
 const MAIN_SOFT96 = "Context is above 96k tokens. Finish the package in hand; the router names the point to fold.";
 const MAIN_SOFT64 = "Context is above 64k tokens. Finish the package in hand; the router names the point to fold.";
 const soft = (n: number, text: string) => block("context-soft", n, text);
@@ -122,12 +123,12 @@ test("LOC-5 main soft: a local-first main's hint comes at 96k, not at hints.cont
   assert.deepEqual(s.pair("read", { path: "f.ts" }), [soft(2, MAIN_SOFT96)], "armed again after a fold (the engine counts the trip: n = 2)");
 });
 
-test("LOC-5 main soft: E14m = 64k moves the value; legacy local mode keeps hints.contextSoftTokens", async () => {
+test("LOC-5 main soft: E14m = 64k moves the value; `mode: \"local\"` is local-first's 96k, not hints.contextSoftTokens", async () => {
   const s = await rig(second("E14m"));
   s.usage.tokens = 64 * K + 1;
   assert.deepEqual(s.pair(), [soft(1, MAIN_SOFT64)]);
-  // legacy local mode: its own value and text (NR-7)
-  const h = harness({ settings: { mode: "local" } as never });
+  // LF19.T1: `mode: "local"` (at API 3) is a local-first session: E14m's default value and text, not the legacy 32000
+  const h = harness({ policyApi: 3, settings: { mode: "local" } as never, extra: { argv: ["--model"] } });
   const usage = { tokens: 1000, percent: 10 };
   const ctx = { sessionManager: { getSessionId: () => "s-legacy" }, cwd: "/work", getContextUsage: () => usage, hasUI: true, ui: { setStatus: () => {}, notify: () => {} } };
   h.f.fire("session_start", {}, ctx);
@@ -137,7 +138,9 @@ test("LOC-5 main soft: E14m = 64k moves the value; legacy local mode keeps hints
     return h.f.fire("tool_result", { toolName: "read", toolCallId: id, input: { path: id }, content: [{ type: "text", text: "ok" }], isError: false }, ctx).find((x) => x !== undefined) as
       { content: { text: string }[] } | undefined;
   };
-  assert.equal(fire("a")!.content[1]!.text, soft(1, "Context is above 32k tokens. Fold finished work or hand off with a task card."), "legacy: 32000, the legacy text");
+  assert.equal(fire("a"), undefined, "40k: past the legacy 32000, below 96k");
+  usage.tokens = 96 * K + 1;
+  assert.equal(fire("b")!.content[1]!.text, soft(1, MAIN_SOFT96));
 });
 
 // LF12.T7 (LOC-5 c, X39): the main's fold hint, a hint only (the router depends on no folding extension): never inside a package
@@ -235,7 +238,7 @@ test("LOC-5 fold: E14f = 150k moves the limit (150k = 153600 tokens)", async () 
   assert.deepEqual(s.pair("read", { path: "b.ts" }), [fold(1, "The context is above 150k tokens: fold finished work now, even inside a package.")]);
 });
 
-test("LOC-5 fold: no fold hint in the legacy local mode or a cloud-first session", async () => {
+test("LOC-5 fold: no fold hint in a cloud-first session (`mode: \"local\"` below API 3 stays one, XR-2)", async () => {
   for (const settings of [{ mode: "local" }, {}]) {
     const h = harness({ settings: settings as never });
     const usage = { tokens: 300 * K, percent: 90 };
@@ -325,7 +328,7 @@ test("LOC-5 uncached (main): a session_start (a resume) forgets the stretch: its
   assert.deepEqual(s.pair("read", { path: "c.ts" }), [block("uncached", 2, UNCACHED("95k", "64k"))]);
 });
 
-test("LOC-5 uncached (main): E14b = 32k moves the value; a cloud model, a user message and legacy local mode give none", async () => {
+test("LOC-5 uncached (main): E14b = 32k moves the value; a cloud model, a user message and a cloud-first session give none", async () => {
   const s = await rig(second("E14b"));
   ended(s, { input: 32 * K - 1 });
   assert.deepEqual(s.pair(), []);
@@ -341,14 +344,15 @@ test("LOC-5 uncached (main): E14b = 32k moves the value; a cloud model, a user m
   h.f.fire("message_end", { message: { role: "assistant", ...LOCAL, usage: { input: 90_000, cacheRead: 0, cacheWrite: 0, output: 1 } } }, ctx);
   h.f.fire("tool_call", { toolName: "read", toolCallId: "a", input: { path: "a" } }, ctx);
   const out = h.f.fire("tool_result", { toolName: "read", toolCallId: "a", input: { path: "a" }, content: [{ type: "text", text: "ok" }], isError: false }, ctx).find((x) => x !== undefined);
-  assert.equal(out, undefined, "legacy local mode: the breaker is local-first's");
+  assert.equal(out, undefined, "`mode: \"local\"` below API 3 is cloud-first (XR-2): the breaker is local-first's");
 });
 
-test("LOC-5 uncached (main): the legacy local mode, even with localFirst.experimental on, registers no message_end hook (NR-7; rv-lf12 N3)", async () => {
-  const h = harness({ apiExt: true, policyApi: 3, settings: { mode: "local", localFirst: { experimental: true } } as never });
+// LF19.T1 (local mode retired, D59; superseded by RET-1 a): `mode: "local"` starts local-first, so it gets the hook (it had none, NR-7)
+test("LOC-5 uncached (main): `mode: \"local\"` starts local-first and registers the message_end hooks, once each", async () => {
+  const h = harness({ apiExt: true, policyApi: 3, settings: { mode: "local" } as never, extra: { argv: ["--model"] } });
   const ctx = { sessionManager: { getSessionId: () => "s-legacy" }, cwd: "/work", getContextUsage: () => ({ tokens: 1000, percent: 1 }), hasUI: true, ui: { setStatus: () => {}, notify: () => {} } };
   h.f.fire("session_start", { reason: "startup" }, ctx);
-  assert.equal(h.f.hookNames().filter((n) => n === "message_end").length, 0);
+  assert.equal(h.f.hookNames().filter((n) => n === "message_end").length, 2, "one of the uncached hint, one of the local queue's main hold");
 });
 
 test("LOC-5 uncached (main): a session that starts cloud-first and switches to local-first gets the hook at the switch, once", async () => {

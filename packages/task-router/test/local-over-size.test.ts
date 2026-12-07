@@ -16,7 +16,7 @@ const lines = (n: number): Stat => [{ path: "a.ts", added: n, deleted: 0 }];
 /** The active branch is a plan task (`plan: null`: a branch without a plan; an id like `M1`: a milestone branch). */
 function rig(o: { git?: (g: Git) => Git; active?: boolean; plan?: { slug: string; id: string } | null; settings?: Record<string, unknown> } = {}) {
   const fake = fakeGit({ repos: [{ root: "/r/x" }] });
-  const h = harness({ settings: { mode: "local", ...o.settings } as never, extra: { git: o.git ? o.git(fake.git) : fake.git, hash: () => undefined } as never });
+  const h = harness({ policyApi: 3, settings: { mode: "local", ...o.settings } as never, extra: { git: o.git ? o.git(fake.git) : fake.git, hash: () => undefined } as never });
   const ctx = { ...MAIN, cwd: "/wt", getContextUsage: () => ({ tokens: 1000, percent: 10 }) };
   h.f.fire("session_start", {}, ctx);
   if (o.active !== false) h.router.branches.put({ repo: "/r/x", branch: "lm/a", worktree: "/wt", base: "B", state: "active", rejections: 0, fixerRuns: 0, goal: "g", check: "true",

@@ -59,9 +59,12 @@ test("TREE-12 local refusals: one reason per violation, nothing written", async 
   assert.deepEqual([s.ops().length, s.h.lines().filter((l) => l.event === "split").length], [1, 0]);
 });
 
-test("TREE-12 local: cloud-first takes split out of the active set; the legacy local mode has no split", async () => {
+// LF19.T1 (local mode retired, D59; superseded by RET-1 a, TREE-12): `mode: "local"` starts local-first, so it has split (the legacy
+// local mode had none)
+test("TREE-12 local: cloud-first takes split out of the active set; `mode: \"local\"` has split", async () => {
   const s = treeRig();
   await s.h.f.commands.get("profile")!.handler("cloud-first", s.ctx);
   assert.equal(s.h.f.active.has("split"), false);
-  assert.equal(treeRig({ mode: "local" }).h.f.tools.has("split"), false);
+  const m = treeRig({ mode: "local" }, undefined, { policyApi: 3 });
+  assert.ok(m.h.f.tools.has("split") && m.h.f.active.has("split"));
 });

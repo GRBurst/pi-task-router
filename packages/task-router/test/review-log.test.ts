@@ -41,10 +41,11 @@ test("a run logs one review line per attempt and the shell one ticket spawn line
   const ts = (t: number) => new Date(t).toISOString();
   assert.deepEqual(ls.find((l) => l.event === "spawn"), {
     v: 2, ts: ls[0]!.ts, event: "spawn", taskId: "ovs-merge-1", kind: "overseer", ticket: "merge", workerTier: "T2", workerEffort: "high",
-    workerMember: "opus", workerModel: OPUS, sessionId: "s-ovs-merge-1", parentSessionId: "s-main" });
+    // LF19.T1 (RET-1 a): the rig's `mode: "local"` is a local-first session, whose spawn lines carry its arms (none enabled)
+    workerMember: "opus", workerModel: OPUS, sessionId: "s-ovs-merge-1", parentSessionId: "s-main", arms: [] });
   assert.deepEqual(ls.filter((l) => l.event === "review"), [{
     v: 2, ts: ts(r.h.clock.t), event: "review", taskId: res.reviewId, role: "merge", member: "opus", model: OPUS, outcome: "revise",
-    attempt: 1, durationMs: 2000, findings: 2, blocking: 1, inconsistent: true, commit: SHA, branch: "wt/a" }]);
+    attempt: 1, durationMs: 2000, findings: 2, blocking: 1, inconsistent: true, commit: SHA, branch: "wt/a", arms: [] }]);
   assert.deepEqual(ls.map((l) => l.event), ["spawn", "review"]);
 });
 
@@ -112,7 +113,7 @@ test("AC-L2: review and ticket spawn lines from generated verdicts hold no free 
 
 test("ticket spawn: no unjudged line after the kill; a card child still gets one; routing off writes no unrouted line", async () => {
   for (const routing of [true, false]) {
-    const h = harness({ settings: { mode: "local", routing }, apiExt: true });
+    const h = harness({ policyApi: 3, settings: { mode: "local", routing }, apiExt: true });
     const s = h.router.settings;
     const ticket = h.router.tickets.issue({ role: "merge", reviewId: "rv-0000abcd", member: "opus", model: s.models.opus!.model, effort: "high",
       cwd: "/wt", tools: s.overseer.tools, childTools: [] });

@@ -84,7 +84,7 @@ export function reviewRig(o: { settings?: Record<string, unknown>; repo?: TempRe
   /** The session_start event (its `reason`). */ event?: Record<string, unknown> } = {}) {
   const r = o.repo ?? tempRepo();
   const git = createGit(gitRunner("git", r.env));
-  const h = harness({ settings: { mode: "local", ...o.settings } as never, apiExt: o.apiExt ?? true, extra: { git } });
+  const h = harness({ policyApi: 3, settings: { mode: "local", ...o.settings } as never, apiExt: o.apiExt ?? true, extra: { git, argv: ["--model"] } });
   h.f.entries.push(...(o.entries ?? []));
   h.a.agents.push(...(o.agents ?? []));
   const ctx = { ...o.ctx, cwd: r.dir, sessionManager: { getSessionId: () => "s-main", getBranch: () => h.f.entries.map((e) => ({ type: "custom", customType: e.type, data: e.data })) } };

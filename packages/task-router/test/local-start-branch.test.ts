@@ -175,19 +175,28 @@ const SCHEMA = JSON.parse(`{ "type": "object", "additionalProperties": false,
     "check": { "type": "string", "maxLength": 300 },
     "repo": { "type": "string", "description": "absolute path; default: the session cwd's repository" }
   } }`);
-function toolRig(settings: Record<string, unknown> = { mode: "local" }, entries: unknown[] = []) {
+// LF19.T1 (local mode retired, D59; superseded by RET-1 a, TREE-1): a local session's start_branch is local-first's (spec §2.3: the
+// estimate, parent and child too; every session has the work tree, LF12.T10); the plain branch's result and errors (D48) are a
+// cloud-first session's with the worktrees switched on (`WT_ON`), whose start_branch starts no node.
+const NODE_SCHEMA = { ...SCHEMA, properties: { ...SCHEMA.properties,
+  parent: { type: "string", description: "a node id: the new node branches off that node's tip; absent: off the main branch" },
+  child: { type: "string", pattern: "^[a-z0-9-]{1,40}$", description: "a slug of the parent's recorded split" },
+  estimate: { type: "object", additionalProperties: false, required: ["lines", "kind"],
+    properties: { lines: { type: "integer", minimum: 0 }, kind: { type: "string", enum: ["code", "plan", "inert"] } } } } };
+const WT_ON = { worktrees: { enabled: "on" } }, ARMS = "task-router/arms";
+function toolRig(settings: Record<string, unknown> = WT_ON, entries: unknown[] = []) {
   const r = tempRepo();
   const git = createGit(gitRunner("git", r.env));
-  const h = harness({ settings: settings as never, extra: { git } as never });
+  const h = harness({ policyApi: 3, settings: settings as never, extra: { git } as never });
   const ctx = { sessionManager: { getSessionId: () => "s-main", getBranch: () => entries }, cwd: r.dir };
   h.f.fire("session_start", {}, ctx);
   return { r, git, h, ctx };
 }
 
-test("start_branch: registered in local mode with the §3.3.2 schema; not in default mode; on or off by worktrees.enabled", () => {
-  const tool = toolRig().h.f.tools.get("start_branch");
+test("start_branch: registered in a local session with local-first's schema; not in a cloud-first one; on or off by worktrees.enabled", () => {
+  const tool = toolRig({ mode: "local" }).h.f.tools.get("start_branch");
   assert.ok(tool);
-  assert.deepEqual(tool.parameters, SCHEMA);
+  assert.deepEqual(tool.parameters, NODE_SCHEMA);
   assert.equal(toolRig({}).h.f.tools.has("start_branch"), false);
   assert.equal(toolRig({ worktrees: { enabled: "on" } }).h.f.tools.has("start_branch"), true);
   assert.equal(toolRig({ mode: "local", worktrees: { enabled: "off" } }).h.f.tools.has("start_branch"), false);
@@ -199,8 +208,8 @@ test("start_branch result (D48): the value as text and as details; no isError", 
   const res = await h.f.callTool("start_branch", X, ctx);
   const value = { branch: "lm/x", worktree: join(r.base, "repo.worktrees", "lm--x"), base: tip, check: "true" };
   assert.deepEqual(res, { content: [{ type: "text", text: JSON.stringify(value) }], details: value });
-  // Besides the merge gate's main-ref baseline (review F2): one branch entry.
-  assert.deepEqual(h.f.entries.map((e) => e.type).filter((t) => t !== "task-router/main-ref"), ["task-router/branch"]);
+  // Besides the merge gate's main-ref baseline (review F2) and the session's experiments snapshot (RND-5): one branch entry.
+  assert.deepEqual(h.f.entries.map((e) => e.type).filter((t) => t !== "task-router/main-ref" && t !== ARMS), ["task-router/branch"]);
 });
 
 test("start_branch error (D48): git's or the validator's message as text, details {status: error, reason}, isError", async () => {
@@ -208,20 +217,21 @@ test("start_branch error (D48): git's or the validator's message as text, detail
   const res = await h.f.callTool("start_branch", { slug: "X_y", goal: "g", check: "c" }, ctx);
   const reason = "slug must match ^[a-z0-9-]{1,40}$";
   assert.deepEqual(res, { content: [{ type: "text", text: reason }], details: { status: "error", reason }, isError: true });
-  assert.deepEqual(h.f.entries, []);
+  assert.deepEqual(h.f.entries.filter((e) => e.type !== ARMS), []);
 });
 
 test("the branch store is rebuilt at session_start from the session's entries", async () => {
   const a = toolRig();
   await a.h.f.callTool("start_branch", X, a.ctx);
   const saved = a.h.f.entries.map((e) => ({ type: "custom", customType: e.type, data: e.data }));
-  const b = toolRig({ mode: "local" }, saved);
+  const b = toolRig(WT_ON, saved);
   assert.deepEqual(b.h.router.branches.all().map((r) => [r.branch, r.state]), [["lm/x", "active"]]);
   assert.equal(b.h.router.branches.active()!.goal, "g");
 });
 
 test("D40: activeSet — worktrees and mergeGate by their switches; plans only with both", () => {
-  const set = (o: Record<string, unknown>) => activeSet(parseSettings(o).settings);
+  // LF19.T1 (RET-1 a): the session's profile decides "auto" (`mode: "local"` is read as local-first)
+  const set = (o: Record<string, unknown>) => { const s = parseSettings(o).settings; return activeSet(s, s.profile === "local-first"); };
   assert.deepEqual(set({ mode: "local" }), { worktrees: true, mergeGate: true, plans: true });
   assert.deepEqual(set({}), { worktrees: false, mergeGate: false, plans: false });
   assert.deepEqual(set({ mode: "local", worktrees: { enabled: "off" } }), { worktrees: false, mergeGate: true, plans: false });

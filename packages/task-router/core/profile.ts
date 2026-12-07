@@ -40,25 +40,25 @@ export function skillBlocks(names: string[], port: SkillPort): Result<string> {
 export const PROFILE_TYPE = "task-router/profile";
 export type ProfileBy = "settings" | "command";
 export type ProfileEntry = { v: 1; profile: RoutingProfile; by: ProfileBy; at: string };
-/** The session's profile: a routing profile, or the legacy local mode (`mode: "local"` without `profile`, until RET-1). */
-export type SessionProfile = RoutingProfile | "local-mode";
+/** The session's profile (RET-1 a, LF19.T1: the legacy local mode is retired; `mode: "local"` is read as local-first). */
+export type SessionProfile = RoutingProfile;
 
-const fromSettings = (s: RouterSettings): SessionProfile => s.profile ?? (s.mode === "local" ? "local-mode" : "cloud-first");
+const fromSettings = (s: RouterSettings): SessionProfile => s.profile ?? "cloud-first";
 const isEntry = (e: unknown): e is { data: ProfileEntry } => {
   const x = e as { customType?: unknown; data?: { profile?: unknown } } | null;
   return x?.customType === PROFILE_TYPE && (x.data?.profile === "cloud-first" || x.data?.profile === "local-first");
 };
 
 /** S34: `restore` takes the branch's last `task-router/profile` entry (a malformed one counts as absent), none → the settings;
- *  `set` switches and appends the entry. The legacy local mode has no switch (D59): `restore` ignores its entries there. No gate of its
- *  own (PRO-9 b, D81, LF12.T10); `api3` (XR-2, LF7.T2) decides last: it may turn the restored profile into another, written nowhere. */
+ *  `set` switches and appends the entry. No gate of its own (PRO-9 b, D81, LF12.T10); `api3` (XR-2, LF7.T2) decides last: it may
+ *  turn the restored profile into another, written nowhere. */
 export function createRoutingProfile(settings: RouterSettings, append: (type: string, data: unknown) => void, now = () => new Date()) {
   let cur: SessionProfile = fromSettings(settings);
   return {
     current: (): SessionProfile => cur,
     /** true iff an entry decided. */
     restore(branch: readonly unknown[], api3?: (p: SessionProfile) => SessionProfile): boolean {
-      const base = fromSettings(settings), last = base === "local-mode" ? undefined : branch.filter(isEntry).at(-1);
+      const base = fromSettings(settings), last = branch.filter(isEntry).at(-1);
       cur = last?.data.profile ?? base;
       if (api3) cur = api3(cur);
       return last !== undefined;
@@ -71,15 +71,13 @@ export function createRoutingProfile(settings: RouterSettings, append: (type: st
 }
 
 export const PROFILE_USAGE = "usage: /profile [cloud-first | local-first]";
-export const LOCAL_MODE_REFUSAL = 'task-router: /profile is not available in local mode (mode: "local") before its retirement';
-/** S34's `/profile` (PRO-2): none or the current profile → shows it; in the legacy local mode anything else → the refusal; a
+/** S34's `/profile` (PRO-2): none or the current profile → shows it; a
  *  routing profile → the switch (`gate` may refuse local-first, XR-2), then `switched` writes its line and redraws the status line; anything else → the usage. */
 export const profileCommand = (store: ReturnType<typeof createRoutingProfile>,
   d: { gate(): string | undefined; switched(from: SessionProfile, to: RoutingProfile, ctx: any): void }) => (args: string, ctx: any): void => {
   const say = (t: string, level: "info" | "warning"): void => { ctx?.ui?.notify?.(t, level); };
   const to = String(args ?? "").trim(), from = store.current();
   if (to === "" || to === from) return say(`task-router profile: ${from}`, "info");
-  if (from === "local-mode") return say(LOCAL_MODE_REFUSAL, "warning"); // D59: the legacy local mode keeps its install-time set
   if (to !== "cloud-first" && to !== "local-first") return say(PROFILE_USAGE, "warning");
   const refused = to === "local-first" ? d.gate() : undefined;
   if (refused !== undefined) return say(refused, "warning");
