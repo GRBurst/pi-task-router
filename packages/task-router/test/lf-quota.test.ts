@@ -3,12 +3,15 @@
 // headers give none. LF9.T6 (spec Q-4 a; plan S43): the fallback rule without quota-wait, pure.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseQuota } from "../core/quota.ts";
+import { parseQuota as parseAt } from "../core/quota.ts";
 import { createQuotaRule } from "../core/strategy/quota-rule.ts";
 import type { ContactAsk, ContactKind, QuotaDecision, QuotaView, QuotaWindow, RiskClass, Strategy } from "../core/strategy/types.ts";
 import { localFirst } from "../core/strategy/local-first.ts";
 import { defaults } from "../core/settings.ts";
 import { seeded } from "./rand.ts";
+
+/** `now` is a required argument of the parser (r081 N1); the tests that do not date a `retry-after` read at one fixed instant. */
+const parseQuota = (provider: string, headers: Record<string, string>, now = Date.parse("2026-11-26T22:00:00.000Z")) => parseAt(provider, headers, now);
 
 /** A rejecting 429 as pi's `after_provider_response` hands it over (lowercase keys; quota-wait design §3 F2): resets in Unix
  *  seconds, utilization a fraction, with the headers the reader ignores. */
@@ -299,9 +302,13 @@ test("Q-1 r081 a rejection claiming a window without its reading derives it at 1
   // another window's reading stays, in its place
   assert.deepEqual(at(rej("five_hour", { [`${P}7d-utilization`]: "0.3", [`${P}7d-reset`]: "1796068800", "retry-after": "3600" })),
     [{ window: "7d", utilization: 0.3, resetAt: "2026-11-30T20:00:00.000Z" }, { window: "5h", utilization: 1, resetAt: AT }]);
+  // unlike quota-wait's adapter, a claimed window is derived although another window is exhausted (r081 L3 a)
+  assert.deepEqual(at(rej("five_hour", { [`${P}7d-utilization`]: "1", [`${P}7d-reset`]: "1796068800", [`${P}reset`]: "1795734000" })),
+    [{ window: "7d", utilization: 1, resetAt: "2026-11-30T20:00:00.000Z" }, { window: "5h", utilization: 1, resetAt: AT }]);
   // no claim, an unknown claim, no reset and no usable retry-after, a response that is no rejection, another provider: none
   for (const h of [rej(undefined, { "retry-after": "3600" }), rej(undefined), rej("overage", { "retry-after": "3600" }), rej("five_hour"), rej("five_hour", { "retry-after": "soon" }),
-    rej("five_hour", { "retry-after": "-5" }), rej("five_hour", { "retry-after": "3600", [`${P}status`]: "allowed" }), { "retry-after": "30" }]) {
+    rej("five_hour", { "retry-after": "-5" }), rej("five_hour", { "retry-after": "0" }), rej("seven_day_opus", { "retry-after": "0" }),
+    rej("five_hour", { "retry-after": "Thu, 26 Nov 2026 22:00:00 GMT" }), rej("five_hour", { "retry-after": "3600", [`${P}status`]: "allowed" }), { "retry-after": "30" }]) {
     assert.deepEqual(at(h), [], JSON.stringify(h));
   }
   assert.deepEqual(parseQuota("openai", rej("five_hour", { "retry-after": "3600" }), NOW), []);

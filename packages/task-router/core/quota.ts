@@ -1,9 +1,11 @@
 // Quota readings (local-first spec Q-1 a; design §5.6; plan S43, D73): the router reads the provider's rate-limit headers itself.
 // Anthropic's unified headers `anthropic-ratelimit-unified-{5h,7d}-{utilization,reset}` (utilization a fraction, reset in Unix
 // seconds; quota-wait design §3 F2) give one reading per window; every other provider is unknown (no reading). A window needs
-// both values as plain non-negative decimals; a malformed or missing one drops that window only. A window's status `rejected`
+// both values as plain non-negative decimals; a malformed or missing one drops that window only (unless a claim derives it). A window's status `rejected`
 // (quota-wait's primary exhaustion signal, its design §5.4) reads as utilization at least 1, with or without the utilization
-// header (a rounded 0.99 is exhausted too; review rv-lfb3 M3); its reset is still needed. The parser is pure; the state (LF9.T3,
+// header (a rounded 0.99 is exhausted too; review rv-lfb3 M3); its reset is still needed. A rejection that names its window by the
+// `representative-claim` but shows no reading of it is read as exhausted (r081, `parseQuota`). The parser is pure (the clock only dates
+// a `retry-after`, and is an argument); the state (LF9.T3,
 // Q-1 b) keeps the readings of the main's `after_provider_response` and the children's `afterResponse` behind its ports (the
 // clock, the log): no I/O.
 import type { QuotaInput } from "./outcome.ts";
@@ -36,15 +38,18 @@ const rejectionReset = (h: ReadonlyMap<string, string>, now: number): string | u
   const unified = decimal(h.get(`${PREFIX}reset`));
   if (unified !== undefined) return iso(unified * 1000);
   const after = h.get("retry-after")?.trim(), secs = decimal(after);
-  return secs !== undefined ? iso(now + secs * 1000) : after !== undefined && /^[A-Za-z]{3},/.test(after) && Date.parse(after) > now ? iso(Date.parse(after)) : undefined;
+  return secs !== undefined ? (secs > 0 ? iso(now + secs * 1000) : undefined) : after !== undefined && /^[A-Za-z]{3},/.test(after) && Date.parse(after) > now ? iso(Date.parse(after)) : undefined;
 };
 
 /** The provider's readings from one response's headers (names compared case-insensitively): the unified windows, then (D127, r081)
  *  what a rejection's `representative-claim` names but no window shows exhausted: `five_hour` / `seven_day` read that unified window at 1
  *  (its own reset when it has one, else `rejectionReset`), `seven_day_<family>` one scoped reading (its reset: `rejectionReset`). A
- *  `retry-after` with no claim (a per-minute limit, an overload) is transient and derives none. `now` (ms) only dates a `retry-after`. */
-
-export function parseQuota(provider: string, headers: Readonly<Record<string, string>>, now: number = Date.now()): QuotaReading[] {
+ *  `retry-after` with no claim (a per-minute limit, an overload) is transient and derives none, and so does one that is not in the future
+ *  (`0`, a past date: it would be a reading never live, and still write a threshold line). `now` (ms) only dates a `retry-after`.
+ *  Two differences from quota-wait's adapter (its `core/adapters/anthropic.ts`), on purpose: (a) the adapter derives a claimed window
+ *  only when no window is exhausted, the router checks the claimed window alone (7d at 1 with a `five_hour` claim and no 5h reading
+ *  gives a 5h reading too, and its threshold line); (b) the router also reads an HTTP-date `retry-after`. */
+export function parseQuota(provider: string, headers: Readonly<Record<string, string>>, now: number): QuotaReading[] {
   if (provider !== "anthropic") return [];
   const h = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
   const unified = WINDOWS.flatMap((window): QuotaReading[] => {

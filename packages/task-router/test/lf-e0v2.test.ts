@@ -768,7 +768,6 @@ test("MEAS-9 child spawns: a spawn made by a child is a chain root of its own, a
   for (const [i, { line: l0 }] of zero.entries()) {
     const l1 = one[i]!.line, tag = `g${i}`;
     assert.ok(l0 && l1, `${tag}: both logged`);
-
     assert.deepEqual(pick(l1), pick(l0), `${tag}: the counterfactual`);
     assert.equal(levelOf(l0), undefined, `${tag}: no arm at s = 0`);
     if (l0.triggered === true) { assert.equal(levelOf(l1), "cloud-only", `${tag}: the triggered spawn's arm`); triggered++; continue; }
