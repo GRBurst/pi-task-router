@@ -63,6 +63,8 @@ export type NodeDeps = { tree: TreeStore; localFirst(): boolean; caps(node?: str
   /** LF18.T4 (E16): the arms of one request (the factors whose unit is a request), for `root` = the request's root node id; the shell
    *  prefixes the session's id. Required, like `reviewArms`; a rig without a request factor passes `() => ({})`. */
   requestArms(root: string): Arms;
+  /** rv-lf18 m5 (RND-5): E17's shadow share as the session's snapshot froze it; absent or undefined: the live `localFirst.e17ShadowShare`. */
+  shadowShare?(): number | undefined;
   /** MQ-1 (LF11.T5): the merge queue a local-first node's `request_merge` holds its target's lock in (the shell's, restored at
    *  session_start). Required, like `reviewArms`: a composition that forgot it would merge siblings without the lock. */
   mqueue: Pick<MergeQueue, "acquire" | "snapshot">;

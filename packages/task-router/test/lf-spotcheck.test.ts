@@ -31,9 +31,9 @@ test("sample", () => {
 
 /** A local-first session that samples every spot unit (`spotCheckShare` 1 unless given); the actor answers each overseer with
  *  APPROVE, a spot-check with the next of `spots` (default APPROVE). `settled(n)`: waits until `n` spot review lines are written. */
-function spotRig(share = 1, more: Record<string, unknown> = {}) {
+function spotRig(share = 1, more: Record<string, unknown> = {}, stored?: Parameters<typeof treeRig>[1]) {
   const raw = { ...LF, localFirst: { experimental: true, spotCheckShare: share }, mergeGate: { extraChecks: ["true"] }, ...more };
-  const s = treeRig(raw, undefined, { apiExt: true, ...(more.experiments !== undefined && { extra: { settings: parseSettings(raw, "9.9.9").settings } }) });
+  const s = treeRig(raw, stored, { apiExt: true, ...(more.experiments !== undefined && { extra: { settings: parseSettings(raw, "9.9.9").settings } }) });
   provideSkills(s.h, ["tdd-implementation-planner", "code-reviewer"]);
   const spots: Verdict[] = [];
   let answered = 0;
@@ -171,6 +171,23 @@ test("REV-11 end to end: a small review with E17 is shadowed (e17ShadowShare 1),
   assert.equal(h.status, "merged");
   await new Promise((r) => setTimeout(r, 80));
   assert.equal(x.spotLines().length, 1, "the standard-tier review is no E17 shadow");
+});
+
+// rv-lf18 m5 (RND-5): the shadow share is frozen with E17 in the session's snapshot: the resumed session whose settings now say 0 (E17 off in
+// the settings, an invalid share) still draws qwen from its snapshot and shadows at the share it began with (1 here).
+test("REV-11 a resumed session shadows at its snapshot's share, not at the share the settings now say (m5)", async () => {
+  const on = { cloudOnlyShare: 0, factors: { E17: { enabled: true, weights: [0, 1] } } };
+  const first = spotRig(0, { localFirst: { experimental: true, spotCheckShare: 0, e17ShadowShare: 1 }, experiments: on });
+  const entries = first.s.h.f.entries.filter((e) => e.type === "task-router/arms");
+  assert.equal(entries.length, 1);
+  const x = spotRig(0, { localFirst: { experimental: true, spotCheckShare: 0, e17ShadowShare: 0 }, experiments: on }, () => entries);
+  assert.equal(x.s.h.router.settings.experiments.factors.E17!.enabled, false, "the settings turned E17 off: the share is invalid");
+  const g = await x.node("feat", { "src/feat.ts": code(40) });
+  assert.equal(g.status, "merged");
+  await x.settled(1);
+  const gate = x.lines("review").find((l) => l.role === "merge")!, shadow = x.spotLines()[0]!;
+  assert.deepEqual([gate.reviewer, gate.arms], ["qwen", ["E17=qwen"]], "the snapshot still draws qwen");
+  assert.deepEqual([shadow.sample, shadow.of, shadow.arms], ["shadow", g.reviewId, ["E17=qwen"]]);
 });
 
 // rv-lf18 M2 (REV-11): a failed advisory review (qwen's invalid verdicts, twice) lets the merge go and is shadowed like the one that

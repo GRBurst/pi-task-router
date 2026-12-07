@@ -435,7 +435,7 @@ export function install(pi: PiLike, deps: Deps) {
     const start = p === "local-first" && sid && e?.reason !== "reload" && !userChoseModel(deps.argv ?? process.argv, branch) ? startModel(ctx, settings) : undefined;
     if (start && "notice" in start) ctx?.ui?.notify?.(start.notice, "warning");
     // The experiments snapshot (RND-5), read by every draw of the session: a main session with an id only.
-    arms.start(sid, branch, settings.experiments, routerVersion);
+    arms.start(sid, branch, settings.experiments, routerVersion, settings.localFirst.e17ShadowShare);
     const x = arms.snapshot() ?? { ...settings.experiments, cloudOnlyShare: 0 }; // no snapshot: no E0
     const eligible = settings.routing && active && enabled(settings.models).some((m) => m.route !== "local");
     // E0 v2 (D99, D108): a snapshot taken before 0.5.0 keeps E0 v1 (drawn here, per session); from 0.5.0 E0b draws per triggered task
@@ -561,6 +561,8 @@ export function install(pi: PiLike, deps: Deps) {
       ladderArms: (unit) => armsToMap(arms.armsFor("ladder", `${sessionId ?? ""}:${unit}`)),
       // LF18.T4: E16's unit is the request: the session's id and the request's root node
       requestArms: (root) => armsToMap(arms.armsFor("request", `${sessionId ?? ""}:${root}`)),
+      // rv-lf18 m5: E17's shadow share is frozen with E17 in the snapshot
+      shadowShare: arms.e17ShadowShare,
       // LF12.T1 (LOC-2): E12, E13 are drawn per package child, from the session's snapshot, at its node's start
       childArms } });
   // PRO-7 (S34a): a local session registers the local tools and hooks it lacks (a cloud-first default: at its first switch to

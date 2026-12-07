@@ -2482,6 +2482,12 @@ gains E0b, `EVENTS_V2` `refuse`, `ENUMS_V2` `refuse.reason`), the commit message
   `local`: a setup without it would run E17 cloud against cloud (every qwen review falls back, REV-6) and call it an experiment; one problem per cause
   (`experiments.factors.E17 needs localFirst.reviewers.local to name an enabled local member`), E17 off once. Test `lf-arms-shell` "stage 5: E17 enabled without a
   live local reviewer member …" (a blank member, a cloud member, an unknown one, both causes). Red seen: no problem.
+  Review rv-lf18 m5 (RND-5): the shadow share is read from the session's snapshot with E17, not live: `task-router/arms` gets an optional `e17ShadowShare`
+  (`createArmStore.start(…, e17ShadowShare)`, written once; `e17ShadowShare()`; an entry without it, or a malformed one, has none and the live setting is read),
+  `NodeDeps.shadowShare?` (the shell: `arms.e17ShadowShare`) feeds `install.ts`'s `shares`. A resumed session whose settings now say 0 (E17 off in the settings,
+  the share invalid) keeps drawing qwen from its snapshot and shadows at the share it began with. Tests `lf-arms-shell` "RND-5: the shadow share is in the session's
+  snapshot with E17 (m5)" (and the entry's keys in "RND-5"), `lf-spotcheck` "REV-11 a resumed session shadows at its snapshot's share …". Red seen: `e17ShadowShare` not a
+  function; no shadow after the resume.
   decisions (lf18 T8): E16's lines: the request-unit arm is on the root's plan-author `review` lines (T4); the `node`/`split`/`contact` lines of the
   request's nodes carry it through LF17's `unitLines` (D131; `armsFor("request", …)` lists every request-unit factor), so the merge of lf17 and lf18 gives
   them E16 without more code. A stage-5 test that listed exact arms of a node-bound line would break on that merge: these assert containment.

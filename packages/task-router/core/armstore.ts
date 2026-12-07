@@ -9,8 +9,9 @@ import type { ExperimentsSettings } from "./types.ts";
 
 export const ARMS_TYPE = "task-router/arms";
 /** The entry's payload: the snapshot, the router that took it and the session's own draws (`{[factorId]: level}`, E0 aside:
- *  the shell draws E0 only in an eligible session, D93, and its arm is the session line's). */
-export type ArmsEntry = { v: 1; sessionId: string; experiments: ExperimentsSnapshot; routerVersion: string; arms: Record<string, string> };
+ *  the shell draws E0 only in an eligible session, D93, and its arm is the session line's). `e17ShadowShare` (rv-lf18 m5, RND-5): the
+ *  shadow share E17's measurement stands on, `localFirst.e17ShadowShare` as the session began; absent in an entry taken without it. */
+export type ArmsEntry = { v: 1; sessionId: string; experiments: ExperimentsSnapshot; routerVersion: string; arms: Record<string, string>; e17ShadowShare?: number };
 
 const isObj = (v: unknown): v is Record<string, any> => v !== null && typeof v === "object" && !Array.isArray(v);
 const isWeights = (v: unknown, n: number): v is number[] =>
@@ -29,13 +30,14 @@ const ownEntry = (branch: readonly unknown[], sessionId: string): ArmsEntry | un
 
 /** `inert` (D133): a factor whose mechanism cannot run in this session is neither drawn nor listed for any unit (RND-1: no draw, no arm). */
 export function createArmStore(append: (type: string, data: unknown) => void, factors: Registry = FACTORS, inert?: (id: FactorId) => boolean) {
-  let snap: ExperimentsSnapshot | undefined, ver: string | undefined;
+  let snap: ExperimentsSnapshot | undefined, ver: string | undefined, shadow: number | undefined;
   return {
     /** At every session_start: restore the session's snapshot, or take it from the settings and the registry (once).
      *  No session id (a child, or none: D93) → no snapshot, nothing drawn. */
-    start(sessionId: string | undefined, branch: readonly unknown[], settings: ExperimentsSettings, routerVersion: string): void {
+    start(sessionId: string | undefined, branch: readonly unknown[], settings: ExperimentsSettings, routerVersion: string, e17ShadowShare?: number): void {
       const mine = sessionId ? ownEntry(branch, sessionId) : undefined;
       snap = mine?.experiments;
+      shadow = Number.isFinite(mine?.e17ShadowShare) ? mine!.e17ShadowShare : undefined;
       ver = mine ? (typeof mine.routerVersion === "string" ? mine.routerVersion : "") : undefined;
       if (snap || !sessionId) return;
       const ids = Object.keys(factors) as FactorId[];
@@ -47,10 +49,14 @@ export function createArmStore(append: (type: string, data: unknown) => void, fa
       })) };
       snap = x;
       ver = routerVersion;
+      shadow = e17ShadowShare;
       // the session's factor draws; E0's is the session line's (drawn only in an eligible session, D93)
       const own = ids.filter((id) => id !== "E0" && factors[id].unit === "session" && x.factors[id]!.enabled).map((id) => [id, assign(x, id, sessionId, factors)]);
-      append(ARMS_TYPE, { v: 1, sessionId, experiments: x, routerVersion, arms: Object.fromEntries(own) } satisfies ArmsEntry);
+      append(ARMS_TYPE, { v: 1, sessionId, experiments: x, routerVersion, arms: Object.fromEntries(own),
+        ...(e17ShadowShare !== undefined && { e17ShadowShare }) } satisfies ArmsEntry);
     },
+    /** The shadow share the session's snapshot froze (rv-lf18 m5); undefined without a snapshot or when its entry has none. */
+    e17ShadowShare: (): number | undefined => (snap ? shadow : undefined),
     /** The session's snapshot; undefined before its session_start. */
     snapshot: (): ExperimentsSnapshot | undefined => snap,
     /** The router version that took the session's snapshot (E0 v2, D108: it decides E0's design); "" when the entry has none; undefined

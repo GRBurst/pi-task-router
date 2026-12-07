@@ -70,7 +70,8 @@ test("RND-5", () => {
   assert.deepEqual(after.written, []);
   // the entry (spec §2.2): v 1, the session, the effective settings of every factor, the router version, the session's draws
   const e = old.written[0]!.data as Record<string, any>;
-  assert.deepEqual(Object.keys(e).sort(), ["arms", "experiments", "routerVersion", "sessionId", "v"]);
+  assert.deepEqual(Object.keys(e).sort(), ["arms", "e17ShadowShare", "experiments", "routerVersion", "sessionId", "v"]);
+  assert.equal(e.e17ShadowShare, 0.5, "rv-lf18 m5: the shadow share E17's measurement stands on, as the session began");
   assert.deepEqual([e.v, e.sessionId, typeof e.routerVersion, e.experiments.seed, e.experiments.cloudOnlyShare], [1, "s-code", "string", "task-router", 0.1]);
   assert.deepEqual(Object.keys(e.experiments.factors).sort(), Object.keys(FACTORS).sort());
   assert.deepEqual(e.experiments.factors.E2, { enabled: true, levels: ["standard", "small", "large"], weights: [1, 1, 1] });
@@ -663,6 +664,35 @@ test("stage 5: E17 enabled without a live local reviewer member is a settings pr
   // the default member (qwen-local, a local route), or E17 off: no problem
   assert.deepEqual(parseSettings({ ...LF, experiments: { factors: on } }, LATER).problems, []);
   assert.deepEqual(parseSettings({ ...LF, models: { "qwen-local": { model: "" } }, experiments: { factors: { E17: { enabled: false } } } }, LATER).problems, []);
+});
+
+// rv-lf18 m5 (RND-5): E17 is frozen in the session's snapshot, so is the shadow share its measurement stands on: a resumed session whose
+// settings changed the share (to 0, or out of range) keeps the share it began with, not an unmeasured E17.
+test("RND-5: the shadow share is in the session's snapshot with E17 (m5)", () => {
+  const e: { type: string; data: any }[] = [];
+  const first = createArmStore((type, data) => e.push({ type, data }));
+  const settings = parseSettings({ ...LF, experiments: { factors: { E17: SECOND(2) } } }, LATER).settings;
+  first.start("s-main", [], settings.experiments, LATER, 0.7);
+  assert.equal(first.e17ShadowShare(), 0.7);
+  assert.equal(e.length, 1);
+  assert.equal(e[0]!.data.e17ShadowShare, 0.7);
+  // a resume after the share was edited: the entry is written once, the snapshot's share stands
+  const branch = e.map((x) => ({ type: "custom", customType: x.type, data: x.data }));
+  for (const live of [0, 1.5, 0.2, undefined]) {
+    const again = createArmStore(() => { throw new Error("the snapshot is written once"); });
+    again.start("s-main", branch, settings.experiments, LATER, live);
+    assert.equal(again.e17ShadowShare(), 0.7, String(live));
+  }
+  // an entry without it (a snapshot taken before the field), or no snapshot at all: none (the caller reads the live setting)
+  const { e17ShadowShare: _, ...old } = e[0]!.data;
+  const legacy = createArmStore(() => undefined);
+  legacy.start("s-main", [{ type: "custom", customType: e[0]!.type, data: old }], settings.experiments, LATER, 0.4);
+  assert.equal(legacy.e17ShadowShare(), undefined);
+  assert.equal(createArmStore(() => undefined).e17ShadowShare(), undefined);
+  // a malformed share in an entry is no share
+  const bad = createArmStore(() => undefined);
+  bad.start("s-main", [{ type: "custom", customType: e[0]!.type, data: { ...old, e17ShadowShare: "all" } }], settings.experiments, LATER, 0.4);
+  assert.equal(bad.e17ShadowShare(), undefined);
 });
 
 test("stage 5: without the settings no stage-5 factor is drawn: no arm on any line, the defaults", async () => {

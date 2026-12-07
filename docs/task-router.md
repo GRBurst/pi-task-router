@@ -1301,7 +1301,7 @@ session branch; never in the model's context):
 | `task-router/approval` | `{repo, branch, commit, tree, reviewId, reviewer?, binding?}` (`reviewer`, `binding`: the local-first choice that approved) |
 | `task-router/main-ref` | `{repo, branch, sha}`, the last main tip the router knows |
 | `task-router/plan` | `{slug, repo, file, skeletonHash, approvedBy, triggers: [{id, kind, task?, open, rejected?}]}` |
-| `task-router/arms` | `{v: 1, sessionId, experiments: {seed, cloudOnlyShare, factors: {<id>: {enabled, levels, weights}}}, routerVersion, arms: {<id>: level}}`, once per main session, in either profile (Experiments, below); `arms` holds the session's draws of its enabled factors, E0 and E0b aside (E0's is on the `session` line, E0b's on `spawn` and `refuse` lines) |
+| `task-router/arms` | `{v: 1, sessionId, experiments: {seed, cloudOnlyShare, factors: {<id>: {enabled, levels, weights}}}, routerVersion, arms: {<id>: level}, e17ShadowShare}`, once per main session, in either profile (Experiments, below); `arms` holds the session's draws of its enabled factors, E0 and E0b aside (E0's is on the `session` line, E0b's on `spawn` and `refuse` lines) |
 | `task-router/chain` | `{v: 1, taskId, root, e0b?}`, one per routed spawn of an E0 v2 session (from 0.5.0): the task's chain root and the chain's E0b level once applied ("The snapshot", E0 below) |
 
 A steer review's result reaches the main session as a displayed message of
@@ -1389,7 +1389,8 @@ stores the effective experiments settings in the session entry
 `task-router/arms`: the seed, `cloudOnlyShare`, and for every factor of the
 registry its effective `enabled`, its `levels` (the level order the session
 took, the first its default) and its `weights` (code defaults included),
-with the router's version and the session's own draws. Every later draw of
+with the router's version, the session's own draws and E17's shadow share (`localFirst.e17ShadowShare`, frozen with E17: a resumed session shadows at
+the share it began with). Every later draw of
 the session reads it, so a resume, a reload, a settings edit or an upgrade
 that changes a default, or moves a factor's first level, never changes an arm
 of a running session: the weights are positional, so a draw needs the levels

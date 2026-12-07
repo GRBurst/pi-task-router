@@ -181,7 +181,7 @@ export function installLocal(pi: Pi, d: LocalDeps) {
     log: { hint: (taskId, trip, stage, n) => d.log.hint(taskId, trip, stage, n, d.sessionId()) }, enter: (x) => ladder.enter(x), waiting: d.waiting });
   // CON-8 (LF8.T16): spot-checks run in the background, after a merge or an ungated child's end (`spotting`: those in flight)
   const spotting = new Set<Promise<unknown>>();
-  const spotPorts = nodes && contacts && { overseer, contacts, shares: () => d.settings.localFirst, now: d.now };
+  const spotPorts = nodes && contacts && { overseer, contacts, shares: () => ({ ...d.settings.localFirst, e17ShadowShare: nodes.shadowShare?.() ?? d.settings.localFirst.e17ShadowShare }), now: d.now };
   const spot = spotPorts && ((u: SpotUnit): void => {
     const run = spotCheck(spotPorts, u).catch(() => undefined);
     spotting.add(run);
