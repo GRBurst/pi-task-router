@@ -357,7 +357,8 @@ test("E11 m6: the entry's E11 and the node's request arms (E6 flat) both reach t
   const x = driver({ unitArms: () => ({ E6: "flat" }), unit: () => ({ E11: "steer" }) });
   for (let i = 0; i < 3; i++) await x.d.enter({ node: "auth.form", reason: "check", failure: `f${i}` });
   assert.deepEqual(x.ops().map(([, s]) => s), ["retry-xhigh", "steer", "stop"], "flat: no split at depth 1; steer: the entry's variant");
-  assert.deepEqual(x.lines.map((l) => l.arms), [["E11=steer"], ["E11=steer"], ["E11=steer"]]);
+  // rv-lf18m minor 3: the entry's lines carry the node's request arm with the entry's
+  assert.deepEqual(x.lines.map((l) => l.arms), [["E11=steer", "E6=flat"], ["E11=steer", "E6=flat"], ["E11=steer", "E6=flat"]]);
 });
 
 /** A local-first session with E11 enabled (weights over corrective-handoff, corrective, steer) whose steer tickets are answered. */
@@ -413,6 +414,25 @@ test("E11 m6: a steer's contact and the entry's ladder lines carry the node's un
   const ALL = ["E10=1", "E11=steer", "E16=local"];
   assert.deepEqual(s.contacts().map((l) => [l.kind, l.arms]), [["corrective", ALL]]);
   assert.deepEqual(s.ladder().map((l) => [l.step, l.arms]), [["split", ALL], ["steer", ALL]]);
+  // rv-lf18m minor 3 (D131: "a line about a node carries the arms of its request and of its own units"): the steer ticket's review line too,
+  // so a failed ticket (no `reviewId` on its contact, no `branch` on its review line) is still attributable to E10 and E16
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "review" && l.role === "steer").map((l) => l.arms), [ALL]);
+});
+
+test("E11 m6: the corrective ticket's review line carries the node's unit arms with the entry's E11 (rv-lf18m minor 3)", async () => {
+  const s = await e11Rig([0, 1, 0], { E10: [0, 1], E16: [1, 0] });
+  let answered = 0;
+  s.h.hooks.onSleep = () => {
+    const ovs = s.h.a.apiSpawns.filter((x) => x.args.name.startsWith("ovs-corrective-"));
+    if (ovs.length <= answered) return;
+    const sp = ovs[answered++]!, submit = (sp.policy as { childTools?: { execute(v: unknown): unknown }[] } | undefined)?.childTools?.[0];
+    void submit?.execute({ rootCause: "the fixture is missing", card: { ...ONE.children[0]!, goal: "build the login form with a fixture" } });
+  };
+  assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f1" })).step, "split");
+  assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f2" })).step, "corrective");
+  const ALL = ["E10=1", "E11=corrective", "E16=local"];
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "review" && l.role === "corrective").map((l) => l.arms), [ALL]);
+  assert.deepEqual(s.contacts().map((l) => [l.kind, l.arms]), [["corrective", ALL]]);
 });
 
 test("E11: corrective in the shell: the node stops after the corrective, no hand-off", async () => {
@@ -446,4 +466,8 @@ test("E11: the corrective-handoff variant: the corrective ticket's review line c
   assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f1" })).step, "split");
   assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f2" })).step, "corrective");
   assert.deepEqual(s.h.lines().filter((l) => l.event === "review" && l.role === "corrective").map((l) => l.arms), [["E11=corrective-handoff"]]);
+  // rv-lf18m nit 5: the hand-off's contact carries the entry's arm too (the step after the corrective in this variant)
+  const h = await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f3" });
+  assert.equal(h.step, "handoff", h.detail);
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "contact").map((l) => [l.kind, l.arms]), [["corrective", ["E11=corrective-handoff"]], ["handoff", ["E11=corrective-handoff"]]]);
 });

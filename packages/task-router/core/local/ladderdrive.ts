@@ -45,8 +45,10 @@ export function createLadderDrive(d: LadderDriveDeps): LadderDrive {
   const once = async (e: LadderEntry): Promise<LadderTaken> => {
     const failures = [...(seen.get(e.node) ?? []), e.failure].slice(-KEPT_FAILURES);
     seen.set(e.node, failures);
-    // LF18.T1: E11's unit is this entry: the node and the steps it had taken when the entry came
-    const first = nodeOf(d.tree.tree(), e.node), unit = first ? d.ladderArms(`${e.node}:${first.ladder.length}`) : {}, lines = armsToLines(unit);
+    // LF18.T1: E11's unit is this entry: the node and the steps it had taken when the entry came. rv-lf18m minor 3 (D131): every line of the
+    // entry (its ticket's review line and its contact too, not only the ladder line) carries the node's own unit arms (E6–E10, E16) with it:
+    // the review line has no `branch` to join by, and a failed ticket has no contact `reviewId`
+    const first = nodeOf(d.tree.tree(), e.node), unit = first ? d.ladderArms(`${e.node}:${first.ladder.length}`) : {}, lines = armsToLines({ ...d.arms(e.node), ...unit });
     for (;;) {
       const n = nodeOf(d.tree.tree(), e.node);
       if (!n) return { step: "none", detail: `unknown node ${e.node}` };
