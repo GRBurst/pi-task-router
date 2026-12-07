@@ -22,7 +22,8 @@ const ROOT_NODE = node({ id: "auth", parent: undefined, depth: 0, kind: "plan", 
   started: ["form"] });
 
 /** A driver over a live tree store with recording action fakes; `fail`: the steps whose action cannot run. */
-function driver(o: { fail?: string[]; actions?: (keyof LadderActions)[]; quotaWait?: boolean; arms?: Record<string, string>; unitArms?: (node: string) => Record<string, string> } = {}) {
+function driver(o: { fail?: string[]; actions?: (keyof LadderActions)[]; quotaWait?: boolean; arms?: Record<string, string>; unitArms?: (node: string) => Record<string, string>;
+  unit?: (unit: string) => Record<string, string> } = {}) {
   const entries: { type: string; data: Record<string, any> }[] = [], lines: Record<string, unknown>[] = [], acts: [string, string, string][] = [];
   const tree = createTreeStore((type, data) => entries.push({ type, data: data as Record<string, any> }));
   tree.apply({ op: "add", node: ROOT_NODE });
@@ -33,9 +34,10 @@ function driver(o: { fail?: string[]; actions?: (keyof LadderActions)[]; quotaWa
   }
   // LF17 review M2: a node's unit arms (E6 of its request) reach its ladder; the session's arms do not
   const arms = (node?: string) => (node === undefined ? o.arms ?? {} : o.unitArms?.(node) ?? o.arms ?? {});
-  const d = createLadderDrive({ tree, strategy: localFirst(SETTINGS), arms, log: { ladder: (i) => lines.push(i) },
-    quotaWait: () => o.quotaWait ?? false, actions });
-  return { d, tree, entries, lines, acts, ops: () => entries.filter((e) => e.data.op === "ladder").map((e) => [e.data.node, e.data.step]) };
+  const asked: string[] = [];
+  const d = createLadderDrive({ tree, strategy: localFirst(SETTINGS), arms, log: { ladder: (i, arms) => lines.push({ ...i, ...(arms && arms.length > 0 ? { arms } : {}) }) },
+    ladderArms: (unit) => { asked.push(unit); return o.unit?.(unit) ?? {}; }, quotaWait: () => o.quotaWait ?? false, actions });
+  return { d, tree, entries, lines, acts, asked, ops: () => entries.filter((e) => e.data.op === "ladder").map((e) => [e.data.node, e.data.step]) };
 }
 
 test("driver", async () => {
@@ -88,8 +90,8 @@ const ROOT = { slug: "auth", goal: "add a login form", check: "true", estimate: 
 const ONE: SplitPlan = { summary: "one package", children: [
   { slug: "form", goal: "build the login form", files: ["lib/form/**"], estimate: { lines: 60, kind: "code" }, check: "true" }] };
 /** A local-first session with the spawn API: node auth split into form, form started, its package child `p1` spawned. */
-async function pkgRig() {
-  const s = treeRig(LF, undefined, { apiExt: true });
+async function pkgRig(raw: Record<string, unknown> = LF, extra?: Record<string, unknown>) {
+  const s = treeRig(raw, undefined, { apiExt: true, ...(extra && { extra }) });
   provideSkills(s.h, ["tdd-implementation-planner", "code-reviewer"]);
   await s.start(ROOT);
   assert.equal((await s.call("split", ONE as never)).isError, undefined);
@@ -318,4 +320,91 @@ test("E6 flat: the ladder skips split at depth 1 (TREE-10)", async () => {
   await rec.d.enter({ node: "auth.form", reason: "check", failure: "red" });
   await rec.d.enter({ node: "auth.form", reason: "breaker", trip: "same-test", failure: "red" });
   assert.equal(rec.lines.at(-1)!.step, "split", "no E6: the depth-1 node may split");
+});
+
+// LF18.T1 (spec §2.8 E11, CON-4, CON-10; plan S40): E11's unit is the ladder entry (the node's id and its entry count: the steps it
+// has taken so far). The driver draws it through `ladderArms(unit)` once per entry: the variant picks the steps after the split, the
+// entry's steps, their contacts and their `ladder` lines carry the arm.
+test("E11: per ladder entry the drawn variant picks the steps; the arm is on the entry's lines", async () => {
+  const steps = async (x: ReturnType<typeof driver>, n: number) => {
+    for (let i = 0; i < n; i++) await x.d.enter({ node: "auth.form", reason: "check", failure: `f${i}` });
+    return x.ops().map(([, s]) => s);
+  };
+  // steer: a steer step instead of corrective and hand-off, then stop
+  const st = driver({ unit: () => ({ E11: "steer" }) });
+  assert.deepEqual(await steps(st, 4), ["retry-xhigh", "split", "steer", "stop"]);
+  assert.deepEqual(st.acts.map(([s]) => s), ["retry-xhigh", "split", "steer", "stop"]);
+  assert.deepEqual(st.lines.map((l) => l.arms), [["E11=steer"], ["E11=steer"], ["E11=steer"], ["E11=steer"]]);
+  // the unit: the node and the steps it had taken when the entry came (its entry count)
+  assert.deepEqual(st.asked, ["auth.form:0", "auth.form:1", "auth.form:2", "auth.form:3"]);
+  // corrective: stop after it, no hand-off
+  const co = driver({ unit: () => ({ E11: "corrective" }) });
+  assert.deepEqual(await steps(co, 4), ["retry-xhigh", "split", "corrective", "stop"]);
+  // the default (E11 off: nothing drawn): corrective, hand-off, stop; no arms on the lines
+  const off = driver();
+  assert.deepEqual(await steps(off, 5), ["retry-xhigh", "split", "corrective", "handoff", "stop"]);
+  assert.deepEqual(off.lines.filter((l) => l.arms !== undefined), []);
+  // per entry: another entry of the node may draw another level
+  const mixed = driver({ unit: (u) => ({ E11: u === "auth.form:2" ? "steer" : "corrective" }) });
+  assert.deepEqual(await steps(mixed, 5), ["retry-xhigh", "split", "steer", "corrective", "stop"]);
+  assert.deepEqual(mixed.lines.map((l) => l.arms), [["E11=corrective"], ["E11=corrective"], ["E11=steer"], ["E11=corrective"], ["E11=corrective"]]);
+});
+
+/** A local-first session with E11 enabled (weights over corrective-handoff, corrective, steer) whose steer tickets are answered. */
+async function e11Rig(weights: number[]) {
+  const raw = { ...LF, experiments: { cloudOnlyShare: 0, factors: { E11: { enabled: true, weights } } } };
+  const s = await pkgRig(raw, { settings: parseSettings(raw, "9.9.9").settings });
+  let answered = 0;
+  s.h.hooks.onSleep = () => {
+    const ovs = s.h.a.apiSpawns.filter((x) => x.args.name.startsWith("ovs-steer-"));
+    if (ovs.length <= answered) return;
+    const sp = ovs[answered++]!, submit = (sp.policy as { childTools?: { execute(v: unknown): unknown }[] } | undefined)?.childTools?.[0];
+    void submit?.execute({ verdict: "APPROVE", summary: "the form test needs the fixture first", findings: [] });
+  };
+  return { ...s, contacts: () => s.h.lines().filter((l) => l.event === "contact") };
+}
+
+test("E11: steer in the shell: one steer contact instead of the corrective and the hand-off; a fresh child is told", async () => {
+  const s = await e11Rig([0, 0, 1]);
+  assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f1" })).step, "split");
+  const r = await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f2: the form test fails" });
+  assert.equal(r.step, "steer", r.detail);
+  // the steer overseer (the Opus member) read the package; its summary reaches a fresh package child
+  const ticket = s.h.a.apiSpawns.find((x) => x.args.name.startsWith("ovs-steer-"))!;
+  assert.equal((ticket.policy as { model?: string }).model, s.h.router.settings.models.opus!.model);
+  const sp = s.h.a.apiSpawns.at(-1)!;
+  assert.match(sp.args.name, /^form-steer-/);
+  assert.equal(sp.result.ok, true, JSON.stringify(sp.result));
+  assert.equal((sp.args.task as { package?: string }).package, "auth.form");
+  assert.ok(sp.args.message.includes("the form test needs the fixture first") && sp.args.message.includes("f2: the form test fails"), sp.args.message);
+  // one counted contact (the corrective's slot: no new contact kind), the arm on its line; no hand-off, no corrective ticket
+  assert.deepEqual(s.contacts().map((l) => [l.node, l.kind, l.shape, l.member, l.outcome, l.arms]),
+    [["auth.form", "corrective", "bounded", "opus", "done", ["E11=steer"]]]);
+  assert.equal(s.h.router.tree.tree().nodes["auth.form"]!.contacts.corrective, 1);
+  assert.deepEqual(s.h.a.apiSpawns.filter((x) => /^ovs-corrective-|handoff/.test(x.args.name)), []);
+  // the steer ticket's own review line (role steer) carries the entry's arm too
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "review" && l.role === "steer").map((l) => l.arms), [["E11=steer"]]);
+  assert.deepEqual(s.ladder().map((l) => [l.step, l.outcome, l.arms]), [["split", "started", ["E11=steer"]], ["steer", "started", ["E11=steer"]]]);
+  // the next entry stops (no corrective, no hand-off after a steer)
+  assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f3" })).step, "stop");
+  assert.equal(s.h.router.tree.tree().nodes["auth.form"]!.state, "blocked");
+  assert.equal(s.contacts().length, 1);
+  // the draw is the entry's (its unit: the session, the node, the steps taken so far)
+  assert.deepEqual(s.h.router.arms.armsFor("ladder", "s-main:auth.form:1"), ["E11=steer"]);
+});
+
+test("E11: corrective in the shell: the node stops after the corrective, no hand-off", async () => {
+  const s = await e11Rig([0, 1, 0]);
+  let answered = 0;
+  s.h.hooks.onSleep = () => {
+    const ovs = s.h.a.apiSpawns.filter((x) => x.args.name.startsWith("ovs-corrective-"));
+    if (ovs.length <= answered) return;
+    const sp = ovs[answered++]!, submit = (sp.policy as { childTools?: { execute(v: unknown): unknown }[] } | undefined)?.childTools?.[0];
+    void submit?.execute({ rootCause: "the fixture is missing", card: { ...ONE.children[0]!, goal: "build the login form with a fixture" } });
+  };
+  assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f1" })).step, "split");
+  assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f2" })).step, "corrective");
+  assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f3" })).step, "stop");
+  assert.deepEqual(s.contacts().map((l) => [l.kind, l.arms]), [["corrective", ["E11=corrective"]]]);
+  assert.deepEqual(s.ladder().map((l) => [l.step, l.arms]), [["split", ["E11=corrective"]], ["corrective", ["E11=corrective"]], ["stop", ["E11=corrective"]]]);
 });

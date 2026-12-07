@@ -4,28 +4,37 @@
 // port. An action that cannot run (a refused spawn, no port) is an `error` step and the next step is taken at once; `stop` is
 // final: a closed node or one stopped takes no further step. The entries of one node run one at a time.
 import type { SubagentsApiV1 } from "../api.ts";
-import type { LadderInput } from "../outcome.ts";
+import type { ContactOutcome, LadderInput } from "../outcome.ts";
+import { armsToLines } from "../strategy/arms.ts";
 import type { Arms, LadderStep, RiskClass, Strategy, Tier } from "../strategy/types.ts";
-import type { FixerPort, LadderEntry } from "./merge.ts";
+import type { FixerPort, LadderEntry, OverseerPort } from "./merge.ts";
 import type { TreeStore } from "./treestore.ts";
 import type { Card, RouterSettings } from "../types.ts";
 import type { Guard } from "../toolguard.ts";
 import { firstMeeting, lvl, next } from "../members.ts";
 import type { Contacts } from "./contacts.ts";
 import type { Git, Stat } from "./git.ts";
+import { verdictSubmit } from "./overseer.ts";
+import { findingLine } from "./verdict.ts";
 import { packageBrief } from "./package.ts";
 import { contractOf, isOpen, nodeLine, nodeOf, slugOf, type Caps, type Node, type SplitChild } from "./tree.ts";
 
 /** What a step's action did: `ok` false = it could not run (`detail` says why). */
 export type StepResult = { ok: boolean; detail: string };
 /** The actions of the steps; a step without one cannot run. `failures`: the failures of the node's entries this process saw,
- *  oldest first, the entry's last (at most `KEPT_FAILURES`; CON-6's payload). */
-export type LadderActions = Partial<Record<LadderStep, (n: Node, e: LadderEntry, failures?: readonly string[]) => Promise<StepResult>>>;
+ *  oldest first, the entry's last (at most `KEPT_FAILURES`; CON-6's payload). `arms`: the entry's own arms (E11, LF18.T1) as
+ *  `id=level`, for the step's contact lines. */
+export type LadderActions = Partial<Record<LadderStep, (n: Node, e: LadderEntry, failures?: readonly string[], arms?: readonly string[]) => Promise<StepResult>>>;
 const KEPT_FAILURES = 8;
 export type LadderDriveDeps = {
   tree: Pick<TreeStore, "tree" | "apply">; strategy: Pick<Strategy, "ladder" | "treeCaps">; arms(node?: string): Arms;
+  /** LF18.T1 (E11, spec §2.8): the arms of one ladder entry, `unit` = the node's id and its entry count (the steps it has taken so
+   *  far); drawn once per entry from the session's snapshot, over the session's arms for the strategy, on the entry's lines. */
+  ladderArms(unit: string): Arms;
+  /** The `ladder` line of a step taken, with the entry's arms. */
+  log: { ladder(i: Omit<LadderInput, "now">, arms?: readonly string[]): void };
   /** Q-3 (LF9.T5): a quota wait is active for node `node` (one of its package children waits). */
-  log: { ladder(i: Omit<LadderInput, "now">): void }; quotaWait(node: string): boolean; actions: LadderActions;
+  quotaWait(node: string): boolean; actions: LadderActions;
 };
 /** The step taken last (`none`: no step, the node is unknown, closed or stopped; `wait`: a quota wait is active) and its detail. */
 export type LadderTaken = { step: LadderStep | "wait" | "none"; detail: string };
@@ -36,21 +45,24 @@ export function createLadderDrive(d: LadderDriveDeps): LadderDrive {
   const once = async (e: LadderEntry): Promise<LadderTaken> => {
     const failures = [...(seen.get(e.node) ?? []), e.failure].slice(-KEPT_FAILURES);
     seen.set(e.node, failures);
+    // LF18.T1: E11's unit is this entry: the node and the steps it had taken when the entry came
+    const first = nodeOf(d.tree.tree(), e.node), unit = first ? d.ladderArms(`${e.node}:${first.ladder.length}`) : {}, lines = armsToLines(unit);
     for (;;) {
       const n = nodeOf(d.tree.tree(), e.node);
       if (!n) return { step: "none", detail: `unknown node ${e.node}` };
       if (!isOpen(n) || n.ladder.includes("stop")) return { step: "none", detail: `node ${n.id} is ${n.ladder.includes("stop") ? "stopped" : n.state}: no ladder step` };
-      const a = d.arms(), step = d.strategy.ladder({ effort: n.effort, taken: n.ladder, mergedChildren: n.merged.length, state: n.state,
-        depth: n.depth, maxDepth: d.strategy.treeCaps(d.arms(n.id)).maxDepth, quotaWait: d.quotaWait(n.id) }, a);
+      // m6: E6 of the request (LF17) under E11 of the entry (LF18); treeCaps reads both (E6 flat, E15 of the session)
+      const a = { ...d.arms(n.id), ...unit }, step = d.strategy.ladder({ effort: n.effort, taken: n.ladder, mergedChildren: n.merged.length, state: n.state,
+        depth: n.depth, maxDepth: d.strategy.treeCaps(a).maxDepth, quotaWait: d.quotaWait(n.id) }, a);
       if (step === "wait") return { step, detail: `node ${n.id} waits: a quota wait is active` };
       const problem = d.tree.apply({ op: "ladder", node: n.id, step });
       if (problem !== undefined) return { step: "none", detail: problem };
       const act = d.actions[step];
       let r: StepResult;
-      try { r = act ? await act(nodeOf(d.tree.tree(), n.id)!, e, failures) : { ok: false, detail: `no action for ${step}` }; }
+      try { r = act ? await act(nodeOf(d.tree.tree(), n.id)!, e, failures, lines) : { ok: false, detail: `no action for ${step}` }; }
       catch (err) { r = { ok: false, detail: (err as Error).message }; }
       // TREE-9 (D126): a fix package's ladder is the fit check's: its lines say reason `fit` (the trip kept)
-      d.log.ladder({ node: n.id, step, reason: n.kind === "fix" ? "fit" : e.reason, ...(e.trip !== undefined && { trip: e.trip }), outcome: !r.ok ? "error" : step === "stop" ? "done" : "started" });
+      d.log.ladder({ node: n.id, step, reason: n.kind === "fix" ? "fit" : e.reason, ...(e.trip !== undefined && { trip: e.trip }), outcome: !r.ok ? "error" : step === "stop" ? "done" : "started" }, lines);
       if (r.ok || step === "stop") return { step, detail: r.detail };
     }
   };
@@ -147,7 +159,7 @@ export type HandoffPorts = {
 };
 /** CON-4's hand-off: the node's children are killed and one open-ended agent one tier up takes the package over in its worktree;
  *  one counted contact (`shape: open`), written when it is handed off (`done`; a refused spawn `error`, and the step did not run). */
-export const handoffStep = (p: HandoffPorts): NonNullable<LadderActions["handoff"]> => async (n, e) => {
+export const handoffStep = (p: HandoffPorts): NonNullable<LadderActions["handoff"]> => async (n, e, _failures, arms) => {
   const a = p.pkg.api();
   if (!a?.spawn) return { ok: false, detail: "the actor's spawn API is not available" };
   const c = contractOf(p.pkg.tree.tree(), n), stat = await p.git.diffStat(n.worktree, n.base);
@@ -161,8 +173,51 @@ export const handoffStep = (p: HandoffPorts): NonNullable<LadderActions["handoff
   const r = await p.fixer({ worktree: n.worktree, reviewId: name, member, name, prompt: HANDOFF_PROMPT, node: n.id,
     brief: c ? packageBrief(n, c) : "", message: ladderMessage(n, c, e, ask), ...(guard && { toolGuard: guard }), ask: { cls: k, t2 } });
   p.contacts.record({ node: n.id, kind: "handoff", shape: "open", member, model: p.settings.models[member]?.model ?? "", class: cls,
-    tier: p.tier(), round: 1, durationMs: Math.max(0, p.now() - t0), outcome: r.ok ? "done" : "error" });
+    tier: p.tier(), round: 1, durationMs: Math.max(0, p.now() - t0), outcome: r.ok ? "done" : "error" }, arms);
   return r.ok ? { ok: true, detail: `${r.name} (${member}) takes over ${n.id}${old.length ? `; ${old.join(", ")} killed` : ""}` } : { ok: false, detail: r.reason };
+};
+
+// ── the steer (LF18.T1; E11 = steer, CON-10) ──
+
+/** The steer's payload bounds, in characters (the corrective's: CON-6): the failures keep their newest end, the diff its start. */
+const STEER_FAILURES = 4096, STEER_DIFF = 8192, STEER_DIFF_LINES = 400;
+const tail = (t: string, max: number): string => (t.length <= max ? t : `… ${t.slice(t.length - max + 2)}`);
+const head = (t: string, max: number): string => (t.length <= max ? t : `${t.slice(0, max - 2)} …`);
+/** What the steer overseer reads: the package, its goal, check and contract, the last failures and the focal diff. */
+export function ladderSteerInput(n: Node, c: SplitChild | undefined, failures: readonly string[], diff: string): string {
+  return [
+    `Steer contact for package ${n.id} (depth ${n.depth}): a local model is stuck on it; the ladder took ${n.ladder.filter((s) => s !== "steer").join(", ") || "no step"} before this.`,
+    `Goal: ${c?.goal ?? "none"}`, `Check: ${c?.check ?? "none"}`, `Contract: ${c ? JSON.stringify(c) : "none (the root)"}`,
+    `The last failures (oldest first, at most ${STEER_FAILURES} characters):`, tail(failures.join("\n---\n"), STEER_FAILURES),
+    `The focal diff (the package's worktree against its base ${n.base.slice(0, 12)}, at most ${STEER_DIFF} characters):`,
+    head(diff.trimEnd(), STEER_DIFF) || "(no changes)",
+  ].join("\n");
+}
+/** What the step needs: the package ports, the overseer, the contacts, the settings, the worktree's diff, the class of a file
+ *  set, the session's tier, the overseer's cwd and the clock. */
+export type SteerPorts = {
+  pkg: PackagePorts; overseer: Pick<OverseerPort, "run">; contacts: Pick<Contacts, "record">; settings: RouterSettings;
+  git: Pick<Git, "diff" | "diffStat">; classify(files: Stat): RiskClass; tier(): Tier; cwd(): string; now(): number;
+};
+/** E11 = steer in place of the corrective and the hand-off: one steer ticket (role `steer`, the Opus member; no session cap in a
+ *  local-first session, CON-11) reads the package's failures and diff and names the cause and what to do next; a fresh package
+ *  child on the package gets that text in its message. One counted contact, in the corrective's slot (`kind: corrective`,
+ *  `shape: bounded`: the contact kinds of spec §2.4 have no steer; the ladder line's step, the ticket's `steer` review line
+ *  and the entry's E11 arm say which it was); a steer that cannot be had leaves the step not run: the ladder climbs on. */
+export const steerStep = (p: SteerPorts): NonNullable<LadderActions["steer"]> => async (n, e, failures, arms) => {
+  const contract = contractOf(p.pkg.tree.tree(), n), stat = await p.git.diffStat(n.worktree, n.base);
+  const files = stat.length > 0 ? stat : (contract?.files ?? []).map((path) => ({ path, added: 0, deleted: 0 }));
+  const k = p.classify(files), cls = k === "inert" ? "standard" : k, tier = p.tier(), t0 = p.now();
+  let tried = { member: p.settings.overseer.member, model: p.settings.models[p.settings.overseer.member]?.model ?? "" };
+  const diff = await p.git.diff(n.worktree, n.base, undefined, STEER_DIFF_LINES);
+  const out = await p.overseer.run({ role: "steer", input: ladderSteerInput(n, contract, failures ?? [e.failure], diff), cwd: p.cwd(), worktree: n.worktree,
+    submit: verdictSubmit(new Set(files.map((f) => f.path))), onAttempt: (a) => { tried = a; }, line: { class: cls, tier }, ...(arms?.length && { arms }) });
+  const outcome: ContactOutcome = out.ok ? "done" : out.outcome === "timeout" || out.outcome === "invalid" ? out.outcome : "error";
+  p.contacts.record({ node: n.id, kind: "corrective", shape: "bounded", member: out.ok ? out.member : tried.member, model: out.ok ? out.model : tried.model,
+    class: cls, tier, round: 1, durationMs: Math.max(0, p.now() - t0), ...(out.ok && { reviewId: out.reviewId }), outcome }, arms);
+  if (!out.ok) return { ok: false, detail: `the steer contact ended ${outcome}${out.why ? ` (${out.why})` : ""}` };
+  return respawn(p.pkg, n, e, "steer", ["An Opus steer read the package's failures and diff:", out.value.summary, ...out.value.findings.map(findingLine),
+    "Continue in the worktree as it is: keep what is right, and end when the package's check passes."].join("\n"));
 };
 
 // ── stop and report (LF8.T12, CON-7) ──

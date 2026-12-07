@@ -57,10 +57,13 @@ export type NodeDeps = { tree: TreeStore; localFirst(): boolean; caps(node?: str
    *  review). Required (review lf14 L4): a composition that forgot it would silently run no E3 (the m9 bug class), so it fails to
    *  typecheck; a rig without E3 passes `() => []`. The session's `arms` hold no review factor. */
   reviewArms(unit: string): Arms;
+  /** LF18.T1 (E11): the arms of one ladder entry (the factor whose unit is the ladder entry), for `unit` = the node's id and its entry
+   *  count; the shell prefixes the session's id. Required, like `reviewArms`; a rig without E11 passes `() => ({})`. */
+  ladderArms(unit: string): Arms;
   /** MQ-1 (LF11.T5): the merge queue a local-first node's `request_merge` holds its target's lock in (the shell's, restored at
    *  session_start). Required, like `reviewArms`: a composition that forgot it would merge siblings without the lock. */
   mqueue: Pick<MergeQueue, "acquire" | "snapshot">;
-  log: { node(i: Omit<NodeLogInput, "now">): void; split(i: Omit<SplitLogInput, "now">): void; ladder(i: Omit<LadderInput, "now">): void;
+  log: { node(i: Omit<NodeLogInput, "now">): void; split(i: Omit<SplitLogInput, "now">): void; ladder(i: Omit<LadderInput, "now">, arms?: readonly string[]): void;
     mqueue(i: Omit<MQueueInput, "now">): void } & ContactLog };
 const fail = (e: string): Result<never> => ({ ok: false, errors: [e] });
 const estimateOf = (x: unknown): Estimate | undefined => {

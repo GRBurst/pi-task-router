@@ -84,7 +84,7 @@ export type CorrectivePorts = {
 };
 
 /** CON-6's step: the ticket on the package's class's member, one counted contact, then the fresh child with the revised card. */
-export const correctiveStep = (p: CorrectivePorts): NonNullable<LadderActions["corrective"]> => async (n, e, failures) => {
+export const correctiveStep = (p: CorrectivePorts): NonNullable<LadderActions["corrective"]> => async (n, e, failures, arms) => {
   const contract = contractOf(p.tree.tree(), n), stat = await p.git.diffStat(n.worktree, n.base);
   const files = stat.length > 0 ? stat : (contract?.files ?? []).map((path) => ({ path, added: 0, deleted: 0 }));
   const c = p.classify(files), cls = c === "inert" ? "standard" : c, reviewer = cls === "elevated" ? "opus" as const : "sonnet" as const;
@@ -98,7 +98,7 @@ export const correctiveStep = (p: CorrectivePorts): NonNullable<LadderActions["c
   const outcome: ContactOutcome = out.ok ? "revise" : out.outcome === "timeout" || out.outcome === "invalid" ? out.outcome : "error";
   p.contacts.record({ node: n.id, kind: "corrective", shape: "bounded", member: out.ok ? out.member : tried.member,
     model: out.ok ? out.model : tried.model, class: cls, tier, round: 1, durationMs: Math.max(0, p.now() - t0),
-    ...(out.ok && { reviewId: out.reviewId }), outcome });
+    ...(out.ok && { reviewId: out.reviewId }), outcome }, arms);
   if (!out.ok) return { ok: false, detail: `the corrective contact ended ${outcome}${out.why ? ` (${out.why})` : ""}` };
   return p.spawn(n, e, out.value);
 };

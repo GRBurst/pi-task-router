@@ -481,8 +481,14 @@ Every time the router asks a cloud model about a node on its own behalf is a
   stopped node is `blocked`: the main gets one message naming the node, the
   steps taken and the last failure, the node's merge is refused and it takes
   no further contact; the user decides. E11 varies the contacts (corrective
-  and hand-off, corrective only, or an Opus steer); outside its `steer` arm a
-  local-first session never steers. Each step writes one `ladder` line.
+  and hand-off, corrective only, or an Opus steer); it is drawn once per ladder
+  entry (the node and the steps it had taken when the entry came), so the
+  entry's `ladder` lines and its contacts carry `E11=<level>`. The steer step
+  is one Opus ticket (role `steer`) that reads the failures and the focal diff;
+  a fresh package child gets its summary and findings in its message. It is
+  counted as a `corrective` contact (the contact kinds have no steer; its
+  `ladder` line says `steer`). Outside its `steer` arm a local-first session
+  never steers. Each step writes one `ladder` line.
 - *Spot-checks.* After a merge, never before it and never in its way, a share
   of `localFirst.spotCheckShare` (0.1) of three kinds of units gets one
   bounded Opus review: an inert merge (it had no review), a gate review (a

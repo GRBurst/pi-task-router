@@ -515,8 +515,8 @@ export function install(pi: PiLike, deps: Deps) {
   const nodeLog = {
     node: (i: Parameters<typeof log.node>[0]) => log.node({ ...i, sessionId: i.sessionId ?? sessionId }),
     split: (i: Parameters<typeof log.split>[0]) => log.split({ ...i, sessionId: i.sessionId ?? sessionId }),
-    contact: (i: Parameters<typeof log.contact>[0]) => log.contact({ ...i, sessionId: i.sessionId ?? sessionId }),
-    ladder: (i: Parameters<typeof log.ladder>[0]) => log.ladder({ ...i, sessionId: i.sessionId ?? sessionId }),
+    contact: (i: Parameters<typeof log.contact>[0], unit?: readonly string[]) => log.contact({ ...i, sessionId: i.sessionId ?? sessionId }, unit),
+    ladder: (i: Parameters<typeof log.ladder>[0], unit?: readonly string[]) => log.ladder({ ...i, sessionId: i.sessionId ?? sessionId }, unit),
     mqueue: (i: Parameters<typeof log.mqueue>[0]) => log.mqueue({ ...i, sessionId: i.sessionId ?? sessionId }),
   };
   // CON-2 (LF8.T2): the node's contact counters, a view over the tree and the node log
@@ -555,6 +555,8 @@ export function install(pi: PiLike, deps: Deps) {
       strategy, arms: nodeArms, units: (node) => armsToMap(unitLines(node)), log: nodeLog, mqueue,
       // LF14.T1: E3's unit is the review: the session's id, the node and the reviewed commit (the same node's same commit keeps its draw)
       reviewArms: (unit) => armsToMap(arms.armsFor("review", `${sessionId ?? ""}:${unit}`)),
+      // LF18.T1: E11's unit is the ladder entry: the session's id, the node and the steps it had taken when the entry came
+      ladderArms: (unit) => armsToMap(arms.armsFor("ladder", `${sessionId ?? ""}:${unit}`)),
       // LF12.T1 (LOC-2): E12, E13 are drawn per package child, from the session's snapshot, at its node's start
       childArms } });
   // PRO-7 (S34a): a local session registers the local tools and hooks it lacks (a cloud-first default: at its first switch to

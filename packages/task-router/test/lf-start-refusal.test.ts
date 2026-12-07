@@ -48,6 +48,7 @@ test("SIZE-4 the session's tier: E2 large → 300 lines", async () => {
   const r = tempRepo(), settings = parseSettings({ ...LF }).settings;
   const nodes: NodeDeps = { tree: createTreeStore(() => undefined), localFirst: () => true, caps: () => settings.localFirst.tree,
     strategy: localFirst(settings), arms: () => ({ E2: "large" }), reviewArms: () => ({}), units: () => ({}), childArms: () => ({}),
+    ladderArms: () => ({}),
     mqueue: createMergeQueue(), log: { node() {}, split() {}, contact() {}, ladder() {}, mqueue() {} } };
   const d = { git: createGit(gitRunner("git", r.env)), store: createBranchStore(() => undefined), settings };
   assert.equal((await startNode(d, nodes, { slug: "x", ...est(300) }, r.dir)).ok, true);

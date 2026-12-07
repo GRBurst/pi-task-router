@@ -9,20 +9,21 @@ import type { TreeStore } from "./treestore.ts";
 /** A contact as its caller knows it; the log adds the time and the main session's id. `commit`: the commit a review contact
  *  judged (CON-1), carried by the tree op into `node.reviewed`, never on the line. */
 export type ContactRecord = Omit<ContactInput, "now" | "sessionId"> & { commit?: string };
-export type ContactLog = { contact(i: Omit<ContactInput, "now">): void };
+/** `arms`: the unit's own arms on the line (an E11 entry's: LF18.T1), with the session's. */
+export type ContactLog = { contact(i: Omit<ContactInput, "now">, arms?: readonly string[]): void };
 export type Contacts = {
   /** Counts the contact on its node and writes its line; on a node the tree does not hold, neither (the problem is returned). */
-  record(c: ContactRecord): string | undefined;
+  record(c: ContactRecord, arms?: readonly string[]): string | undefined;
   /** The node's contacts of `kind` so far (0: none, or no such node). */
   count(node: string, kind: ContactKind): number;
 };
 
 export function createContacts(tree: Pick<TreeStore, "tree" | "apply">, log: ContactLog): Contacts {
   return {
-    record(c) {
+    record(c, arms) {
       const { commit, ...line } = c;
       const problem = tree.apply({ op: "contact", node: c.node, kind: c.kind, ...(commit !== undefined && { commit }) });
-      if (problem === undefined) log.contact(line);
+      if (problem === undefined) log.contact(line, arms);
       return problem;
     },
     count: (node, kind) => (Object.hasOwn(tree.tree().nodes, node) ? tree.tree().nodes[node]!.contacts[kind] ?? 0 : 0),

@@ -143,7 +143,7 @@ const body = (n: number, tag = "line") => Array.from({ length: n }, (_, j) => `$
 function realLadder(x: ReturnType<typeof nodeRig>) {
   const taken: string[] = [];
   const act = (step: string) => async () => { taken.push(step); return { ok: true, detail: `${step} runs` }; };
-  const drive = createLadderDrive({ tree: x.tree, strategy: x.nodes.strategy, arms: () => ({}), log: { ladder() {} }, quotaWait: () => false,
+  const drive = createLadderDrive({ tree: x.tree, strategy: x.nodes.strategy, arms: () => ({}), ladderArms: () => ({}), log: { ladder() {} }, quotaWait: () => false,
     actions: { "retry-xhigh": act("retry-xhigh"), split: act("split"), corrective: act("corrective"), handoff: act("handoff"), steer: act("steer"), stop: act("stop") } });
   x.ports.ladder = (e) => drive.enter(e);
   return taken;

@@ -18,6 +18,7 @@ export function nodeRig(settings: Record<string, unknown> = {}) {
   const mqueue = createMergeQueue({ append: (type, data) => { m.entries.push({ type, data: structuredClone(data) }); } });
   const nodes: NodeDeps = { tree, localFirst: () => true, caps: () => ({ maxDepth: 3, maxChildren: 5, planLines: 150 }),
     strategy: localFirst(m.settings), arms: () => ({}), reviewArms: () => ({}), units: () => ({}), childArms: () => ({}), mqueue,
+    ladderArms: () => ({}),
     log: { node(i) { nodeLines.push(i); }, split() {}, contact(i) { contactLines.push(i); }, ladder() {}, mqueue(i) { mqueueLines.push(i); } } };
   const lines: MergeInput[] = [];
   m.ports.nodes = nodes;

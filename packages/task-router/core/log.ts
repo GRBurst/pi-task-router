@@ -57,8 +57,9 @@ export function createOutcomeLog(d: OutcomeLogDeps) {
     /** A wait in the local queue (LOC-6). */
     lqueue(i: Omit<LQueueInput, "now">) { w(lqueueEvent({ ...i, now: d.now() })); },
     /** A contact counted on a node (CON-2) and a ladder step taken (CON-4). */
-    contact(i: Omit<ContactInput, "now">) { w(contactEvent({ ...i, now: d.now() }), d.unitLines?.(i.node)); },
-    ladder(i: Omit<LadderInput, "now">) { w(ladderEvent({ ...i, now: d.now() }), d.unitLines?.(i.node)); },
+    // m6: LF17's unit arms of the node (E6–E10, E16 of its request) and LF18's entry arms (E11) both ride the line; `w` dedupes
+    contact(i: Omit<ContactInput, "now">, unitArms?: readonly string[]) { w(contactEvent({ ...i, now: d.now() }), [...(d.unitLines?.(i.node) ?? []), ...(unitArms ?? [])]); },
+    ladder(i: Omit<LadderInput, "now">, unitArms?: readonly string[]) { w(ladderEvent({ ...i, now: d.now() }), [...(d.unitLines?.(i.node) ?? []), ...(unitArms ?? [])]); },
     /** A quota reading's threshold, a quota-wait event seen, a fallback decision (LF9, spec §2.4). */
     quota(i: Omit<QuotaInput, "now">) { w(quotaEvent({ ...i, now: d.now() })); },
     /** A queued request_merge's turn in the merge queue (MQ-5). */

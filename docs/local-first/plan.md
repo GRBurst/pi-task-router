@@ -2345,9 +2345,24 @@ gains E0b, `EVENTS_V2` `refuse`, `ENUMS_V2` `refuse.reason`), the commit message
 
 ### LF18 — Factors, stage 5: E11, E14–E18 (after LF9, LF10, LF13)
 
-#### LF18.T1 E11 variants end to end `[ ] todo`
+#### LF18.T1 E11 variants end to end `[x] done`
 - Files: `core/local/ladderdrive.ts`; test `lf-ladder-shell` "E11".
 - RED: per ladder entry, `E11=steer` → a steer contact instead of corrective/hand-off; `corrective` → stop after it.
+- As built (lf18): E11 is drawn per ladder entry by `createLadderDrive` through the new dep `ladderArms(unit)` (`NodeDeps.ladderArms`, required
+  like `reviewArms`; the shell: `armsFor("ladder", "<session>:<node>:<n>")`), `n` = the steps the node had taken when the entry came (persisted
+  by the tree's `ladder` ops, so a resume re-draws an entry's own unit; an entry that waits or takes no step keeps its unit), drawn once per
+  entry, laid over the session's arms for `strategy.ladder`. The entry's arm is on its `ladder` lines, on the contact lines of its steps
+  (`Contacts.record(c, arms)`, `log.contact(i, arms)`; the actions get `arms` as a fourth argument: corrective, hand-off, steer) and on the steer
+  ticket's `review` line (`RunArgs.arms`). The `steer` step (`steerStep`, wired in `install.ts`): one ticket of role `steer` (the Opus member, no
+  session cap, CON-11; the quota gate covers it, D124) reads the failures and the focal diff (the corrective's bounds), a fresh package child gets its
+  summary and findings in its message (`respawn`). Tests: `lf-ladder-shell` "E11: per ladder entry …" (the driver; steer, corrective, default, mixed
+  levels per entry), "E11: steer in the shell …", "E11: corrective in the shell …" (red seen: no draw, so the default's corrective and hand-off ran).
+  Test rigs that build `NodeDeps` or the drive by hand gain `ladderArms: () => ({})` (`node-rig`, `lf-start-refusal`, `lf-integration`).
+- decision (lf18 T1): the steer's contact is recorded as kind `corrective` (`shape: bounded`), the slot it replaces: spec §2.4's contact kinds have no
+  steer and a new kind would grow `ENUMS_V2["contact.kind"]` (a consumer-visible enum) on a choice nobody decided; the `ladder` line's `step: steer`,
+  the ticket's `steer` review line and the entry's `E11=steer` arm say which it was. Reversible: a `steer` kind later is one enum value and one line.
+  The main session's own persistent-trip steer (`createSteer`'s `allowed`, CON-10) still reads the session's arms, which hold no E11 (its unit is the
+  ladder entry): a local-first main never steers; the arm lives on the package ladder.
 
 #### LF18.T2 E14 levels `[ ] todo`
 - Files: `core/strategy/local-first.ts` (`context`); test `lf-context` "E14".
