@@ -117,7 +117,7 @@ const textOf = (content: unknown): string =>
 
 /** The overseer and its budget (design §3.2, D30), the branches and `start_branch` (§3.3); `start` rebuilds the budget and the
  *  branches from the session branch (the shell's session_start). The hints are a no-op unless on (`hints.enabled`: "on", or "auto"
- *  in local mode); `start_branch` is registered when worktrees are on. */
+ *  in a local session); `start_branch` is registered when worktrees are on. */
 export function installLocal(pi: Pi, d: LocalDeps) {
   const local = (): boolean => d.local?.() ?? false;
   /** The components on in the session's profile now (PRO-7). */

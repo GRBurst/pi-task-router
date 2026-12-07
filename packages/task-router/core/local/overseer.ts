@@ -59,8 +59,9 @@ export type Tickets = ReturnType<typeof createTickets>;
 
 export const hasSpawnApi = (a: SubagentsApiV1): a is SubagentsApiV1 & Required<Pick<SubagentsApiV1, "spawn" | "kill">> =>
   typeof a.spawn === "function" && typeof a.kill === "function";
-/** The warning in local mode without the spawn API (design §3.0.4), once per session start of the process. */
-export const NO_SPAWN_API = "task-router: local mode needs actor-subagents with spawnPolicyApi ≥ 2; merges are refused and plans are unavailable";
+/** The warning in a local session without the spawn API (design §3.0.4; the local-first preview below API 2), once per session start
+ *  of the process. rv-lf19 n5: it names local-first, the retired local mode's successor (RET-1 a). */
+export const NO_SPAWN_API = "task-router: local-first needs actor-subagents with spawnPolicyApi ≥ 2 for its overseer; merges are refused and plans are unavailable";
 
 /** Blocks every tool outside `allowed` (the orchestration tools too); the last allowed tool is the submit tool. */
 export const overseerGuard = (allowed: readonly string[]): SyncGuard => (tool) =>

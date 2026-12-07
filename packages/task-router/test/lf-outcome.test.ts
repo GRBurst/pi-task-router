@@ -171,7 +171,7 @@ test("LOG-4", () => {
   assert.ok(!ENUMS_V2["session.localMembers"]!.includes("other"));
 });
 
-// LF3.T4 (spec §2.4, LOG-2): a routing-profile switch; `taskId` is the session id. `from` may be the legacy local mode.
+// LF3.T4 (spec §2.4, LOG-2): a routing-profile switch; `taskId` is the session id. `from` was the legacy local mode in older lines (`local-mode`, RET-1 a).
 test("profile", () => {
   assert.deepEqual(profileEvent({ now: NOW, sessionId: "s-main", from: "cloud-first", to: "local-first", by: "command" }),
     { v: SCHEMA_VERSION, ts: NOW.toISOString(), event: "profile", taskId: "s-main", from: "cloud-first", to: "local-first", by: "command" });

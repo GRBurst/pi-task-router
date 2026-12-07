@@ -158,7 +158,7 @@ export function install(pi: PiLike, deps: Deps) {
   // MQ-4 (LF11.T2): the merge queue, restored at every session_start from its `task-router/mqueue` entries (D118).
   const mqueue = createMergeQueue({ append: (type, data) => pi.appendEntry?.(type, data), now: nowMs });
   const api = deps.api ?? (() => (globalThis as { __subagentsApi_v1?: SubagentsApiV1 }).__subagentsApi_v1);
-  // A routed child's tripwires (design §3.1.3): the policy composes their guard in local mode with hints on.
+  // A routed child's tripwires (design §3.1.3): the policy composes their guard in a local session with hints on.
   const childTrips = createChildTrips({ settings, api, log });
   // LOC-5 a (LF12.T5): a package child's soft context hint at E14c, from its `contextTokens` at each of its turns
   const childContext = createChildContext({ hints: settings.hints, api, log, limit: () => strategy.context(armMap()).childSoft,
@@ -412,7 +412,7 @@ export function install(pi: PiLike, deps: Deps) {
     }
     ensureLocalTools();
     force.start(ctx, problems); // plan D8: its problem joins the one notification below
-    lm.start(ctx); // the Opus budget (D30) before the status line shows it
+    lm.start(ctx); // the Opus budget (D30) and the branches, before the status line
     showStatus(ctx, ctx?.model);
     const a = api();
     active = hasSubagentsApiV1(a);
@@ -538,7 +538,7 @@ export function install(pi: PiLike, deps: Deps) {
   // LD3 (design §2.4): a local session replaces the nudge with hints; its steer messages would interrupt a local main mid-task, and a
   // local-first main coordinates (S41) rather than writing task cards (RET-1 f).
   installNudge(pi, { settings, isChild, enabled: () => active && !localSession() });
-  // Hints (design §3.1, plan S12): in local mode, or anywhere with hints "on"; the status line names the last hint (plan Q5).
+  // Hints (design §3.1, plan S12): in a local session, or anywhere with hints "on"; the status line names the last hint (plan Q5).
   // The overseer (design §3.2) lives here too: its spawn line comes from `onEvent` (D26), its events from its own subscription.
   const lm = installLocal(pi, { settings, log, isChild, sessionId: () => sessionId, hash: deps.hash, detect: deps.detect, git: deps.git, onTrip: (t) => { hint = t; render(); },
     api, tickets, hex, now: nowMs, sleep: pd.sleep, onBudget: render, force: force.port, run: deps.run, policyOn: () => off.length > 0,

@@ -252,7 +252,7 @@ test("REV-8", async () => {
   writeFileSync(join(root.worktree, "scratch"), "s\n");
   const c = await y.merge({ branch: child.branch });
   assert.deepEqual([c.status, c.reason, y.reviews.length], ["refused", "dirty", 0], c.detail);
-  // legacy local mode (a branch without a node): reviewed first, refused at the move
+  // a branch without a node: reviewed first, refused at the move
   const b = await x.start("legacy");
   x.r.commit("legacy.ts", "a\n", "legacy", b.worktree);
   const l = await x.merge({ branch: b.branch });

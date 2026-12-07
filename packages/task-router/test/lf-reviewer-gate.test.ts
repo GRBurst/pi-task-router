@@ -54,7 +54,7 @@ test("REV-1", async () => {
   assert.equal(o.spawned()[1], "anthropic/claude-sonnet-5-5");
   const line = o.h.lines().find((l) => l.event === "review")!;
   assert.equal(line.fallback, undefined, "no budget fallback (CON-11)");
-  // legacy local mode: no choice → pickMember (the budget spent → the fallback member, `budget`)
+  // no choice (a capped overseer: a cloud-first session's): pickMember (the budget spent → the fallback member, `budget`)
   const legacy = overseerRig({ budget: { opusUsed: 15 } });
   legacy.on.each = async () => { await legacy.tool().execute(VALID); };
   await legacy.run();
@@ -281,7 +281,7 @@ test("REV-9 retry", async () => {
   assert.equal((await p.run({ choice: p.choice, retryTransient: true })).ok, true);
   assert.deepEqual(p.sleeps, []);
   assert.deepEqual(p.reviews(), [[1, "opus", "error", null], [2, "opus", "approve", "error"]]);
-  // legacy local mode: a transient error fails the attempt; the fallback member at once (`local-overseer`)
+  // no choice (a capped overseer): a transient error fails the attempt; the fallback member at once (`local-overseer`)
   const l = retryRig();
   l.on.each = async () => { const n = l.h.a.apiSpawns.length; if (n === 1 && !seen.has(-2)) { seen.add(-2); l.fail("429 Too Many Requests")(1); } if (n === 2) await l.tool().execute(VALID); };
   assert.equal((await l.run()).ok, true);
@@ -294,7 +294,7 @@ test("REV-9 retry: the local-first gate asks for the retries; legacy does not", 
   x.put({ "src/a.ts": 20 });
   assert.equal((await x.mergeIt()).status, "merged");
   assert.equal(x.reviews[0]!.retryTransient, true);
-  // legacy local mode (a branch without a node)
+  // a branch without a node
   const b = await x.start("legacy");
   x.r.commit("legacy.ts", "a\n", "legacy", b.worktree);
   assert.equal((await x.merge({ branch: b.branch })).status, "merged");
@@ -303,7 +303,7 @@ test("REV-9 retry: the local-first gate asks for the retries; legacy does not", 
 });
 
 test("REV-9 attempt numbers count the steps, then the retries (review lf56 nit)", async () => {
-  // legacy local mode: a first member without a model is skipped; the fallback's line is attempt 2, as before LF6.T13
+  // no choice (a capped overseer): a first member without a model is skipped; the fallback's line is attempt 2, as before LF6.T13
   const o = retryRig();
   o.h.router.settings.models[o.h.router.settings.overseer.member]!.model = "";
   o.on.each = async () => { await o.tool().execute(VALID); };

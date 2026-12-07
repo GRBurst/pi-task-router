@@ -70,7 +70,7 @@ export type PolicyDeps = {
   rng: () => number; home: string;
   /** The force override (design §3.6; plan D7): its owner is the shell; absent = never forced. */
   force?: ForcePort;
-  /** A routed child's tripwire guard (design §3.1.3, plan S13): local mode with hints on; absent = none. */
+  /** A routed child's tripwire guard (design §3.1.3, plan S13): a local session with hints on; absent = none. */
   childGuard?: (child: string, parent: string) => SyncGuard;
   /** The router's own spawns (design §3.2.2, plan S19): a known ticket in `task.ticket` is answered first. */
   tickets?: Tickets;
@@ -359,7 +359,7 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
       estTokens,
       ...(place?.meta.ungated === true && { ungated: { brief: args.message } }),
     };
-    // Local mode (design §3.1.3, plan D19): the child's tripwires observe every call first and never block; then the local guards
+    // A local session (design §3.1.3, plan D19): the child's tripwires observe every call first and never block; then the local guards
     // (git §3.4.5 while the merge gate is on, plan §3.5.6 while plans are, in the child's own cwd), then toolsFor's guard; with neither, toolsFor's result stays.
     const own = local || place?.cwd ? cwd : caller.cwd;
     const guarded = (t: ReturnType<typeof toolsFor>) => {

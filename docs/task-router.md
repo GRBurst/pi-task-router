@@ -833,8 +833,8 @@ session as a steer message (`task-router/steer`); without the spawn API or with
 the steer budget spent the escalation goes into the result as before, and when
 the review fails the escalation is sent as that steer message instead. In a local session without the spawn API (the
 local-first preview, `localFirst.experimental`) the router warns once at
-`session_start` (the text keeps its old name): "task-router: local mode needs actor-subagents with
-spawnPolicyApi ≥ 2; merges are refused and plans are unavailable". Logs: one
+`session_start`: "task-router: local-first needs actor-subagents with
+spawnPolicyApi ≥ 2 for its overseer; merges are refused and plans are unavailable". Logs: one
 `review` outcome line per attempt (`taskId` the review id, `role`, `member`,
 `model`, `outcome` `approve`, `revise`, `invalid`, `timeout` or `error`,
 `attempt`, `durationMs`, optional `fallback`, `findings`, `blocking`,
@@ -1293,7 +1293,7 @@ verdict slot.
 | a forced spawn cannot run | rejected; the text names the force and how to end it (above) |
 | a spawn of a task chain drawn cloud-only (E0b, from 0.5.0) whose plan on the cloud members finds no member (a re-spawn at a level only a local member reaches) | rejected with `no enabled member reaches <ability> level <n> (cloud-only task chain (E0b): local members are off)`; the router writes a `refuse` line (`reason: "no-plan"`, the chain's arm). An explicit `model`, local or not, is never refused for E0b: it is the caller's choice and carries no arm |
 | an explicit `model` naming a local member, or a card whose level only a local member reaches, in an E0 cloud-only session (E0 v1: a session first started before 0.5.0) | rejected with the cause: `model <m> is not available: cloud-only session (E0): local members are off`, or `no enabled member reaches <ability> level <n> (cloud-only session (E0): local members are off)`; not the settings' "not an enabled member" or "blank or missing" (a force is not refused: it is the owner's override) |
-| no spawn API (`spawnPolicyApi` < 2) in a local session (the local-first preview) | one warning at `session_start` ("task-router: local mode needs actor-subagents with spawnPolicyApi ≥ 2; merges are refused and plans are unavailable"); `request_merge` fails closed (`review-unavailable`), `plan_request` answers `author-unavailable`, steer falls back to the escalation; the git guard still blocks |
+| no spawn API (`spawnPolicyApi` < 2) in a local session (the local-first preview) | one warning at `session_start` ("task-router: local-first needs actor-subagents with spawnPolicyApi ≥ 2 for its overseer; merges are refused and plans are unavailable"); `request_merge` fails closed (`review-unavailable`), `plan_request` answers `author-unavailable`, steer falls back to the escalation; the git guard still blocks |
 | an overseer's member and its fallback are blocked, capped, down or full | the review does not run: `request_merge` and `amend_plan` answer `error` `review-unavailable`, `plan_request` `author-unavailable` (the detail names each cause); a fixer does not start (`revise`) |
 | an agent the router's policy did not place takes a ticket | killed with a warning; the attempt is an `error`, neither charged nor retried |
 | a branch's worktree is gone | the branch becomes `abandoned` at `session_start` |

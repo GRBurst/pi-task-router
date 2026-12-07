@@ -13,7 +13,7 @@ export const VALID: Verdict = { verdict: "APPROVE", summary: "fine", findings: [
 export const finding = (id: string) => ({ id, category: "correctness", target: "src/a.ts:1", defect: "d", evidence: "e", fix: "f", blocking: false });
 
 export function rig(o: { overseer?: Partial<OverseerSettings>; budget?: Partial<Budget> } = {}) {
-  const h = harness({ policyApi: 3, settings: { mode: "local", ...(o.overseer && { overseer: o.overseer }) } as never, apiExt: true });
+  const h = harness({ policyApi: 3, settings: { profile: "local-first", ...(o.overseer && { overseer: o.overseer }) } as never, apiExt: true });
   const script: Step[] = [];
   /** `each`: the child's action on a poll with no scripted step. */
   const on: { each?: Step } = {};

@@ -34,11 +34,12 @@ const review = async (h: H) => {
 };
 const budgets = (h: H) => h.f.entries.filter((e) => e.type === "task-router/budget").map((e) => e.data);
 
-test("missing API extension: one warning in local mode, none on a second session_start, none in default mode or with it", () => {
+test("missing API extension: one warning in a local session, none on a second session_start, none in cloud-first or with it", () => {
   const { h, c } = start({ mode: "local" }, false);
   h.f.fire("session_start", {}, c.ctx);
   assert.deepEqual(c.notes.filter(([m]) => m === NO_SPAWN_API), [[NO_SPAWN_API, "warning"]]);
-  assert.equal(NO_SPAWN_API, "task-router: local mode needs actor-subagents with spawnPolicyApi ≥ 2; merges are refused and plans are unavailable");
+  // rv-lf19 n5 (local mode retired (D59); superseded by REQ-RET-1 a): the warning names local-first, its only session now
+  assert.equal(NO_SPAWN_API, "task-router: local-first needs actor-subagents with spawnPolicyApi ≥ 2 for its overseer; merges are refused and plans are unavailable");
   for (const [s, ext] of [[{}, false], [{ mode: "local" }, true]] as const) {
     assert.deepEqual(start(s, ext).c.notes.filter(([m]) => m === NO_SPAWN_API), [], JSON.stringify(s));
   }

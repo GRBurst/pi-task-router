@@ -109,11 +109,11 @@ export type RouterSettings = {
   /** Spot-check reviews (T5.22): an accepted verdict asks for a fresh review with probability `share`. */
   spotCheck: { enabled: boolean; share: number };
   experiments: ExperimentsSettings;
-  /** The routing profile (local-first spec §2.1, PRO-1; D82: not the card-kind `profiles`). Absent: `mode` decides (legacy
-   *  local mode), else cloud-first; when set it wins over `mode`. */
+  /** The routing profile (local-first spec §2.1, PRO-1; D82: not the card-kind `profiles`). Absent: cloud-first; the deprecated
+   *  `mode: "local"` sets it to local-first (RET-1 a), and a profile in the settings wins over `mode`. */
   profile?: RoutingProfile;
   localFirst: LocalFirstSettings;
-  // Local mode (design §3.0.1): declared in L1, inert until their milestones.
+  // The local components (design §3.0.1; local mode L1–L7). `mode` is deprecated (RET-1 a): parsed into `profile`, always "default".
   mode: "default" | "local";
   hints: HintSettings;
   overseer: OverseerSettings;

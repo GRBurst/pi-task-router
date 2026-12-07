@@ -105,7 +105,7 @@ export function defaults(): Settings {
       breakers: { sameTest: 3, diffApply: 2, verify: 2, turns: 12 }, localQueue: { enabled: true, affinitySec: 10, mainHoldSec: 600, hookTimeoutSec: 600 },
       policyFile: ".pi/task-router-policy.json", e17ShadowShare: 0.5, quotaFallback: { maxCloud: 2, q5hOpenEnded: 0.8 }, overCapBytes: 60000,
     },
-    // Local mode (design §3.0.1; validated in core/local/settings.ts). Every component "auto": on in local mode only.
+    // The local components (design §3.0.1; validated in core/local/settings.ts). Every component "auto": on in a local session only.
     mode: "default",
     hints: {
       enabled: "auto",

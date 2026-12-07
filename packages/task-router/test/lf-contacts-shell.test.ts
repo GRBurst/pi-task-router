@@ -53,7 +53,7 @@ test("CON-2", () => {
 });
 
 // LF8.T14 (spec CON-11, design §5.5): local-first contacts have per-node budgets (CON-1, CON-4) and no session cap:
-// `overseer.budget` and `steerBudget` (15 and 3) do not apply. Legacy local mode keeps the cap (`local-overseer`, `local-steer`).
+// `overseer.budget` and `steerBudget` (15 and 3) do not apply. A cloud-first session with a component on keeps the cap (`local-overseer-shell`, `local-steer`).
 test("CON-11", async () => {
   const s = treeRig(TREE_LF, undefined, { apiExt: true });
   let answered = 0;

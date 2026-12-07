@@ -233,7 +233,7 @@ test("CON-7", async () => {
 
 // LF8.T13 (spec CON-10, design §5.5): an Opus steer into a local-first session is an experiment arm only. A persistent trip in a
 // local-first main session gets the escalation block, no steer overseer, unless the session's E11 is `steer` (E11's `ladder`
-// unit is drawn by LF18.T1; here a registry with a `session` unit stands in for it). Legacy local mode: `local-steer`.
+// unit is drawn by LF18.T1; here a registry with a `session` unit stands in for it). A cloud-first session with hints on: `local-steer`.
 test("CON-10", async () => {
   const LATER = "9.9.9";
   const session = (factors?: Record<string, unknown>) => {
@@ -257,7 +257,7 @@ test("CON-10", async () => {
   assert.deepEqual(off.steers(), []);
   assert.ok(block?.content.some((c) => c.text.includes("identical-call")), JSON.stringify(block));
   assert.equal(off.s.h.router.budget.steerUsed, 0);
-  // E11 = steer: the steer overseer runs, as in legacy local mode
+  // E11 = steer: the steer overseer runs, as in a cloud-first session with hints on
   const factors = { ...FACTORS, E11: { ...FACTORS.E11, unit: "session" } };
   const on = session(factors);
   assert.deepEqual(on.s.h.router.arms.armsFor("session", "s-main").filter((a) => a.startsWith("E11")), ["E11=steer"]);
