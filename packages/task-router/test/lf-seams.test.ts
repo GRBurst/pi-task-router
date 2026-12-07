@@ -85,4 +85,7 @@ test("RET-1 no isLocal", () => {
   const probe = "isLocal(s); componentOn(s, \"hints\"); componentOn(s, c, f(a, b)); activeSet(s, true); xisLocal(s); // isLocal(s)";
   assert.deepEqual([callsOf(probe, "isLocal").length, callsOf(probe, "componentOn").map((c) => c.args), callsOf(probe, "activeSet").map((c) => c.args)], [1, [2, 3], [2]]);
   assert.deepEqual(RET1_FILES.flatMap(legacyReads), []);
+  // LF19.T6c: `isLocal` is gone from core/ (no export, no read); `componentOn` and `activeSet` take `local` everywhere
+  assert.deepEqual(sources().filter((f) => /(?<![\w$])isLocal(?![\w$])/.test(readFileSync(join(ROOT, f), "utf8"))), []);
+  assert.deepEqual(sources().flatMap(legacyReads), []);
 });

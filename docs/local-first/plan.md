@@ -2434,9 +2434,11 @@ commit: "local mode retired (D59); superseded by REQ-…".
 - Files: `core/local/install.ts`, `core/local/settings.ts`; test `lf-seams` "RET-1 no isLocal" (+ the two files).
 - RED/GREEN: as T6a; `validateLocal` runs for `profile: local-first`.
 
-#### LF19.T6c `isLocal` removed (RET-1 f) `[ ] todo`
+#### LF19.T6c `isLocal` removed (RET-1 f) `[x] done`
 - Files: `core/local/mode.ts`; test `lf-seams` "RET-1 no isLocal" (scan: no `isLocal` in `core/`).
 - RED: the export still exists; GREEN: delete it and `LOCAL_COMPONENTS`' `mode` reads; KG-R.
+- As built: `componentOn` and `activeSet` take `local` (no default); the dead `opusLeft` and statusText's Opus part go too
+  (CON-11: only the legacy local mode showed it). The `mode` enum stays in `core/local/settings.ts` (the key is read for RET-1 a).
 
 #### LF19.T7a Module `localMode.enable` (RET-1 g) `[ ] todo`
 - Files: `modules/task-router.nix`, `checks/module-eval/cases/task-router.nix`.

@@ -64,7 +64,8 @@ test("RET-1 d: a local session charges no Opus budget and its status line names 
   assert.deepEqual(c.status.at(-1), ["task-router", "local-first"]);
   const g = start({ mode: "local", overseer: { budget: 5 } } as never, true, [{ type: "task-router/budget", data: { opusUsed: 4, steerUsed: 0 } }]);
   assert.deepEqual(g.c.status.at(-1), ["task-router", "local-first"], "a stored budget shows nothing either");
-  assert.equal(statusText({ force: "force m high", opusLeft: 0, hint: "repeat-call" }), "force m high · opus 0 left · hint repeat-call");
+  // LF19.T6c: the status line has no Opus part any more (a cloud-first session never showed one)
+  assert.equal(statusText({ force: "force m high", hint: "repeat-call" }), "force m high · hint repeat-call");
 });
 
 test("review F5 (LD14): the shell's overseer defaults its cwd to the main session's (the main checkout)", async () => {
