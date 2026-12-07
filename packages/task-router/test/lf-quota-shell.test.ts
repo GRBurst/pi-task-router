@@ -671,3 +671,17 @@ test("Q-4 D128 the shell: an Anthropic 5h rejection drops a standard review to a
   assert.deepEqual([(re.spawns()[0]!.policy as Placed).model, e.h.clock.t - t0 >= 3_600_000], ["anthropic/claude-opus-5-5", true], "it waited for the reset");
   assert.deepEqual(e.quota().filter((l) => l.kind === "fallback").map((l) => [l.provider, l.window, l.outcome]), [["anthropic", "5h", "wait"]]);
 });
+
+// r081 item 3 (rv-r3 L1): a rejection that names its window (`five_hour`) but carries no utilization binds the fallback rule through the
+// derived reading (1 until the unified reset, else retry-after), and writes one threshold line; a retry-after alone (a per-minute limit)
+// derives none.
+test("Q-1 r081 a claim-only rejection derives its window's reading; a retry-after alone none", () => {
+  const s = session(XP, 3);
+  s.main({ [`${H}status`]: "rejected", "retry-after": "30" });
+  assert.deepEqual([...s.h.router.quota.view("anthropic").util], []);
+  assert.deepEqual(s.quota(), []);
+  s.main({ [`${H}status`]: "rejected", [`${H}representative-claim`]: "five_hour", "retry-after": "3600" });
+  assert.deepEqual([...s.h.router.quota.view("anthropic").util], [["5h", 1]]);
+  assert.deepEqual(s.quota(), [{ event: "quota", taskId: "main", provider: "anthropic", window: "5h", source: "headers", kind: "threshold", utilization: 1,
+    resetAt: iso(), sessionId: "s-x" }]);
+});

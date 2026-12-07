@@ -553,6 +553,13 @@ REV-9; design `docs/local-first/design.md` §5.6).
   with no unified window exhausted in it, gives one *scoped* reading for
   that model family (7d, utilization 1, the response's unified reset), kept
   until its reset like the others and writing no threshold line (D127).
+  A rejection whose claim names a unified window (`five_hour`, `seven_day`)
+  that no window reading shows exhausted (its utilization or reset header
+  missing) reads that window at 1 until its own reset, else the response's
+  unified reset, else its `retry-after`; the fallback rule then binds as for
+  any reading, and a crossing of `q5hOpenEnded` writes the threshold line. A
+  `retry-after` with no claim (a per-minute limit, an overload) is transient
+  and gives no reading.
 - *quota-wait, optional.* When pi-quota-wait (its registry
   `globalThis.__quotaWait_v1`, version 1) is loaded, it holds a request that
   hit an exhausted window until the window resets, and resumes it. The

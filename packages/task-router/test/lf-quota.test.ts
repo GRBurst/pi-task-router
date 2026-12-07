@@ -68,8 +68,11 @@ test("Q-1 D127 a rejection claiming a model's weekly window is one scoped 7d rea
   // the unscoped windows stay as read, ahead of it
   assert.deepEqual(parseQuota("anthropic", reject("seven_day_opus", { [`${P}7d-utilization`]: "0.47", [`${P}7d-reset`]: "1796068800" })),
     [{ window: "7d", utilization: 0.47, resetAt: "2026-11-30T20:00:00.000Z" }, scoped("opus")]);
-  // no model's window: the unified claims, an empty family, another claim, no reset, a response that is not a rejection
-  for (const h of [reject("five_hour"), reject("seven_day"), reject("seven_day_"), reject("overage"), reject("seven_day_opus", { [`${P}reset`]: undefined }),
+  // the unified claims derive the unified window (r081, below), not a scoped one
+  assert.deepEqual(parseQuota("anthropic", reject("five_hour")), [{ window: "5h", utilization: 1, resetAt: AT }]);
+  assert.deepEqual(parseQuota("anthropic", reject("seven_day")), [{ window: "7d", utilization: 1, resetAt: AT }]);
+  // no model's window: an empty family, another claim, no reset, a response that is not a rejection
+  for (const h of [reject("seven_day_"), reject("overage"), reject("seven_day_opus", { [`${P}reset`]: undefined }),
     reject("seven_day_opus", { [`${P}reset`]: "soon" }), reject("seven_day_opus", { [`${P}status`]: "allowed" }), reject("seven_day_opus", { [`${P}status`]: undefined })]) {
     assert.deepEqual(parseQuota("anthropic", h), [], JSON.stringify(h));
   }
@@ -96,9 +99,11 @@ test("Q-1 malformed numbers → []", () => {
     ["-0.1", "1795734000"], ["0.4", "-5"], ["0.4", "1e300"], ["0x10", "1795734000"], ["0.4", "17957 34000"], [" ", " "]]) {
     assert.deepEqual(with5h(u!, r!), [], JSON.stringify([u, r]));
   }
-  // a malformed window drops only itself
-  assert.deepEqual(parseQuota("anthropic", { ...LIVE, "anthropic-ratelimit-unified-5h-reset": "soon" }),
+  // a malformed window drops only itself (its rejection's claim, when it names it, derives it again from the unified reset: r081)
+  assert.deepEqual(parseQuota("anthropic", { ...LIVE, "anthropic-ratelimit-unified-5h-reset": "soon", "anthropic-ratelimit-unified-representative-claim": "overage" }),
     [{ window: "7d", utilization: 0.47, resetAt: "2026-11-30T20:00:00.000Z" }]);
+  assert.deepEqual(parseQuota("anthropic", { ...LIVE, "anthropic-ratelimit-unified-5h-reset": "soon" }),
+    [{ window: "7d", utilization: 0.47, resetAt: "2026-11-30T20:00:00.000Z" }, { window: "5h", utilization: 1, resetAt: "2026-11-26T23:00:00.000Z" }]);
 });
 
 test("Q-1 property: every reading of random header values is well-formed", () => {
@@ -268,4 +273,36 @@ test("Q-4 D128 a mixed-provider chain: a tier is bound by its own provider's vie
   const all = views({ anthropic: { q5h: 1 }, openai: { q7d: 1 } });
   assert.equal(rule(view({ q5h: 1 }), asked(mixed), all), "wait", "standard");
   assert.equal(rule(view({ q5h: 1 }), asked(mixed, "elevated"), all), "wait", "elevated");
+});
+
+// r081 item 3 (rv-r3 L1): a rejection that names its window by the representative claim but lacks that window's utilization or reset
+// still binds the fallback rule: the claimed window is read at 1, its reset the window's own, else the unified one, else `retry-after`
+// (seconds or an HTTP date, from the clock the caller gives). A `retry-after` without a claim (a per-minute limit, an overload) is
+// transient and derives no reading.
+test("Q-1 r081 a rejection claiming a window without its reading derives it at 1; retry-after alone derives none", () => {
+  const P = "anthropic-ratelimit-unified-", NOW = Date.parse("2026-11-26T22:00:00.000Z"), AT = "2026-11-26T23:00:00.000Z";
+  const rej = (claim: string | undefined, over: Record<string, string | undefined> = {}) => Object.fromEntries(Object.entries({
+    [`${P}status`]: "rejected", ...(claim === undefined ? {} : { [`${P}representative-claim`]: claim }), ...over }).filter(([, v]) => v !== undefined)) as Record<string, string>;
+  const at = (h: Record<string, string>) => parseQuota("anthropic", h, NOW);
+  // the unified reset
+  assert.deepEqual(at(rej("five_hour", { [`${P}reset`]: "1795734000" })), [{ window: "5h", utilization: 1, resetAt: AT }]);
+  assert.deepEqual(at(rej("seven_day", { [`${P}reset`]: "1795734000" })), [{ window: "7d", utilization: 1, resetAt: AT }]);
+  // else retry-after: delta seconds, or an HTTP date
+  assert.deepEqual(at(rej("five_hour", { "retry-after": "3600" })), [{ window: "5h", utilization: 1, resetAt: AT }]);
+  assert.deepEqual(at(rej("seven_day_opus", { "retry-after": "3600" })), [{ window: "7d", scope: "opus", utilization: 1, resetAt: AT }]);
+  assert.deepEqual(at(rej("seven_day", { "retry-after": "Thu, 26 Nov 2026 23:00:00 GMT" })), [{ window: "7d", utilization: 1, resetAt: AT }]);
+  // the unified reset wins over retry-after
+  assert.deepEqual(at(rej("five_hour", { [`${P}reset`]: "1795734000", "retry-after": "5" })), [{ window: "5h", utilization: 1, resetAt: AT }]);
+  // a window's own reset (its utilization missing or below 1) is the one kept
+  assert.deepEqual(at(rej("five_hour", { [`${P}5h-reset`]: "1795734000", [`${P}reset`]: "1796068800" })), [{ window: "5h", utilization: 1, resetAt: AT }]);
+  assert.deepEqual(at(rej("five_hour", { [`${P}5h-reset`]: "1795734000", [`${P}5h-utilization`]: "0.6" })), [{ window: "5h", utilization: 1, resetAt: AT }]);
+  // another window's reading stays, in its place
+  assert.deepEqual(at(rej("five_hour", { [`${P}7d-utilization`]: "0.3", [`${P}7d-reset`]: "1796068800", "retry-after": "3600" })),
+    [{ window: "7d", utilization: 0.3, resetAt: "2026-11-30T20:00:00.000Z" }, { window: "5h", utilization: 1, resetAt: AT }]);
+  // no claim, an unknown claim, no reset and no usable retry-after, a response that is no rejection, another provider: none
+  for (const h of [rej(undefined, { "retry-after": "3600" }), rej(undefined), rej("overage", { "retry-after": "3600" }), rej("five_hour"), rej("five_hour", { "retry-after": "soon" }),
+    rej("five_hour", { "retry-after": "-5" }), rej("five_hour", { "retry-after": "3600", [`${P}status`]: "allowed" }), { "retry-after": "30" }]) {
+    assert.deepEqual(at(h), [], JSON.stringify(h));
+  }
+  assert.deepEqual(parseQuota("openai", rej("five_hour", { "retry-after": "3600" }), NOW), []);
 });

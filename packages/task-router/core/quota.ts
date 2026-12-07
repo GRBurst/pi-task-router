@@ -31,10 +31,20 @@ const claimed = (raw: string | undefined): string | undefined => {
   return family === "" ? undefined : family;
 };
 
-/** The provider's readings from one response's headers (names compared case-insensitively): the unified windows, then (D127) one
- *  scoped reading when a rejection claims a model's weekly window that no unified window shows exhausted (its reset: the unified one). */
+/** r081: the reset a rejection that names its window gives: the unified `reset` header, else `retry-after` (delta seconds or an HTTP date, from `now`). */
+const rejectionReset = (h: ReadonlyMap<string, string>, now: number): string | undefined => {
+  const unified = decimal(h.get(`${PREFIX}reset`));
+  if (unified !== undefined) return iso(unified * 1000);
+  const after = h.get("retry-after")?.trim(), secs = decimal(after);
+  return secs !== undefined ? iso(now + secs * 1000) : after !== undefined && /^[A-Za-z]{3},/.test(after) && Date.parse(after) > now ? iso(Date.parse(after)) : undefined;
+};
 
-export function parseQuota(provider: string, headers: Readonly<Record<string, string>>): QuotaReading[] {
+/** The provider's readings from one response's headers (names compared case-insensitively): the unified windows, then (D127, r081)
+ *  what a rejection's `representative-claim` names but no window shows exhausted: `five_hour` / `seven_day` read that unified window at 1
+ *  (its own reset when it has one, else `rejectionReset`), `seven_day_<family>` one scoped reading (its reset: `rejectionReset`). A
+ *  `retry-after` with no claim (a per-minute limit, an overload) is transient and derives none. `now` (ms) only dates a `retry-after`. */
+
+export function parseQuota(provider: string, headers: Readonly<Record<string, string>>, now: number = Date.now()): QuotaReading[] {
   if (provider !== "anthropic") return [];
   const h = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
   const unified = WINDOWS.flatMap((window): QuotaReading[] => {
@@ -44,10 +54,19 @@ export function parseQuota(provider: string, headers: Readonly<Record<string, st
     const resetAt = reset === undefined ? undefined : iso(reset * 1000);
     return utilization === undefined || resetAt === undefined ? [] : [{ window, utilization, resetAt }];
   });
-  const scope = h.get(`${PREFIX}status`)?.toLowerCase() === "rejected" && !unified.some((r) => r.utilization >= 1)
-    ? claimed(h.get(`${PREFIX}representative-claim`)) : undefined;
-  const reset = decimal(h.get(`${PREFIX}reset`)), resetAt = reset === undefined ? undefined : iso(reset * 1000);
-  return scope === undefined || resetAt === undefined ? unified : [...unified, { window: "7d", scope, utilization: 1, resetAt }];
+  if (h.get(`${PREFIX}status`)?.toLowerCase() !== "rejected") return unified;
+  const claim = h.get(`${PREFIX}representative-claim`)?.toLowerCase(), derived = rejectionReset(h, now);
+  const window: QuotaWindow | undefined = claim === "five_hour" ? "5h" : claim === "seven_day" ? "7d" : undefined;
+  if (window !== undefined) {
+    const own = unified.find((r) => r.window === window);
+    if (own !== undefined && own.utilization >= 1) return unified;
+    const ownReset = decimal(h.get(`${PREFIX}${window}-reset`)), resetAt = own?.resetAt ?? (ownReset === undefined ? undefined : iso(ownReset * 1000)) ?? derived;
+    if (resetAt === undefined) return unified;
+    const exhausted: QuotaReading = { window, utilization: 1, resetAt };
+    return own === undefined ? [...unified, exhausted] : unified.map((r) => (r === own ? exhausted : r));
+  }
+  const scope = unified.some((r) => r.utilization >= 1) ? undefined : claimed(claim);
+  return scope === undefined || derived === undefined ? unified : [...unified, { window: "7d", scope, utilization: 1, resetAt: derived }];
 }
 
 // ── quota-wait v1 (LF9.T4, spec Q-2; plan D121, QW-1) ──
@@ -144,7 +163,7 @@ export function createQuota(d: QuotaDeps) {
   return {
     /** The headers of one response of session `name` ("main" or a child's name) on `provider`. */
     read(name: string, provider: string, headers: Readonly<Record<string, string>>): void {
-      for (const r of parseQuota(provider, headers)) {
+      for (const r of parseQuota(provider, headers, d.now())) {
         if (r.scope !== undefined) {
           if (!scopedAt.has(provider)) scopedAt.set(provider, new Map());
           scopedAt.get(provider)!.set(r.scope, r);
