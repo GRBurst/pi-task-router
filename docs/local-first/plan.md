@@ -2421,9 +2421,19 @@ gains E0b, `EVENTS_V2` `refuse`, `ENUMS_V2` `refuse.reason`), the commit message
   "REV-11 end to end …" (a small review with E17 → shadowed, `of` = its review id, arms `["E17=qwen"]`; a standard-tier one → none at `spotCheckShare` 0). Red seen:
   `shadowShare` missing. Plant seen red: `shadowShare` returning `spotCheckShare` (§11 row ticked).
 
-#### LF18.T6 qwen fallback, intention to treat (REV-6, RND-7) `[ ] todo`
+#### LF18.T6 qwen fallback, intention to treat (REV-6, RND-7) `[x] done`
 - Files: `core/local/overseer.ts`; test `lf-reviewer-gate` "REV-6", "RND-7".
 - RED: qwen ticket times out on the slot / serving says down → the stratum's cloud reviewer, `fallback: "local-unavailable"`, the line's arms keep `E17=qwen`.
+- As built (lf18): `RunArgs.choice` is a variable of `run`: a qwen choice whose attempt ends `error` (a refused spawn: its server down, no free
+  slot, blocked or at its dailyCap; a child that died) or `timeout` falls to `cloudOf(choice)` (`core/strategy/reviewer.ts`, re-exported by `local-first.ts`:
+  small → Sonnet binding, inert-like → Haiku advisory), the same step rerun (`waited += 1`: the attempt numbers go on); each attempt after it carries
+  `fallback: "local-unavailable"` and `reviewer` naming who ran, `arms` (`E17=qwen`) and `binding` stay (RND-7). decisions (lf18 T6): a transient
+  error on qwen is no retry (a failed local server is unavailable at once: REV-9's backoff is for provider limits); an `invalid` verdict is qwen's own
+  result (attempt 2 on qwen, `error`, as for every chosen reviewer: no switch); a qwen member without a model counts as unavailable; the approval a
+  fallen-back review records keeps the assigned reviewer (`qwen`: its strength equals the stratum's cloud reviewer's). Tests `lf-reviewer-gate`
+  "REV-6 …" ×4 and "RND-7 …" (overseer rig, `h.health` down/busy, a silent qwen child → timeout). Red seen: the review failed after two attempts on qwen.
+  Plant seen red: no `local-unavailable` on the fallback attempt. Consumers: pi-economics reads `fallback: "local-unavailable"` (already in `FALLBACKS`;
+  now written, PE-6).
 
 #### LF18.T7 qwen's review is bounded (REV-7) `[ ] todo`
 - Files: `core/local/overseer.ts`; test `lf-reviewer-gate` "REV-7".

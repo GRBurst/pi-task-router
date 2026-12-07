@@ -219,7 +219,8 @@ review read a cut input (numstat, check output, the riskiest hunks) because the 
 the shadowed review id, the ungated child's name), `batch` (string[] of node ids, from 0.5.0 while E4 is on) the leaves a batch review
 covers (their `merge` lines have no `reviewId`; a batched unit is never in E17). A local-first review's `member` is the one `localFirst.reviewers`
 names for `reviewer`, outside the Opus budget; an advisory review's `revise`, or its failure, does not stop the merge. The roles `spot`, `fit`,
-`corrective`, `integration` and the fallbacks `local-unavailable` (a local reviewer could not run) and `transient` (the retries of
+`corrective`, `integration` and the fallbacks `local-unavailable` (a local reviewer could not run: from 0.8.0 a qwen review of E17 that its
+server could not run, on the line of the stratum's cloud reviewer that ran instead, `reviewer` naming it, `arms` still `E17=qwen`) and `transient` (the retries of
 a transient provider error ran out: two, after 5 s and 20 s, on the same member) are new values; `FALLBACKS` lists every
 `fallback` value.
 

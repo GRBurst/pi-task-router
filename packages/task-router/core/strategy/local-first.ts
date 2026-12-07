@@ -13,8 +13,8 @@ import { child, context, planBudget } from "./limits.ts";
 
 /** SIZE-9: the budgets line (`brief.ts`), and LF13's `lean` and `LEAN_TOOLS`, re-exported here: the mechanism reaches strategy files only through this one (NR-6). */
 export { budgetLine, lean, LEAN_TOOLS } from "./brief.ts";
-/** S39's reviewer strength and REV-5's E17-in-stratum arms filter, re-exported for the same reason: an approval is reused only for a choice no stronger (review lf56 m6). */
-export { reviewLineArms, strength } from "./reviewer.ts";
+/** S39's reviewer strength and REV-5's E17-in-stratum arms filter and REV-6's cloud reviewer of a qwen choice, re-exported for the same reason: an approval is reused only for a choice no stronger (review lf56 m6). */
+export { cloudOf, reviewLineArms, strength } from "./reviewer.ts";
 /** S42's counting (the breaker's input), re-exported for the same reason: the child's trips (LF8.T7) count its events here. */
 export { count, countAll, EMPTY_COUNTS, type BreakerCounts, type BreakerEvent } from "./breakers.ts";
 /** D79: the deterministic draw, re-exported for the same reason: spot-check sampling (LF8.T15) draws per unit with it. */

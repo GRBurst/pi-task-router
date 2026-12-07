@@ -13,6 +13,7 @@ import { parseSettings } from "../core/settings.ts";
 import { harness } from "./harness.ts";
 import type { PolicyGit } from "../core/local/policyfile.ts";
 import type { ReviewerChoice } from "../core/strategy/types.ts";
+import type { ReviewFields } from "../core/outcome.ts";
 import { APPROVAL_TYPE, createApprovals } from "../core/local/merge.ts";
 
 const text = (n: number, tag: string): string => Array.from({ length: n }, (_, k) => `export const ${tag}${k} = ${k};\n`).join("");
@@ -557,4 +558,114 @@ test("REV-5 the arm is in-stratum only", async () => {
   z.put({ "src/pay/a.ts": 5 }, n.worktree);
   assert.equal((await z.merge({ branch: n.branch })).status, "merged");
   assert.deepEqual([z.reviews[0]!.line!.class, z.reviews[0]!.choice!.reviewer, z.reviews[0]!.arms], ["elevated", "opus", undefined]);
+});
+
+// LF18.T6 (REV-6, RND-7; design §5.4): a qwen review its server cannot run (down, no free slot, no answer in time) goes to the
+// stratum's cloud reviewer, `fallback: local-unavailable`; the unit stays in its assigned arm (intention to treat).
+const QWEN = { small: "qwen-local", cloud: "anthropic/claude-sonnet-5-5" };
+function qwenRig(stratum: "small" | "inert-like") {
+  const o = overseerRig();
+  const choice: ReviewerChoice = { reviewer: "qwen", binding: stratum === "small", fresh: true, orthogonal: false, stratum };
+  const line: ReviewFields = { class: "standard", classBy: [], tier: "small", actualTier: "small", reviewer: "qwen", binding: choice.binding };
+  /** The accepted spawns that `answers` (by model) submit an approval at their first poll. */
+  const done = new Set<string>();
+  let answers = (_model: string): boolean => true;
+  o.on.each = async () => {
+    for (const s of o.h.a.apiSpawns) {
+      const p = s.policy as { model?: string; childTools?: { execute(x: unknown): Promise<unknown> }[] } | undefined;
+      if (s.result.ok && p?.childTools && !done.has(s.args.name) && answers(p.model!)) { done.add(s.args.name); await p.childTools[0]!.execute(VALID); }
+    }
+  };
+  const run = () => o.run({ choice, line, arms: ["E17=qwen"], retryTransient: true });
+  const reviews = () => o.h.lines().filter((l) => l.event === "review")
+    .map((l) => ({ attempt: l.attempt, member: l.member, outcome: l.outcome, fallback: l.fallback ?? null, reviewer: l.reviewer, binding: l.binding, arms: l.arms }));
+  const spawns = () => o.h.a.apiSpawns.map((s) => [s.result.ok, (s.policy as { model?: string } | undefined)?.model]);
+  return { ...o, choice, run, reviews, spawns, only: (f: (model: string) => boolean) => { answers = f; } };
+}
+
+test("REV-6 qwen's server is down or has no free slot → the stratum's cloud reviewer (small: Sonnet, binding)", async () => {
+  for (const [why, down] of [["down", () => ({ health: 0 })], ["busy", () => ({ slots: 503 })]] as const) {
+    const x = qwenRig("small");
+    Object.assign(x.h.health, down());
+    const out = await x.run();
+    assert.equal(out.ok && out.member, "sonnet", why);
+    assert.deepEqual(x.spawns(), [[false, undefined], [true, QWEN.cloud]], why);
+    // qwen's refused attempt, then Sonnet's on the line that says why: the arm (RND-7) and the stratum's `binding` stay
+    assert.deepEqual(x.reviews(), [
+      { attempt: 1, member: "qwen-local", outcome: "error", fallback: null, reviewer: "qwen", binding: true, arms: ["E17=qwen"] },
+      { attempt: 2, member: "sonnet", outcome: "approve", fallback: "local-unavailable", reviewer: "sonnet", binding: true, arms: ["E17=qwen"] },
+    ], why);
+  }
+});
+
+test("REV-6 qwen answers too late (the slot timeout) → Sonnet; a transient error is no retry on qwen", async () => {
+  const x = qwenRig("small");
+  x.only((model) => model !== "llama/qwen3.8"); // the qwen child never submits: attempt 1 times out
+  const out = await x.run();
+  assert.equal(out.ok && out.member, "sonnet");
+  assert.deepEqual(x.reviews().map((l) => [l.attempt, l.member, l.outcome, l.fallback]),
+    [[1, "qwen-local", "timeout", null], [2, "sonnet", "approve", "local-unavailable"]]);
+  assert.deepEqual(x.reviews().map((l) => l.arms), [["E17=qwen"], ["E17=qwen"]]);
+  // a transient provider error of the qwen child: no backoff, no retry on a server that failed; the cloud reviewer at once
+  const y = qwenRig("small");
+  const slept: number[] = [], poll = y.d.sleep;
+  y.d.sleep = async (ms) => { if (ms !== 2000) slept.push(ms); await poll(ms); };
+  y.h.a.control.spawnFail = undefined;
+  const on = y.on.each!;
+  y.on.each = async () => {
+    if (y.h.a.apiSpawns.length === 1 && !y.reviews().length) y.h.a.emit({ type: "error", name: "ovs-merge-1", reason: "503 Service Unavailable", ts: 0 });
+    await on();
+  };
+  const b = await y.run();
+  assert.deepEqual([b.ok && b.member, slept], ["sonnet", []]);
+  assert.deepEqual(y.reviews().map((l) => [l.attempt, l.member, l.outcome, l.fallback]), [[1, "qwen-local", "error", null], [2, "sonnet", "approve", "local-unavailable"]]);
+});
+
+test("REV-6 the inert-like stratum falls back to Haiku, advisory", async () => {
+  const x = qwenRig("inert-like");
+  x.h.health.health = 0;
+  const out = await x.run();
+  assert.equal(out.ok && out.member, "haiku");
+  assert.deepEqual(x.spawns(), [[false, undefined], [true, "anthropic/claude-haiku-5-5"]]);
+  assert.deepEqual(x.reviews().map((l) => [l.attempt, l.member, l.fallback, l.reviewer, l.binding, l.arms]), [
+    [1, "qwen-local", null, "qwen", false, ["E17=qwen"]],
+    [2, "haiku", "local-unavailable", "haiku", false, ["E17=qwen"]],
+  ]);
+});
+
+test("REV-6 an invalid qwen verdict is no outage: qwen runs again; a cloud reviewer never changes", async () => {
+  // qwen ran and answered badly: its own result (attempt 2 on qwen, `error` as for every chosen reviewer), no switch
+  const x = qwenRig("small");
+  x.only((model) => model !== "llama/qwen3.8");
+  const bad = x.on.each!;
+  x.on.each = async () => {
+    const s = x.h.a.apiSpawns.at(-1);
+    const p = s?.policy as { model?: string; childTools?: { execute(v: unknown): Promise<unknown> }[] } | undefined;
+    if (s?.result.ok && p?.model === "llama/qwen3.8" && !x.reviews().some((l) => l.attempt === Number(s.args.name.split("-")[2]))) {
+      for (let k = 0; k < 3; k++) await p.childTools![0]!.execute({ nope: k });
+    }
+    await bad();
+  };
+  const out = await x.run();
+  assert.equal(out.ok, false);
+  assert.deepEqual(x.reviews().map((l) => [l.attempt, l.member, l.outcome, l.fallback]), [[1, "qwen-local", "invalid", null], [2, "qwen-local", "invalid", "error"]]);
+  // a Sonnet choice that fails has no further tier: attempt 2 on Sonnet, `error`, never `local-unavailable`
+  const y = overseerRig();
+  y.h.a.control.spawnFail = "boom";
+  const o = await y.run({ choice: { reviewer: "sonnet", binding: true, fresh: true, orthogonal: false } });
+  assert.equal(o.ok, false);
+  assert.deepEqual(y.h.lines().filter((l) => l.event === "review").map((l) => [l.attempt, l.member, l.fallback ?? null]), [[1, "sonnet", null], [2, "sonnet", "error"]]);
+});
+
+test("RND-7 a unit's recorded level is the assigned one, also after a fallback (E17)", async () => {
+  // the qwen-arm unit that fell back to Sonnet: every line of its review says E17=qwen, though Sonnet ran it (intention to treat);
+  // the cloud-arm unit's lines say E17=cloud, and the two differ only in who ran, never in the level they are recorded at
+  const qwen = qwenRig("small");
+  qwen.h.health.health = 0;
+  await qwen.run();
+  const cloud = qwenRig("small");
+  const choice: ReviewerChoice = { reviewer: "sonnet", binding: true, fresh: true, orthogonal: false, stratum: "small" };
+  await cloud.ov.run({ role: "merge", input: "x", cwd: "/wt", submit: verdictSubmit(), choice, arms: ["E17=cloud"], retryTransient: true });
+  assert.deepEqual(qwen.reviews().map((l) => [l.member, l.arms]), [["qwen-local", ["E17=qwen"]], ["sonnet", ["E17=qwen"]]]);
+  assert.deepEqual(cloud.reviews().map((l) => [l.member, l.fallback, l.arms]), [["sonnet", null, ["E17=cloud"]]]);
 });

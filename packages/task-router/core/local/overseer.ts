@@ -7,6 +7,7 @@ import type { Guard, SyncGuard } from "../toolguard.ts";
 import type { RouterSettings, ThinkingLevel } from "../types.ts";
 import type { ReviewFields, ReviewInput } from "../outcome.ts";
 import type { ContactKind, ReviewerChoice, ReviewerName, RiskClass } from "../strategy/types.ts";
+import { cloudOf } from "../strategy/local-first.ts";
 import { QUOTA_RECHECK_MS, type ContactGate } from "./contacts.ts";
 import { holds, quotaProvider } from "../quota.ts";
 import type { ForcePort } from "../forceinstall.ts";
@@ -397,11 +398,15 @@ export function createOverseer(d: OverseerDeps) {
       const waitOut = async (member: string): Promise<void> => {
         while (listed(member).length > 0 && !r.signal?.aborted) await Promise.race([d.episodes!.nextEnd(), pause(d.sleep, QUOTA_RECHECK_MS, r.signal)]);
       };
+      /** REV-6 (LF18.T6): the reviewer now asked for, qwen until its server proves unavailable, then its stratum's cloud reviewer (`fell`);
+       *  the review's lines keep the unit's arm (RND-7) and name the reviewer that ran. */
+      let choice = r.choice, fell = false;
+      const line = (): ReviewFields | undefined => (fell && r.line && choice ? { ...r.line, reviewer: choice.reviewer as ReviewFields["reviewer"] } : r.line);
       /** `episode`: the episodes (`waitId`s, not waited out yet) an attempt's error waits out before its step reruns (REV-9 b). */
       type Attempted = Settled<T> & { reviewId: string; member: string; model: string; episode?: string[] };
       /** One attempt on `p`'s member, held and charged against the Opus budget unless a fallback or chosen, and its line. */
       /** `spent`: the last retry of a run that ends with it; a transient error then gets `fallback: transient` on its line. */
-      const once = async (p0: { member: string; effort: ThinkingLevel; fallback?: "budget" | "error" | "transient"; chosen?: true }, model0: string,
+      const once = async (p0: { member: string; effort: ThinkingLevel; fallback?: "budget" | "error" | "transient" | "local-unavailable"; chosen?: true }, model0: string,
         no: number, spent = false): Promise<Attempted> => {
         const reviewId = `rv-${d.hex(4)}`;
         // Q-4 b (LF9.T7, D123): the quota fallback on a cloud member: a queue for a slot, a wait for the reset, or a tier down
@@ -416,7 +421,7 @@ export function createOverseer(d: OverseerDeps) {
             // rv-lf9 m5: an attempt the fallback held and an Esc (or a deny) ended has its review line, `error` as an aborted attempt's,
             // so its `fallback` line joins one; it never spawned
             d.log.review({ reviewId, role: r.role, member: p0.member, model: model0, attempt: no, durationMs: d.now() - g0, fallback: p0.fallback, outcome: "error",
-              commit: r.commit, branch: r.branch, ...(r.overCap && { overCap: true }), ...r.line }, r.arms);
+              commit: r.commit, branch: r.branch, ...(r.overCap && { overCap: true }), ...line() }, r.arms);
             return adm.decision === "aborted" ? { kind: "aborted", reviewId, member: p0.member, model: model0 }
               : { kind: "error", why: "the quota fallback denied the contact", reviewId, member: p0.member, model: model0 };
           }
@@ -445,23 +450,32 @@ export function createOverseer(d: OverseerDeps) {
           d.log.review({ reviewId, role: r.role, member: p.member, model, attempt: no, durationMs: d.now() - t0, fallback,
             outcome: o.kind === "ok" ? (v ? (approve(v.findings) ? "approve" : "revise") : r.submit.outcome?.(o.value) ?? "approve") : o.kind === "aborted" || o.kind === "unrouted" ? "error" : o.kind,
             ...(v && { findings: v.findings.length, blocking: v.findings.filter((f) => f.blocking).length, ...(inconsistent(v) && { inconsistent: true }) }),
-            commit: r.commit, branch: r.branch, ...(r.overCap && { overCap: true }), ...r.line,
+            commit: r.commit, branch: r.branch, ...(r.overCap && { overCap: true }), ...line(),
             ...(dropped && r.line?.reviewer !== undefined && { reviewer: dropped }) }, r.arms); // D123: the reviewer that ran, the E3 arm kept
           return { ...o, reviewId, member: p.member, model, ...(episode.length > 0 && { episode }) }; // rv-lf9 M2: the member that ran (a downgrade's)
         } finally { adm?.leave(); }
       };
       const backoff = r.retryTransient ? RETRY_MS : [];
       let retries = 0, gaveUp = false, waited = 0;
-      for (const step of r.role === "steer" ? [1] : [1, 2]) {
+      /** REV-6: qwen could not run: the step reruns on its stratum's cloud reviewer (a step of its own to the attempt numbers). */
+      const unavailable = (): boolean => {
+        if (choice?.reviewer !== "qwen") return false;
+        choice = cloudOf(choice); fell = true; waited += 1;
+        return true;
+      };
+      const steps = r.role === "steer" ? [1] : [1, 2];
+      for (let i = 0; i < steps.length; i++) {
+        const step = steps[i]!;
         if (r.signal?.aborted) return { ok: false, outcome: "aborted" };
         // local-first (LF6.T8): attempt 2 keeps the chosen member (never weaker than the class and size ask for), `fallback: error`
-        const first = step === 1 || r.choice ? pickMember(d.settings, r.role, budget(), r.choice, capped()) : undefined;
+        const first = step === 1 || choice ? pickMember(d.settings, r.role, budget(), choice, capped()) : undefined;
         const fallback = gaveUp ? "transient" as const : "error" as const;
-        const p = step === 1 ? first! : first && first !== "skip" && first.chosen ? { ...first, fallback }
+        const stepP = step === 1 ? first! : first && first !== "skip" && first.chosen ? { ...first, fallback }
           : { member: s.fallbackMember, effort: s.fallbackEffort, fallback };
-        if (p === "skip") return { ok: false, outcome: "skipped" };
+        if (stepP === "skip") return { ok: false, outcome: "skipped" };
+        const p = fell ? { ...stepP, fallback: "local-unavailable" as const } : stepP;
         const model = d.settings.models[p.member]?.model;
-        if (!model) continue;
+        if (!model) { if (unavailable()) i--; continue; } // a qwen member without a model is unavailable too
         // review lf56 m3: a step 1 whose step 2 would rerun the same (chosen) member ends with its last retry: never a third retry
         const ends = step === 1 && "chosen" in p && p.chosen === true;
         let o: Attempted;
@@ -477,7 +491,7 @@ export function createOverseer(d: OverseerDeps) {
             waited += 1;
             continue;
           }
-          if (o.kind !== "error" || !o.transient || !backoff.length) break;
+          if (o.kind !== "error" || !o.transient || !backoff.length || choice?.reviewer === "qwen") break; // REV-6: no retry on a failed local server
           if (spent) { gaveUp = true; break; }
           await pause(d.sleep, backoff[retries++]!, r.signal);
           if (r.signal?.aborted) return { ok: false, outcome: "aborted" };
@@ -486,6 +500,7 @@ export function createOverseer(d: OverseerDeps) {
         if (o.kind === "aborted") return { ok: false, outcome: "aborted" };
         if (o.kind === "unrouted") return { ok: false, outcome: "error" }; // a second attempt would meet the same policy
         if (o.kind === "invalid" && r.invalidEnds) return { ok: false, outcome: "invalid" };
+        if ((o.kind === "error" || o.kind === "timeout") && unavailable()) { i--; continue; } // REV-6: the same step, on the cloud reviewer
         if (o.kind !== "ok") { last = o.kind; if (o.kind === "error" && o.why) whys.push(o.why); continue; }
         d.append(REVIEW_TYPE, { reviewId: o.reviewId, role: r.role, member: o.member, ...(r.commit && { commit: r.commit }), verdict: o.value,
           ...(r.submit.name === "submit_verdict" && { approved: approve((o.value as Verdict).findings) }), ts: d.now() });

@@ -39,6 +39,11 @@ export const reviewLineArms = (arms: Arms, c: Pick<ReviewerChoice, "stratum">): 
   return rest;
 };
 
+/** REV-6 (RND-7): the reviewer a qwen review goes to when its server cannot run it: its stratum's cloud reviewer (small: Sonnet, binding;
+ *  inert-like: Haiku, advisory; `binding` is the stratum's, the same for both). Any other choice is its own. */
+export const cloudOf = (c: ReviewerChoice): ReviewerChoice =>
+  c.reviewer !== "qwen" ? c : { ...c, reviewer: c.stratum === "inert-like" ? "haiku" : "sonnet" };
+
 export function reviewer(i: { cls: RiskClass; actual: Tier | "over"; inertLike: boolean; review: Arms }): ReviewerChoice {
   const actual = i.cls === "inert" ? "inert" : i.actual === "inert" ? "small" : i.actual;
   const c = byClass(i.cls), t = byTier(actual, i.inertLike && i.cls === "standard", i.review);

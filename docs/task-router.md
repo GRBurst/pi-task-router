@@ -303,7 +303,11 @@ and fallback member.
   advisory) go to the local model at the same strength. Never `standard` and above,
   never an elevated change, never a batch's review (E4), and it never changes
   whether a review happens; the E17 arm is on the lines of those strata's reviews
-  alone.
+  alone. A qwen review its server cannot run (down, no free slot, no answer in time)
+  goes to the stratum's cloud reviewer, Sonnet or Haiku, at once and without a
+  retry on qwen: that attempt's line has `fallback: local-unavailable` and the
+  reviewer that ran, and every line of the review keeps `E17=qwen` (the unit is
+  analysed as assigned). A qwen verdict that is invalid is qwen's own result: no fallback.
   `localFirst.reviewers` names the member for each (`haiku`, `sonnet`,
   `opus`, `local`); a chosen reviewer does not spend the Opus budget, and
   its second attempt keeps the member. An advisory verdict never blocks, nor
