@@ -68,6 +68,10 @@ test("E5: the batch closes at the drawn cap, 150 by default", () => {
   const big = run(leaves, batchCap({ E5: "300" })).batches;
   assert.deepEqual(big.map((b) => b.leaves.length), [7, 1], "300 lines: seven 40-line leaves");
   assert.ok(big.every((b) => b.lines <= 300));
+  // a batch closes at exactly the cap: six 50-line leaves are 300 lines, one batch at E5=300 (three per batch at 150)
+  const six = Array.from({ length: 6 }, (_, i) => leaf(`p.${i}`, "standard", "small", 50, `s${i}`, `s${i + 1}`));
+  assert.deepEqual(run(six, batchCap({ E5: "300" })).batches.map((b) => b.lines), [300]);
+  assert.deepEqual(run(six, batchCap({})).batches.map((b) => b.leaves.length), [3, 3]);
 });
 
 test("select: property: no batch above the cap, no elevated or standard-size leaf in one, each batch consecutive, every batchable leaf in one", () => {
