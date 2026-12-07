@@ -570,7 +570,8 @@ REV-9; design `docs/local-first/design.md` §5.6).
     Esc: its node's ladder waits until a slot frees.
   Each contact the rule does not let go writes one `quota` line
   `kind: fallback` with its `outcome` (`queue`, `deny`, `wait`,
-  `downgrade`, the last only at a scoped reading); its `taskId` is the attempt's review id or the hand-off's
+  `downgrade`, the last at a scoped reading, or at a unified one when a lower
+  tier is on another provider (D128)); its `taskId` is the attempt's review id or the hand-off's
   name. With quota-wait the rule lets every contact go.
 - *Settings.* `localFirst.quotaFallback = { maxCloud, q5hOpenEnded }`
   (`maxCloud` a positive integer, `q5hOpenEnded` a number in (0, 1]; else
