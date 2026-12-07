@@ -308,6 +308,9 @@ and fallback member.
   retry on qwen: that attempt's line has `fallback: local-unavailable` and the
   reviewer that ran, and every line of the review keeps `E17=qwen` (the unit is
   analysed as assigned). A qwen verdict that is invalid is qwen's own result: no fallback.
+  A qwen review is as bounded as any: the same payload (goal, checks with the red
+  run, numstat, diff), read-only tools, the verdict tool, a fresh child (never the
+  author's session), and its requests wait in the local queue like a local child's.
   `localFirst.reviewers` names the member for each (`haiku`, `sonnet`,
   `opus`, `local`); a chosen reviewer does not spend the Opus budget, and
   its second attempt keeps the member. An advisory verdict never blocks, nor

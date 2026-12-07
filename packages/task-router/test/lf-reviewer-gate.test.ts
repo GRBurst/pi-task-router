@@ -8,9 +8,10 @@ import { dirname, join } from "node:path";
 import { nodeRig } from "./node-rig.ts";
 import { REVISE } from "./merge-rig.ts";
 import { rig as overseerRig, VALID } from "./overseer-rig.ts";
-import { isTransient, verdictSubmit } from "../core/local/overseer.ts";
+import { isTransient, PROMPT, verdictSubmit } from "../core/local/overseer.ts";
 import { parseSettings } from "../core/settings.ts";
-import { harness } from "./harness.ts";
+import { accepted, card, harness } from "./harness.ts";
+import type { PolicyResult } from "../core/api.ts";
 import type { PolicyGit } from "../core/local/policyfile.ts";
 import type { ReviewerChoice } from "../core/strategy/types.ts";
 import type { ReviewFields } from "../core/outcome.ts";
@@ -563,6 +564,7 @@ test("REV-5 the arm is in-stratum only", async () => {
 // LF18.T6 (REV-6, RND-7; design §5.4): a qwen review its server cannot run (down, no free slot, no answer in time) goes to the
 // stratum's cloud reviewer, `fallback: local-unavailable`; the unit stays in its assigned arm (intention to treat).
 const QWEN = { small: "qwen-local", cloud: "anthropic/claude-sonnet-5-5" };
+type Placed = Extract<PolicyResult, { model: string }>;
 function qwenRig(stratum: "small" | "inert-like") {
   const o = overseerRig();
   const choice: ReviewerChoice = { reviewer: "qwen", binding: stratum === "small", fresh: true, orthogonal: false, stratum };
@@ -668,4 +670,61 @@ test("RND-7 a unit's recorded level is the assigned one, also after a fallback (
   await cloud.ov.run({ role: "merge", input: "x", cwd: "/wt", submit: verdictSubmit(), choice, arms: ["E17=cloud"], retryTransient: true });
   assert.deepEqual(qwen.reviews().map((l) => [l.member, l.arms]), [["qwen-local", ["E17=qwen"]], ["sonnet", ["E17=qwen"]]]);
   assert.deepEqual(cloud.reviews().map((l) => [l.member, l.fallback, l.arms]), [["sonnet", null, ["E17=cloud"]]]);
+});
+
+// LF18.T7 (REV-7; design §5.4): qwen's review is bounded like every reviewer's: the triad payload, read-only tools, the harness'
+// verdict tool, a fresh session (never the author's), its requests through the local queue.
+test("REV-7 qwen's review is bounded: the triad payload, read-only tools, the verdict tool, a fresh session, the local queue", async () => {
+  // the gate: the same payload shape in both arms of a small review (goal, the check with the red run, numstat, diff) and the verdict tool
+  const shape = async (arm: "qwen" | "cloud") => {
+    const x = await gate();
+    x.nodes.reviewArms = () => ({ E17: arm });
+    x.put({ "src/a.ts": 30 });
+    assert.equal((await x.mergeIt()).status, "merged");
+    const r = x.reviews[0]!;
+    assert.equal(r.choice!.reviewer, arm === "qwen" ? "qwen" : "sonnet");
+    assert.equal(r.submit.name, "submit_verdict");
+    assert.notEqual(r.cwd, r.worktree, "the reviewer's cwd is the main checkout, never the tree under review");
+    return (r.input as string).split("\n").filter((l) => /^(Goal: |Check: |Red run at base: |Risky paths: |Numstat:|Diff )/.test(l)).map((l) => l.split(/[: ]/)[0]);
+  };
+  const triad = await shape("qwen");
+  assert.deepEqual(triad.filter((w, k) => triad.indexOf(w) === k), ["Goal", "Check", "Red", "Risky", "Numstat", "Diff"]);
+  assert.deepEqual(triad, await shape("cloud"), "the qwen review reads what the cloud reviewer reads");
+  // the ticket: a stronger server holds the stream (a local child), the qwen review waits behind it and passes the queue
+  const o = qwenRig("small");
+  o.h.router.settings.models["qwen-local"]!.slots = 4;
+  const c1 = accepted(await o.h.a.spawn({ name: "c1", task: card({ kind: "scout" }) } as never)) as Placed;
+  assert.equal(c1.model, "llama/qwen3.8");
+  await o.h.a.request("c1", c1, {});
+  let asked = false;
+  o.on.each = async () => {
+    const s = o.h.a.apiSpawns.at(-1)!;
+    if (!s.result.ok || asked) return;
+    asked = true;
+    const p = s.policy as Placed;
+    const req = o.h.a.request(s.args.name, p, { n: 1 });
+    await new Promise((res) => setImmediate(res));
+    assert.equal(o.h.a.held().length, 1, "the review's request waits while the child holds the stream");
+    o.h.clock.t += 1000;
+    o.h.a.emit({ type: "kill", name: "c1", ts: 0 });
+    assert.equal((await req).outcome, "sent");
+    await p.childTools![0]!.execute(VALID);
+  };
+  const out = await o.run();
+  assert.equal(out.ok && out.member, "qwen-local");
+  const s = o.h.a.apiSpawns.at(-1)!, p = s.policy as Placed;
+  assert.equal(p.model, "llama/qwen3.8");
+  assert.deepEqual(p.tools, ["read", "grep", "find", "ls"], "read-only tools");
+  assert.deepEqual(p.childTools!.map((t) => t.name), ["submit_verdict"], "the verdict is the harness' tool");
+  for (const tool of ["bash", "edit", "write", "spawn_subagent"]) assert.match(String(p.toolGuard!(tool, {}) ?? ""), /not available/, tool);
+  for (const tool of ["read", "grep", "submit_verdict"]) assert.equal(p.toolGuard!(tool, {}), undefined, tool);
+  // a fresh child of its own (a router-issued name and an own system prompt), not a message to the author's session
+  assert.match(s.args.name, /^ovs-merge-\d+$/);
+  assert.equal(s.args.systemPrompt, PROMPT.merge);
+  assert.deepEqual(o.h.a.sent.filter((m) => m.to !== s.args.name), []);
+  assert.deepEqual(o.h.a.apiSpawns.map((x) => x.args.name), [s.args.name]);
+  // the request hook is the local queue's (the same `holds`, role `review`), and it waited behind the child
+  assert.equal(typeof p.beforeRequest, "function");
+  assert.deepEqual(o.h.lines().filter((l) => l.event === "lqueue").map((l) => [l.taskId, l.waiter, l.holder, l.waitedMs, l.outcome]),
+    [[s.args.name, "review", "child", 1000, "granted"]]);
 });

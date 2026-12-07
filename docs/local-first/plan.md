@@ -2435,9 +2435,16 @@ gains E0b, `EVENTS_V2` `refuse`, `ENUMS_V2` `refuse.reason`), the commit message
   Plant seen red: no `local-unavailable` on the fallback attempt. Consumers: pi-economics reads `fallback: "local-unavailable"` (already in `FALLBACKS`;
   now written, PE-6).
 
-#### LF18.T7 qwen's review is bounded (REV-7) `[ ] todo`
+#### LF18.T7 qwen's review is bounded (REV-7) `[x] done`
 - Files: `core/local/overseer.ts`; test `lf-reviewer-gate` "REV-7".
 - RED: the qwen ticket gets the triad payload, read-only tools, the harness verdict tool, a fresh session (never the author's), and its requests pass the local queue.
+- As built (lf18): a guard, green at once (like T2): LF6–LF10 already give every reviewer the triad payload (`reviewInput`), read-only tools
+  (`overseer.tools` + `overseerGuard`), the harness' `submit_verdict` and a fresh `ovs-*` child, and D69/D114 (`hooked`, `holds`, role `review`) put a
+  qwen ticket's requests in the local queue; no production change. Test `lf-reviewer-gate` "REV-7 …" pins them for a qwen choice: the same payload
+  shape in both E17 arms (gate rig), the ticket's tools, `childTools`, `toolGuard` (bash/edit/write/spawn refused), the child's name and own system
+  prompt (no `send` to another session), and one `lqueue` line (`waiter: review`, `holder: child`, 1000 ms) for a review that waits behind a local child.
+  Plants seen red: the queue hook off for tickets (`hooked`), `tools` dropped from `ticketPolicy`, `toolGuard` dropped, the red-run line of `reviewInput` dropped.
+  Consumers: none (no new field, value or line).
 
 #### LF18.T8 Stage 5 end to end `[ ] todo`
 - Files: `core/local/install.ts`; test `lf-arms-shell` "stage 5".
