@@ -124,7 +124,7 @@ fields must also take the optional `arms` (on `session` lines from 0.3.0).
   not enabled. A factor counts for a session
   only while it is listed; the session's `session` line carries the session's
   arms. E11's unit is a ladder entry: the `ladder` lines of
-  an entry and its `contact` lines (and its steer ticket's `review` line) carry
+  an entry and its `contact` lines (and the `review` line of its steer or corrective ticket) carry
   its draw (`E11=…`), whatever the step. E16's unit is a request: the plan author's
   `review` lines (role `plan-author`) carry `E16=…`; while the plans component is not active it is
   neither drawn nor listed, and a request whose author was unavailable keeps `E16=opus` (the main wrote

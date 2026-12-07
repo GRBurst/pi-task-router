@@ -94,7 +94,7 @@ export const correctiveStep = (p: CorrectivePorts): NonNullable<LadderActions["c
   const diff = await p.git.diff(n.worktree, n.base, undefined, DIFF_LINES);
   const out = await p.overseer.run({ role: "corrective", input: correctiveInput(n, contract, failures ?? [e.failure], diff), cwd: p.cwd(),
     worktree: n.worktree, submit: correctionSubmit(n, contract, budget), invalidEnds: true, onAttempt: (a) => { tried = a; },
-    choice: { reviewer, binding: true, fresh: true, orthogonal: false }, line: { class: cls, tier, reviewer, binding: true } });
+    choice: { reviewer, binding: true, fresh: true, orthogonal: false }, line: { class: cls, tier, reviewer, binding: true }, ...(arms?.length && { arms }) });
   const outcome: ContactOutcome = out.ok ? "revise" : out.outcome === "timeout" || out.outcome === "invalid" ? out.outcome : "error";
   p.contacts.record({ node: n.id, kind: "corrective", shape: "bounded", member: out.ok ? out.member : tried.member,
     model: out.ok ? out.model : tried.model, class: cls, tier, round: 1, durationMs: Math.max(0, p.now() - t0),

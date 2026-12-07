@@ -407,4 +407,21 @@ test("E11: corrective in the shell: the node stops after the corrective, no hand
   assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f3" })).step, "stop");
   assert.deepEqual(s.contacts().map((l) => [l.kind, l.arms]), [["corrective", ["E11=corrective"]]]);
   assert.deepEqual(s.ladder().map((l) => [l.step, l.arms]), [["split", ["E11=corrective"]], ["corrective", ["E11=corrective"]], ["stop", ["E11=corrective"]]]);
+  // rv-lf18 m3: the corrective ticket's own review line carries the entry's arm too (as the steer ticket's does), so the per-arm cost of
+  // the ticket is attributable for both variants, not for the steer alone
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "review" && l.role === "corrective").map((l) => l.arms), [["E11=corrective"]]);
+});
+
+test("E11: the corrective-handoff variant: the corrective ticket's review line carries the entry's arm (rv-lf18 m3)", async () => {
+  const s = await e11Rig([1, 0, 0]);
+  let answered = 0;
+  s.h.hooks.onSleep = () => {
+    const ovs = s.h.a.apiSpawns.filter((x) => x.args.name.startsWith("ovs-corrective-"));
+    if (ovs.length <= answered) return;
+    const sp = ovs[answered++]!, submit = (sp.policy as { childTools?: { execute(v: unknown): unknown }[] } | undefined)?.childTools?.[0];
+    void submit?.execute({ rootCause: "the fixture is missing", card: { ...ONE.children[0]!, goal: "build the login form with a fixture" } });
+  };
+  assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f1" })).step, "split");
+  assert.equal((await s.h.router.ladder!.enter({ node: "auth.form", reason: "check", failure: "f2" })).step, "corrective");
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "review" && l.role === "corrective").map((l) => l.arms), [["E11=corrective-handoff"]]);
 });
