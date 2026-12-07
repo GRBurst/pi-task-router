@@ -228,3 +228,37 @@ test("REV-11 a failed advisory E17 review is shadowed too (e17ShadowShare 1): on
   await new Promise((r) => setTimeout(r, 80));
   assert.deepEqual(y.spotLines(), []);
 });
+
+// rv-lf18 m6 (the merge with LF17, D131): a shadow's line carries the shadowed review's arms: the review's E17 and the unit arms of its node
+// (E6, E16 of its request, E8 of the node, E10 of its package), not E17 alone; the failed advisory review's shadow (M2) is the same site.
+const M6 = { cloudOnlyShare: 0, factors: Object.fromEntries(["E17", "E6", "E8", "E10", "E16"].map((id) => [id, { enabled: true, weights: [0, 1] }])) };
+const M6_ARMS = ["E10=1", "E16=opus", "E17=qwen", "E6=flat", "E8=off"];
+
+test("REV-11 m6: the shadow's line carries the shadowed review's unit arms (E6, E8, E10, E16) with its E17", async () => {
+  const x = spotRig(0, { localFirst: { experimental: true, spotCheckShare: 0, e17ShadowShare: 1 }, experiments: M6 });
+  const g = await x.node("feat", { "src/feat.ts": code(40) });
+  assert.equal(g.status, "merged");
+  await x.settled(1);
+  const gate = x.lines("review").find((l) => l.role === "merge")!, shadow = x.spotLines()[0]!;
+  assert.deepEqual(gate.arms, M6_ARMS, "the review's line: E17 and the node's units");
+  assert.deepEqual([shadow.sample, shadow.of, shadow.arms], ["shadow", g.reviewId, M6_ARMS], "the shadow has the shadowed review's arms");
+});
+
+test("REV-11 m6: the failed advisory E17 review's shadow carries the review's unit arms too", async () => {
+  const x = spotRig(0, { localFirst: { experimental: true, spotCheckShare: 0, e17ShadowShare: 1 }, mergeGate: { extraChecks: [] }, experiments: M6 });
+  const answer = x.s.h.hooks.onSleep!;
+  let seen = 0;
+  x.s.h.hooks.onSleep = () => {
+    for (; seen < x.s.h.a.apiSpawns.length; seen++) {
+      const sp = x.s.h.a.apiSpawns[seen]!, p = sp.policy as { model?: string; childTools?: { execute(v: unknown): unknown }[] } | undefined;
+      if (sp.result.ok && p?.model === x.s.h.router.settings.models["qwen-local"]!.model) for (let k = 0; k < 3; k++) void p.childTools![0]!.execute({ nope: k });
+    }
+    answer();
+  };
+  const m = await x.node("docs", { "docs/guide.md": "# guide\n" });
+  assert.equal(m.status, "merged", JSON.stringify(m));
+  await x.settled(1);
+  const gate = x.lines("review").filter((l) => l.role === "merge"), shadow = x.spotLines()[0]!;
+  assert.deepEqual(gate.map((l) => l.outcome), ["invalid", "invalid"]);
+  assert.deepEqual([shadow.sample, shadow.of, shadow.arms], ["shadow", gate[1]!.taskId, M6_ARMS]);
+});
