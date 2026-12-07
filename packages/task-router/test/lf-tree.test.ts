@@ -7,6 +7,7 @@ import { EMPTY_TREE, apply, canSplit, replay, step, type Node, type Tree, type T
 import { localFirst } from "../core/strategy/local-first.ts";
 import { defaults, parseSettings } from "../core/settings.ts";
 import { TREE_TYPE } from "../core/local/treestore.ts";
+import { placePackage, type Placement } from "../core/local/package.ts";
 import { harness } from "./harness.ts";
 import { treeRig } from "./tree-rig.ts";
 import type { ContactKind, LadderStep } from "../core/strategy/types.ts";
@@ -161,4 +162,27 @@ test("PRO-9 b: the work tree needs no localFirst.experimental at API 3", async (
     assert.deepEqual(s.nodes().map((l) => [l.event, l.taskId]), [["node", "auth"]], JSON.stringify(settings));
     assert.deepEqual([s.h.f.tools.has("split"), s.h.f.tools.has("request_merge")], [true, true], JSON.stringify(settings));
   }
+});
+
+// Local-first plan LF17.T1 (spec E6, TREE-2, TREE-13; design §6): E6 `flat` caps the tree at depth 1 (the request node splits,
+// its children do not): a depth-1 package gets no `submit_split` and the ladder takes no split step below the cap.
+test("E6", () => {
+  const strategy = localFirst(defaults());
+  assert.deepEqual(strategy.treeCaps({ E6: "flat" }), { maxDepth: 1, maxChildren: 5, planLines: 150 });
+  assert.deepEqual(strategy.treeCaps({ E6: "recursive" }), strategy.treeCaps({}), "recursive is the settings' depth");
+  // the request `auth` split into `form` (depth 1, active): a package child whose tool is submit_split while the cap allows
+  const tree = replay([
+    { op: "add", node: node("auth", undefined, { state: "split", split: { summary: "s", children: [child("form")] }, started: ["form"] }) },
+    { op: "add", node: node("auth.form", { id: "auth", depth: 0 }) },
+  ]);
+  const view = (arms: Record<string, string>) => ({ tree, strategy, arms, childArms: () => ({}), submitSplit: () => ({ name: "submit_split" }) as never });
+  const card = { kind: "implement", files: ["src/form/a.ts"], package: "auth.form", t2: [] } as never;
+  const flat = placePackage(card, view({ E6: "flat" }) as never) as { value: Placement };
+  assert.equal(flat.value.childTools, undefined, "flat: the depth-1 package has no submit_split");
+  const recursive = placePackage(card, view({}) as never) as { value: Placement };
+  assert.equal(recursive.value.childTools?.length, 1, "no E6 level: the depth-1 package may split (cap 3)");
+  // the ladder takes no split at depth 1 under flat, and does under the settings' depth
+  const state = (maxDepth: number) => ({ effort: "xhigh" as const, taken: [], mergedChildren: 0, state: "active" as const, depth: 1, maxDepth, quotaWait: false });
+  assert.equal(strategy.ladder(state(strategy.treeCaps({ E6: "flat" }).maxDepth), { E6: "flat" }), "corrective");
+  assert.equal(strategy.ladder(state(strategy.treeCaps({}).maxDepth), {}), "split");
 });

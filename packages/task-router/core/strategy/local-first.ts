@@ -26,7 +26,8 @@ export const localFirst = (settings: RouterSettings): Strategy => {
     sessionTier,
     tierBudget: tiers.tierBudget,
     tierOfLines: tiers.tierOfLines,
-    treeCaps: () => ({ ...settings.localFirst.tree }), // E6/E15 draw them later (LF14+)
+    // E6 (LF17.T1, spec §2.8): `flat` caps the tree at depth 1 (the request splits, its children do not); E15 draws the rest later
+    treeCaps: (a) => ({ ...settings.localFirst.tree, ...(a.E6 === "flat" && { maxDepth: 1 }) }),
     classify,
     reviewer,
     points,

@@ -2329,7 +2329,7 @@ gains E0b, `EVENTS_V2` `refuse`, `ENUMS_V2` `refuse.reason`), the commit message
 
 ### LF17 — Factors, stage 4: E6–E10 (after LF11)
 
-#### LF17.T1 E6 flat `[ ] todo`
+#### LF17.T1 E6 flat `[x] done`
 - Files: `core/strategy/local-first.ts` (`treeCaps`); test `lf-tree` "E6".
 - RED: request arms `{E6: "flat"}` → `maxDepth 1`: a depth-1 node gets no `submit_split`; the ladder skips `split` at depth 1.
 
