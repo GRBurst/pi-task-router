@@ -242,3 +242,27 @@ test("Q-4 the composition's quota reads localFirst.quotaFallback (localFirst, D9
   assert.equal(localFirst(s).quota(view({ inFlight: 1 }), ask("review")), "queue");
   assert.equal(localFirst(s).quota(view({ q5h: 0.6 }), ask("handoff")), "deny");
 });
+
+// D128 (amends D127): a reviewer tier is bound by ITS OWN provider's view (the `peers` lookup); a standard review drops to the first tier
+// below that is not bound, on any provider; an elevated one waits. Without the lookup every tier reads the contact's view (D127).
+const OAI = "openai/gpt-5-mini";
+const views = (m: Record<string, Parameters<typeof view>[0]>) => (p: string): QuotaView => view(m[p] ?? {});
+test("Q-4 D128 a mixed-provider chain: a tier is bound by its own provider's view", () => {
+  const mixed = [OPUS, OAI, HAIKU];
+  // the first provider's unified window exhausted, the tier below on another provider free: a standard review drops to it, an elevated one waits
+  const anthropic5h = views({ anthropic: { q5h: 1 } });
+  assert.equal(rule(view({ q5h: 1 }), asked(mixed), anthropic5h), "downgrade", "standard");
+  assert.equal(rule(view({ q5h: 1 }), asked(mixed, "elevated"), anthropic5h), "wait", "elevated");
+  for (const kind of ["integration", "plan-review", "spot"] as const) assert.equal(rule(view({ q5h: 1 }), asked(mixed, "standard", kind), anthropic5h), "downgrade", kind);
+  // the first tier free: another provider's exhaustion does not bind it → go; the tier below's own family binds that tier alone
+  assert.equal(rule(view(), asked(mixed), views({ openai: { q7d: 1 } })), "go");
+  assert.equal(rule(view(), asked(mixed), views({ openai: { scoped: { gpt: 1 } } })), "go", "a tier below's reading never binds the first tier");
+  // the first tier bound by its scoped reading (anthropic's opus), the tier below on openai bound by its own scoped reading: haiku is free
+  const opusScoped = views({ anthropic: { scoped: { opus: 1 } }, openai: { scoped: { gpt: 1 } } });
+  assert.equal(rule(view({ scoped: { opus: 1 } }), asked(mixed), opusScoped), "downgrade", "haiku on anthropic is free");
+  assert.equal(rule(view({ scoped: { opus: 1 } }), asked([OPUS, OAI]), opusScoped), "wait", "the only tier below is bound");
+  // every tier's provider exhausted: wait, standard or elevated
+  const all = views({ anthropic: { q5h: 1 }, openai: { q7d: 1 } });
+  assert.equal(rule(view({ q5h: 1 }), asked(mixed), all), "wait", "standard");
+  assert.equal(rule(view({ q5h: 1 }), asked(mixed, "elevated"), all), "wait", "elevated");
+});

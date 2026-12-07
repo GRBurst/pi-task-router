@@ -623,3 +623,28 @@ test("Q-4 a throwing attempt frees its slot; the hand-off never counts in flight
   const a = await x.enter("a");
   assert.deepEqual([a.decision, x.g.inFlight(), x.told], ["go", 1, []]);
 });
+
+// D128 (amends D127): each reviewer tier is bound by its own provider's view: an exhausted Anthropic window drops a standard review to a
+// tier on another provider that is free; an elevated one waits; every tier's provider exhausted: wait. The `quota` line names the first tier's reading.
+test("Q-4 D128 a mixed-provider chain: a standard review drops to a free tier on another provider; an elevated one waits", async () => {
+  const rule = createQuotaRule({ maxCloud: 2, q5hOpenEnded: 0.8 });
+  const OP = "anthropic/claude-opus-5-5", OA = "openai/gpt-5-mini", HA = "anthropic/claude-haiku-5-5";
+  type V = { util?: [QuotaWindow, number][]; scoped?: [string, number][] };
+  const enter = async (by: Record<string, V>, models: string[], cls: "standard" | "elevated" = "standard") => {
+    const told: { window?: string; utilization?: number; outcome: string }[] = [];
+    const g = createContactGate({ on: () => true, rule, sleep: async () => void (Object.keys(by).forEach((k) => delete by[k])),
+      view: (p) => ({ active: [], util: new Map(by[p]?.util ?? []), scoped: new Map(by[p]?.scoped ?? []), cloudInFlight: 0, quotaWait: false }),
+      log: (i) => void told.push(i) });
+    const adm = await g.enter({ name: "rv", provider: "anthropic", ask: { kind: "review", open: false, cls, t2: false, models }, hold: false, canDrop: models.length > 1 });
+    return { decision: adm.decision, tier: (adm as { tier?: number }).tier, told: told.map(({ window, utilization, outcome }) => [window, utilization, outcome]) };
+  };
+  // (1) the first provider's 5h window exhausted, the tier below on openai free: downgrade to it; the line names the 5h window
+  assert.deepEqual(await enter({ anthropic: { util: [["5h", 1]] } }, [OP, OA, HA]), { decision: "downgrade", tier: 1, told: [["5h", 1, "downgrade"]] });
+  // (2) the same, elevated: waits for the reset (the sleep clears the view), then goes on its own reviewer
+  assert.deepEqual(await enter({ anthropic: { util: [["5h", 1]] } }, [OP, OA, HA], "elevated"), { decision: "go", tier: undefined, told: [["5h", 1, "wait"]] });
+  // (3) every tier's provider exhausted: the standard one waits too
+  assert.deepEqual(await enter({ anthropic: { util: [["5h", 1]] }, openai: { util: [["7d", 1]] } }, [OP, OA, HA]),
+    { decision: "go", tier: undefined, told: [["5h", 1, "wait"]] });
+  // (4) the same-provider chain is D127's: the unified window binds every tier, a standard review waits
+  assert.deepEqual(await enter({ anthropic: { util: [["5h", 1]] } }, [OP, HA]), { decision: "go", tier: undefined, told: [["5h", 1, "wait"]] });
+});
