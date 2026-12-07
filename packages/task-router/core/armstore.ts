@@ -27,7 +27,8 @@ const ownEntry = (branch: readonly unknown[], sessionId: string): ArmsEntry | un
   branch.map((e) => (isObj(e) && e.customType === ARMS_TYPE ? e.data : undefined)).find((d): d is ArmsEntry =>
     isObj(d) && d.sessionId === sessionId && restorable(d.experiments));
 
-export function createArmStore(append: (type: string, data: unknown) => void, factors: Registry = FACTORS) {
+/** `inert` (D133): a factor whose mechanism cannot run in this session is neither drawn nor listed for any unit (RND-1: no draw, no arm). */
+export function createArmStore(append: (type: string, data: unknown) => void, factors: Registry = FACTORS, inert?: (id: FactorId) => boolean) {
   let snap: ExperimentsSnapshot | undefined, ver: string | undefined;
   return {
     /** At every session_start: restore the session's snapshot, or take it from the settings and the registry (once).
@@ -56,6 +57,6 @@ export function createArmStore(append: (type: string, data: unknown) => void, fa
      *  without a snapshot. */
     version: (): string | undefined => (snap ? ver : undefined),
     /** A unit's arms (`id=level` of its kind's enabled factors, sorted); none before the session_start. */
-    armsFor: (kind: FactorUnit, unit: string): string[] => (snap ? armsOf(snap, kind, unit, factors) : []),
+    armsFor: (kind: FactorUnit, unit: string): string[] => (snap ? armsOf(snap, kind, unit, factors).filter((a) => !inert?.(a.split("=")[0] as FactorId)) : []),
   };
 }

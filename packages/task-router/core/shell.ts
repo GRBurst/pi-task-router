@@ -27,7 +27,7 @@ import type { Runner } from "./gate.ts";
 import { createGuards } from "./guards.ts";
 import { createOutcomeLog } from "./log.ts";
 import { cardSection, coordinatorSection } from "./prompt.ts";
-import { componentOn, statusText } from "./local/mode.ts";
+import { activeSet, componentOn, statusText } from "./local/mode.ts";
 import { installLocal } from "./local/install.ts";
 import { createTreeStore } from "./local/treestore.ts";
 import { unitArmLines } from "./local/tree.ts";
@@ -129,7 +129,9 @@ export function install(pi: PiLike, deps: Deps) {
     }
   };
   // The session's experiments snapshot (RND-5): every draw of the session reads it.
-  const arms = createArmStore((type, data) => pi.appendEntry?.(type, data), deps.factors);
+  // D133: E16 (an Opus author writes the root's plan) runs through `plan_request`, live only while the plans component is: without it the
+  // factor is inert for every request (no draw, no arm) and the main's `split` of the root is the top-level plan
+  const arms = createArmStore((type, data) => pi.appendEntry?.(type, data), deps.factors, (id) => id === "E16" && !activeSet(settings, true).plans);
   // The session's routing profile (PRO-3): restored at every session_start from its `task-router/profile` entries.
   const profile = createRoutingProfile(settings, (type, data) => pi.appendEntry?.(type, data), now);
   /** RET-1 f (D59): a local session is one whose profile is not cloud-first; the profile decides, never the settings' `mode`. */

@@ -145,7 +145,9 @@ child's session is done there, anything larger is split first.
   symbols on the root's worktree, runs one Opus plan-author ticket whose
   `submit_split` is checked as `split` is, and stores the plan as the root's split
   with no plan review, `reason: choice`; the main's `split` of the root is then
-  refused). A plan has
+  refused, unless the author was unavailable: then it is the main's to write, and the
+  request stays in its drawn arm. E16 acts only while the plans component is active:
+  without it the factor is neither drawn nor on any line). A plan has
   1 to `localFirst.tree.maxChildren` children, each `{slug, goal, files (1–30
   globs), estimate, check, forbidden?}` (`forbidden`: globs the package must
   not touch). The router validates it (a slug whose node branch git refuses,

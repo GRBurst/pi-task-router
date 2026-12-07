@@ -126,7 +126,9 @@ fields must also take the optional `arms` (on `session` lines from 0.3.0).
   arms. E11's unit is a ladder entry: the `ladder` lines of
   an entry and its `contact` lines (and its steer ticket's `review` line) carry
   its draw (`E11=…`), whatever the step. E16's unit is a request: the plan author's
-  `review` lines (role `plan-author`) carry `E16=…`.
+  `review` lines (role `plan-author`) carry `E16=…`; while the plans component is not active it is
+  neither drawn nor listed, and a request whose author was unavailable keeps `E16=opus` (the main wrote
+  its root plan: the author's lines, outcome other than `approve`, say so).
 - **Task chain (E0b).** E0b's unit is a task chain: the first spawn of a
   task and every re-spawn of it (`attemptOf`, followed to its first
   attempt) within one main session, `<sessionId of the main>:<root taskId>`.

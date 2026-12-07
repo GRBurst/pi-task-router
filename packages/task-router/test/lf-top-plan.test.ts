@@ -85,7 +85,6 @@ test("TREE-12 opus", async () => {
   assert.equal(no.isError, true);
   assert.match(no.content[0]!.text, /the root's plan comes from plan_request/);
   assert.deepEqual([s.ops().filter((o) => o.op === "split").length, s.h.lines().filter((l) => l.event === "split").length], [0, 0]);
-  // a package's own split (not the root) stays the main's: the refusal is the root's
   // the ticket: invalid first (6 children: the author's own re-ask), then the plan
   const six = Array.from({ length: 6 }, (_, i) => ({ ...PLAN.children[0]!, slug: `p${i}`, files: [`src/p${i}/**`] }));
   const submitted: { text: string; isError?: boolean }[] = [];
@@ -121,4 +120,71 @@ test("TREE-12 opus", async () => {
   // a second plan_request for the split root is refused
   const again = await s.call("plan_request", { slug: "auth", request: "add a login", acceptance: ["a user can log in"], files: ["README"] });
   assert.match(again.content[0]!.text, /only an active node splits/);
+  // rv-lf18 m2: a package's own split (not the root) stays the main's: the refusal is the root's
+  await s.start({ parent: "auth", child: "form" });
+  const sub = await s.call("split", { node: "auth.form", summary: "one", children: [{ ...PLAN.children[0]!, slug: "inputs" }] });
+  assert.equal(sub.isError, undefined, sub.content[0]!.text);
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "split").map((l) => [l.node, l.reason]), [["auth", "choice"], ["auth.form", "choice"]]);
+});
+
+const opusRig = (more: Record<string, unknown> = {}, o: { apiExt?: boolean } = {}) => {
+  const raw = { ...LF, ...more, experiments: { cloudOnlyShare: 0, factors: { E16: { enabled: true, weights: [0, 1] } } } };
+  const s = treeRig(raw, undefined, { apiExt: o.apiExt ?? true, extra: { settings: parseSettings(raw, "9.9.9").settings } });
+  provideSkills(s.h, ["tdd-implementation-planner", "code-reviewer"]);
+  const ask = () => s.call("plan_request", { slug: "auth", request: "add a login", acceptance: ["a user can log in"], files: ["README"] });
+  const arms = () => s.h.lines().filter((l) => l.event !== "session" && Array.isArray(l.arms)).flatMap((l) => l.arms as string[]).filter((a) => a.startsWith("E16"));
+  return { ...s, ask, arms };
+};
+
+// rv-lf18 m1 (D133): E16 acts only where its mechanism does: `plan_request` is live only while the plans component is active. Without it the
+// factor is inert for the request, as a review outside E17's strata is for E17 (RND-1: no draw, no arm): no arm on any line, and the
+// main's `split` of the root is the top-level plan, as with E16 = local.
+test("TREE-12 opus needs the plans component: with plans off E16 is not drawn and the main's split of the root stands", async () => {
+  const s = opusRig({ plans: { enabled: "off" } });
+  assert.equal(s.h.f.active.has("plan_request"), false, "plan_request is not live without plans");
+  await s.start(ROOT);
+  assert.deepEqual(s.h.router.arms.armsFor("request", "s-main:auth"), [], "no draw, no arm");
+  const x = await s.call("split", { summary: PLAN.summary, children: PLAN.children } as never);
+  assert.equal(x.isError, undefined, x.content[0]!.text);
+  assert.deepEqual([x.details.node, x.details.file], ["auth", FILE]);
+  assert.deepEqual(s.arms(), [], "no line of the request carries E16");
+  // with plans on (the default of a local-first session) the same settings draw the arm and refuse the main's split
+  const on = opusRig();
+  await on.start(ROOT);
+  assert.deepEqual(on.h.router.arms.armsFor("request", "s-main:auth"), ["E16=opus"]);
+  assert.match((await on.call("split", { summary: PLAN.summary, children: PLAN.children } as never)).content[0]!.text, /the root's plan comes from plan_request/);
+});
+
+// rv-lf18 m2 (D133): an unavailable Opus author (the ticket fails, or the spawn API is not ready) is no dead end: the main's `split` of
+// the root stands (the default plan author), the unit keeps its drawn arm (ITT) and the author's own review lines tell it: its failed
+// attempts, the second on the fallback member with the existing `fallback: error` (no new enum value).
+test("TREE-12 opus: an unavailable author → the main's split of the root stands, E16 stays opus", async () => {
+  const s = opusRig();
+  await s.start(ROOT);
+  s.h.a.control.spawnFail = "boom"; // both attempts of the author ticket are refused
+  const x = await s.ask();
+  assert.equal(x.details.status, "error");
+  assert.equal(x.details.reason, "author-unavailable");
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "review").map((l) => [l.role, l.attempt, l.member, l.outcome, l.fallback ?? null, l.arms]),
+    [["plan-author", 1, "opus", "error", null, ["E16=opus"]], ["plan-author", 2, "sonnet", "error", "error", ["E16=opus"]]]);
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "split"), [], "nothing stored by the author");
+  // the main's split of the root now stands; the request is still in its drawn arm
+  const y = await s.call("split", { summary: PLAN.summary, children: PLAN.children } as never);
+  assert.equal(y.isError, undefined, y.content[0]!.text);
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "split").map((l) => [l.node, l.reason]), [["auth", "choice"]]);
+  assert.deepEqual(s.h.router.arms.armsFor("request", "s-main:auth"), ["E16=opus"]);
+  assert.equal(s.r.git(["show", `lm/auth:${FILE}`]) + "\n", renderSplit("auth", PLAN));
+  // no new enum: every review line's fallback is in the existing list
+  for (const l of s.h.lines().filter((l) => l.event === "review")) assert.ok([undefined, "budget", "error", "local-unavailable", "transient"].includes(l.fallback as string | undefined));
+  // the spawn API not ready (no actor extension): the same, without any ticket
+  const n = opusRig({}, { apiExt: false });
+  await n.start(ROOT);
+  assert.equal((await n.ask()).details.reason, "author-unavailable");
+  assert.equal((await n.call("split", { summary: PLAN.summary, children: PLAN.children } as never)).isError, undefined);
+  // a root whose author is still available is not released: a failed grounding is no author failure
+  const g = opusRig();
+  await g.start(ROOT);
+  const bad = await g.call("plan_request", { slug: "auth", request: "add a login", acceptance: ["a user can log in"], files: ["no/such/file.ts"] });
+  assert.equal(bad.details.reason, "grounding");
+  assert.match((await g.call("split", { summary: PLAN.summary, children: PLAN.children } as never)).content[0]!.text, /the root's plan comes from plan_request/);
 });

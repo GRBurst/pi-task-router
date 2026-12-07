@@ -270,7 +270,7 @@ predates 0.5.0 keeps E0's per-session draw (MEAS-2).
 | E14f | session | `200k`, `150k` (main's fold point) | 0.8.0 |
 | E14b | session | `64k`, `32k` (uncached breaker) | 0.8.0 |
 | E15 | session | `5x150`, `3x80` (children × plan lines) | 0.8.0 |
-| E16 | request | `local`, `opus` | 0.8.0 |
+| E16 | request | `local`, `opus` | 0.8.0; acts only while the plans component is active (else neither drawn nor listed, D133) |
 | E17 | review, two strata (small; inert-like); never a batched unit | `cloud`, `qwen` | 0.8.0; shadow share `localFirst.e17ShadowShare` (REV-11, default 0.5), δ 3/5 pp (Q25) |
 | E18 | package child | `full`, `lean` | 0.8.0 |
 
@@ -349,7 +349,7 @@ design's review points (CON-3), E10 `2` its leaf rounds.
 | TREE-9 | Advisory fit check | after the last child merges, one fresh local child gets the fit brief; `miss` → exactly one fix package (kind `fix`) on the parent node; the fit result never blocks a merge; a failed fix → the ladder at its first step | `test/lf-fit.test.ts › "TREE-9"` |
 | TREE-10 | Split only unmerged | the ladder's split step is never offered for a node with a merged child or in state `merged` (property) | `test/lf-ladder.test.ts › "TREE-10"` |
 | TREE-11 | Node and split lines | each node state change writes one `node` line; each split one `split` line (§2.4), text-free | `test/lf-tree-log.test.ts › "TREE-11"` |
-| TREE-12 | Top-level plan | E16=`local`: the main's `split` of the root is the top-level plan; E16=`opus`: `plan_request` authors it and the router stores it as the root split without a plan review (S49 runs on the `split` path only) | `test/lf-top-plan.test.ts › "TREE-12"` |
+| TREE-12 | Top-level plan | E16=`local`: the main's `split` of the root is the top-level plan; E16=`opus`: `plan_request` authors it and the router stores it as the root split without a plan review (S49 runs on the `split` path only); without the plans component E16 is inert (no draw, no arm); an unavailable author releases the root's `split` to the main, the arm kept (ITT); the author ticket is no counted contact (a CON-2 exception) | `test/lf-top-plan.test.ts › "TREE-12"` |
 | TREE-13 | Do or split | the package brief states the do-or-split rule; `submit_split` is offered only while the node's depth < `maxDepth` | `test/lf-placement.test.ts › "TREE-13"` |
 | TREE-14 | Package scope | a package node is plan-bound: its merge is refused `scope` (naming the path) for a changed path outside its split child's `files` or matching its `forbidden`; split files are exempt | `test/lf-merge-target.test.ts › "TREE-14"` |
 | TREE-15 | Split inside the contract (R3A.T2, owner B10) | `split`/`submit_split` of a package node refuse a child whose `files` leave the node's contract (naming the path) or lie in its `forbidden`; the children inherit the node's `forbidden`; a node without a contract (a root) is not checked | `test/lf-split.test.ts › "TREE-15"` |

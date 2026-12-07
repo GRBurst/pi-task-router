@@ -196,6 +196,15 @@ export function submitSplitTool(base: LiveSplit, node: string, session?: string)
 
 // ── E16 = opus: the root's plan comes from an author ticket (LF18.T4, spec TREE-12 b) ──
 
+/** rv-lf18 m2 (D133): the roots whose Opus author was unavailable, by tree (this process): the main's `split` of such a root stands, the
+ *  unit keeps its drawn arm (intention to treat). A restart forgets it: `plan_request` then asks the author again. */
+const authorLost = new WeakMap<object, Set<string>>();
+const lost = (d: SplitDeps, root: string): boolean => authorLost.get(d.nodes.tree)?.has(root) === true;
+/** The author could not give the plan: the root's split is the main's from now on; the reply says so. */
+const unavailable = (d: SplitDeps, root: string, why: string): PlanResult => {
+  authorLost.set(d.nodes.tree, (authorLost.get(d.nodes.tree) ?? new Set()).add(root));
+  return { status: "error", reason: "author-unavailable", detail: `the plan author is unavailable (${why}): the root's plan is yours to write this time: call split` };
+};
 /** The refusal of the main's `split` of the root while the request's E16 is `opus`. */
 export const ROOT_PLAN_BY_AUTHOR = "the root's plan comes from plan_request in this session, not from split: call plan_request with the request's "
   + "slug, request, acceptance and files; split applies to the packages below the root";
@@ -225,14 +234,14 @@ export function topPlanFlow(d: SplitDeps): (input: PlanInput, signal?: AbortSign
       const grounded = await ground(d.git.grepWord ? { grepWord: d.git.grepWord } : undefined, root.worktree, input);
       if (!grounded.ok) return { status: "refused", reason: "grounding", detail: `grounding failed: ${grounded.misses.join("; ")}` };
       const rv = d.review;
-      if (!rv || !rv.overseer.ready()) return { status: "error", reason: "author-unavailable", detail: "the plan author is unavailable (the spawn API or the router's policy is not ready)" };
+      if (!rv || !rv.overseer.ready()) return unavailable(d, root.id, "the spawn API or the router's policy is not ready");
       const caps = d.nodes.caps(root.id), tier = d.nodes.strategy.sessionTier(d.nodes.arms()), budget = { lines: d.nodes.strategy.tierBudget(tier, "standard"), tier };
       const map = d.git.lsFiles ? await d.git.lsFiles(root.worktree, REPO_MAP) : [];
       const out = await rv.overseer.run({ role: "plan-author", input: topPlanInput(input, grounded.files, map, { worktree: root.worktree, ...caps, lines: budget.lines, tier }),
         cwd: rv.base(), worktree: root.worktree, prompt: TOP_PLAN_PROMPT, submit: topPlanSubmit(root, caps, budget), ...(signal && { signal }),
         arms: armsToLines(d.nodes.requestArms(root.id)) });
       if (signal?.aborted || (!out.ok && out.outcome === "aborted")) return { status: "error", reason: "aborted", detail: "aborted" };
-      if (!out.ok) return { status: "error", reason: "author-unavailable", detail: `the plan author is unavailable (${out.outcome})${out.why ? `: ${out.why}` : ""}` };
+      if (!out.ok) return unavailable(d, root.id, `${out.outcome}${out.why ? `: ${out.why}` : ""}`);
       const r = await serial(d.nodes.tree, () => splitNow(d, nodeOf(d.nodes.tree.tree(), root.id), { summary: out.value.summary, children: out.value.children }, true));
       if (!r.ok) return { status: "error", reason: "git", detail: r.errors.join("; "), reviewId: out.reviewId };
       const v = r.value;
@@ -258,7 +267,7 @@ export function splitTool(d: SplitDeps, ready: () => Promise<void> = async () =>
       if (p.node !== undefined && typeof p.node !== "string") return errorReply("node must be a node id");
       const node = p.node === undefined ? activeRoot(t, d.branches) : nodeOf(t, p.node as string);
       if (p.node === undefined && !node) return errorReply("no active node: start the request node with start_branch, or give node");
-      if (node && node.parent === undefined && d.nodes.requestArms(node.id).E16 === "opus") return errorReply(ROOT_PLAN_BY_AUTHOR);
+      if (node && node.parent === undefined && d.nodes.requestArms(node.id).E16 === "opus" && !lost(d, node.id)) return errorReply(ROOT_PLAN_BY_AUTHOR);
       const r = await splitNode(d, node?.id ?? (p.node as string | undefined), p);
       if (!r.ok) return errorReply(r.errors.join("; "));
       const { review, ...split } = r.value, v = { ...split, ...(review && { review: verdictOf(review) }) };
