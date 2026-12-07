@@ -218,10 +218,10 @@ The rest are written by a local-first merge gate only (a local-first session); t
 (`small` \| `standard` \| `large` \| `over`) the diff's; `node` the node merged. On a `review`: `reviewer` (`haiku` \| `sonnet` \| `opus`
 \| `qwen`) the reviewer chosen, `binding` (bool) whether its verdict can block (an advisory review's cannot), `overCap` (bool) the
 review read a cut input (numstat, check output, the riskiest hunks) because the diff exceeded the large tier, `rereview` (bool, from
-0.5.0) a later round that read only the changes since the commit the node's last review judged, `sample` (`inert` \| `ungated` \|
-`shadow`, from 0.5.0) a spot-check's sampled unit (`role: spot`, advisory, after the merge) and `of` what it reviews (the merged branch,
+0.5.0) a later round that read only the changes since the commit the node's last review judged, `sample` (`inert` \| `ungated`, from 0.5.0;
+`shadow`, written from 0.8.0 with E17's arms) a spot-check's sampled unit (`role: spot`, advisory, after the merge) and `of` what it reviews (the merged branch,
 the shadowed review id, the ungated child's name), `batch` (string[] of node ids, from 0.5.0 while E4 is on) the leaves a batch review
-covers (their `merge` lines have no `reviewId`; a batched unit is never in E17). A local-first review's `member` is the one `localFirst.reviewers`
+covers (their `merge` lines have no `reviewId`; a batched unit is never in E17: E17's two strata are both reviews of a `small` diff (`actualTier` `small`) and are told by `binding`: true = the `small` stratum (qwen against Sonnet, both binding), false = the `inert-like` one (qwen against Haiku, both advisory: a standard-class change that holds only tests and inert files); neither `tier` nor `class` tells them, and an elevated change is in neither). A local-first review's `member` is the one `localFirst.reviewers`
 names for `reviewer`, outside the Opus budget; an advisory review's `revise`, or its failure, does not stop the merge. The roles `spot`, `fit`,
 `corrective`, `integration` and the fallbacks `local-unavailable` (a local reviewer could not run: from 0.8.0 a qwen review of E17 that its
 server could not run, on the line of the stratum's cloud reviewer that ran instead, `reviewer` naming it, `arms` still `E17=qwen`) and `transient` (the retries of
