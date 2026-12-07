@@ -306,3 +306,13 @@ test("Q-1 r081 a rejection claiming a window without its reading derives it at 1
   }
   assert.deepEqual(parseQuota("openai", rej("five_hour", { "retry-after": "3600" }), NOW), []);
 });
+
+// r081 item 4 (rv-r3 L2; spec Q-4, D127/D128): a scoped reading binds the reviewers whose model id names its family and nothing else:
+// a scope that names no model family (one no reviewer's id contains, nor the provider's name) binds nothing, as intended.
+test("Q-4 r081 a scoped reading whose scope is no model family of the ask binds nothing", () => {
+  for (const scope of ["zzz", "anthropic", "weekly"]) {
+    for (const cls of ["standard", "elevated"] as const) assert.equal(rule(scopedView({ [scope]: 1 }), asked(FULL, cls)), "go", `${scope} ${cls}`);
+  }
+  // a family of a lower tier binds that tier alone: the reviewer itself goes
+  assert.equal(rule(scopedView({ haiku: 1 }), asked(FULL)), "go");
+});

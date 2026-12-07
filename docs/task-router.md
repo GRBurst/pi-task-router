@@ -552,7 +552,10 @@ REV-9; design `docs/local-first/design.md` §5.6).
   `representative-claim` names one model's weekly window (`seven_day_opus`),
   with no unified window exhausted in it, gives one *scoped* reading for
   that model family (7d, utilization 1, the response's unified reset), kept
-  until its reset like the others and writing no threshold line (D127).
+  until its reset like the others and writing no threshold line (D127). A
+  scoped reading binds only the reviewers whose model id names its family
+  (the provider's name is no family): a scope that matches no model binds
+  nothing, by design (Q-4, D127, D128).
   A rejection whose claim names a unified window (`five_hour`, `seven_day`)
   that no window reading shows exhausted (its utilization or reset header
   missing) reads that window at 1 until its own reset, else the response's
