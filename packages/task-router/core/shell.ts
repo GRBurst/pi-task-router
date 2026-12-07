@@ -357,7 +357,8 @@ export function install(pi: PiLike, deps: Deps) {
   let active = false;
   let told = false;
   // The status line (design §2.5, OQ12): local-first (PRO-2), and an active force (plan Q4); cloud-first without a force or a hint
-  // never touches it. A force can change outside an event with a ctx (a forced spawn counts down), so the last UI and main model are kept.
+  // never touches it. A force can change outside an event with a ctx (a forced spawn counts down), so the last UI is kept; `main`
+  // is the main model at the session's start (or the start model the router set), for the `session` line only (rv-lf19 n1).
   let ui: any, main: string | undefined, shown = false, hint: Trip | undefined;
   const render = (): void => {
     const f = force.port.active(), p = profile.current();
@@ -466,14 +467,6 @@ export function install(pi: PiLike, deps: Deps) {
     else for (const p of problems) console.warn(`task-router: ${p}`);
   };
   pi.on("session_start", (e, ctx) => { pending = undefined; begin(e, ctx); return pending; });
-  // The main model on the status line (OQ12) follows `model_select` in a local session (RET-1 f: per session), registered at its
-  // first local start or switch, so a cloud-first session's hooks stay (AC-N3).
-  let modelSelectOn = false;
-  const attachModelSelect = (): void => {
-    if (modelSelectOn) return;
-    modelSelectOn = true;
-    pi.on("model_select", (e, ctx) => { if (localSession()) showStatus(ctx, e?.model); });
-  };
   // `/profile` (PRO-2, S34): one entry (the store), one `profile` line, the status line.
   pi.registerCommand?.("profile", { description: "Show or switch the routing profile: /profile [cloud-first | local-first]",
     handler: profileCommand(profile, { gate: () => {
@@ -566,7 +559,7 @@ export function install(pi: PiLike, deps: Deps) {
   const attachMainHold = mainHold(pi, holds, { on: (ctx) => profile.current() === "local-first" && !isChild(ctx),
     queued: localQueued, boundMs: () => lqs.mainHoldSec * 1000 });
   const ensureLocalTools = (): void => {
-    if (localSession()) { lm.attach(); attachModelSelect(); }
+    if (localSession()) lm.attach();
     if (profile.current() === "local-first") { attachMainHold(); attachQuota(); } // LOC-6 b (LF10.T5); Q-1 b (LF9.T3)
     const ts = lm.tools(), out = ts.filter((t) => !t.on).map((t) => t.name);
     if (out.join() === idle.join()) return;

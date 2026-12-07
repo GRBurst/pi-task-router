@@ -39,7 +39,8 @@ test("statusText: nothing without a force or a hint; the force, then the hint", 
   for (const [x, want] of cases) assert.equal(statusText(x), want, JSON.stringify(x));
 });
 
-test("status: a local session sets task-router to local-first, whatever its main model, also after a model_select", () => {
+// rv-lf19 n1: the line names no main model since LF19.T1, so a local session registers no model_select hook either.
+test("status: a local session sets task-router to local-first, whatever its main model, also after a model_select (no hook)", () => {
   const h = harness({ policyApi: 3, settings: { mode: "local" } });
   const a = withStatus(LOCAL);
   h.f.fire("session_start", {}, a.ctx);
@@ -52,6 +53,7 @@ test("status: a local session sets task-router to local-first, whatever its main
   assert.deepEqual(b.calls.at(-1), ["task-router", "local-first"]);
   g.f.fire("model_select", { model: SONNET, previousModel: LOCAL, source: "cycle" }, b.ctx);
   assert.deepEqual(b.calls.at(-1), ["task-router", "local-first"]);
+  assert.ok(!g.f.hookNames().includes("model_select"), "no model_select hook");
 });
 
 test("status: default mode never touches the status line and registers no model_select hook", () => {
