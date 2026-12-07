@@ -217,3 +217,15 @@ test("M2: a t2 package card counts one open worker contact", async () => {
   assert.ok("reject" in await spawn(s.h, "p3", card({ package: "auth.form", t2: ["security"] } as never)));
   assert.equal(contacts().length, 1);
 });
+
+// r081 item 1: a `worker` contact of a card forced onto a model that no member of `models` has: `member` is "" (as in the spawn line,
+// where a non-member start has no `workerMember`) and `model` is the forced model; a consumer keys on `model`.
+test("a forced non-member t2 package card counts its worker contact with member \"\" and the forced model", async () => {
+  const { s } = await packaged();
+  const ctx = { hasUI: false, modelRegistry: { find: (p: string, id: string) => (`${p}/${id}` === "other/model" ? { provider: p, id } : undefined), getAvailable: () => [] },
+    ui: { notify: () => undefined, setStatus: () => undefined }, sessionManager: s.ctx.sessionManager, cwd: s.ctx.cwd };
+  await s.h.f.commands.get("force")!.handler("other/model", ctx);
+  const t2 = accepted(await spawn(s.h, "p2", card({ files: ["src/form/a.ts"], package: "auth.form", t2: ["security"] } as never))) as Placed;
+  assert.equal(t2.model, "other/model");
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "contact").map((l) => [l.node, l.kind, l.member, l.model]), [["auth.form", "worker", "", "other/model"]]);
+});
