@@ -112,6 +112,8 @@ test("TREE-12 opus", async () => {
   assert.deepEqual(tickets.map((t) => t.args.name.replace(/-[0-9a-f]+$/, "").replace(/-\d+$/, "")), ["ovs-plan-author"]);
   assert.equal((tickets[0]!.policy as { model?: string }).model, s.h.router.settings.models.opus!.model);
   assert.deepEqual(s.h.lines().filter((l) => l.event === "review").map((l) => [l.role, l.arms]), [["plan-author", ["E16=opus"]]]);
+  // rv-lf18m nit 3: the root's branch is on it (D131's join), so a consumer tells the author's root from the main's (D133 b) without time order
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "review").map((l) => l.branch), ["lm/auth"]);
   // stored as the root's split, like the main's: the op without a review mark, one `choice` split line, no plan review
   const planLines = renderSplit("auth", PLAN).trimEnd().split("\n").length;
   assert.deepEqual(s.ops().filter((o) => o.op === "split"), [{ v: 1, op: "split", node: "auth", plan: PLAN }]);
@@ -171,6 +173,7 @@ test("TREE-12 opus: an unavailable author → the main's split of the root stand
   assert.equal(x.details.reason, "author-unavailable");
   assert.deepEqual(s.h.lines().filter((l) => l.event === "review").map((l) => [l.role, l.attempt, l.member, l.outcome, l.fallback ?? null, l.arms]),
     [["plan-author", 1, "opus", "error", null, ["E16=opus"]], ["plan-author", 2, "sonnet", "error", "error", ["E16=opus"]]]);
+  assert.deepEqual(s.h.lines().filter((l) => l.event === "review").map((l) => l.branch), ["lm/auth", "lm/auth"], "the failed author's lines join the root too (nit 3)");
   assert.deepEqual(s.h.lines().filter((l) => l.event === "split"), [], "nothing stored by the author");
   // the main's split of the root now stands; the request is still in its drawn arm
   const y = await s.call("split", { summary: PLAN.summary, children: PLAN.children } as never);

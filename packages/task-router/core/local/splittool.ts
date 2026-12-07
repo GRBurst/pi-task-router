@@ -238,7 +238,7 @@ export function topPlanFlow(d: SplitDeps): (input: PlanInput, signal?: AbortSign
       const caps = d.nodes.caps(root.id), tier = d.nodes.strategy.sessionTier(d.nodes.arms()), budget = { lines: d.nodes.strategy.tierBudget(tier, "standard"), tier };
       const map = d.git.lsFiles ? await d.git.lsFiles(root.worktree, REPO_MAP) : [];
       const out = await rv.overseer.run({ role: "plan-author", input: topPlanInput(input, grounded.files, map, { worktree: root.worktree, ...caps, lines: budget.lines, tier }),
-        cwd: rv.base(), worktree: root.worktree, prompt: TOP_PLAN_PROMPT, submit: topPlanSubmit(root, caps, budget), ...(signal && { signal }),
+        cwd: rv.base(), worktree: root.worktree, branch: root.branch, prompt: TOP_PLAN_PROMPT, submit: topPlanSubmit(root, caps, budget), ...(signal && { signal }),
         arms: armsToLines(d.nodes.requestArms(root.id)) });
       if (signal?.aborted || (!out.ok && out.outcome === "aborted")) return { status: "error", reason: "aborted", detail: "aborted" };
       if (!out.ok) return unavailable(d, root.id, `${out.outcome}${out.why ? `: ${out.why}` : ""}`);

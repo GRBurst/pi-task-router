@@ -817,6 +817,26 @@ test("REV-6 the last line of a fallen-back review whose transient retries ran ou
   assert.equal(y.h.lines().filter((l) => l.event === "review").at(-1)!.fallback, "transient");
 });
 
+// rv-lf18m minor 4 (PE-6 a): qwen's own failure first, then an outage, then the cloud reviewer's retries: `attempt` reaches 5, every line after the fall
+// back `local-unavailable` (the consumer's LOGS.md says "reaches 3").
+test("REV-6 attempt numbers: qwen's own failure, an outage, then the cloud reviewer's two retries are attempts 1–5 (PE-6 a)", async () => {
+  const x = qwenRig("small");
+  let answered = 0;
+  x.on.each = async () => {
+    for (const sp of x.h.a.apiSpawns.slice(answered)) {
+      answered++;
+      if (!sp.result.ok) continue;
+      if (answered === 1) x.h.a.emit({ type: "kill", name: sp.args.name, ts: 0 }); // attempt 1: qwen's own (a kill)
+      else x.h.a.emit({ type: "error", name: sp.args.name, reason: "503 Service Unavailable", ts: 0 }); // qwen again: down; then Sonnet: limits
+    }
+  };
+  const out = await x.run();
+  assert.equal(out.ok, false);
+  assert.deepEqual(x.reviews().map((l) => [l.attempt, l.member, l.outcome, l.fallback]), [
+    [1, "qwen-local", "error", null], [2, "qwen-local", "error", "error"],
+    [3, "sonnet", "error", "local-unavailable"], [4, "sonnet", "error", "local-unavailable"], [5, "sonnet", "error", "local-unavailable"]]);
+});
+
 // rv-lf18 n2: the steer ticket's quota ask is a `corrective` contact: the kind its contact line has (the rule treats it as the open-ended or
 // bounded non-review it is, as before: `worker` and `corrective` are both outside S43's reviews).
 test("the quota ask of a steer ticket is a corrective contact (n2)", async () => {

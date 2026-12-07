@@ -307,12 +307,12 @@ and fallback member.
   advisory) go to the local model at the same strength. Never `standard` and above,
   never an elevated change, never a batch's review (E4), and it never changes
   whether a review happens; the E17 arm is on the lines of those strata's reviews
-  alone. A qwen review its server cannot run (down, no free slot, a provider error, no
-  answer while its request still waits in the local queue) goes to the stratum's cloud reviewer, Sonnet or Haiku, at once and without a
+  alone. A qwen review its server cannot run (down, no free slot, a provider error, its request left
+  the local queue by the hook timeout) goes to the stratum's cloud reviewer, Sonnet or Haiku, at once and without a
   retry on qwen: that attempt's line has `fallback: local-unavailable` and the
   reviewer that ran, and every line of the review keeps `E17=qwen` (the unit is
-  analysed as assigned). A qwen verdict that is invalid, a qwen child that idles twice without a verdict
-  and one that times out while running are qwen's own result: no fallback.
+  analysed as assigned). A qwen verdict that is invalid, a qwen child that idles twice without a verdict,
+  one that times out while running (the time its request waits in the local queue is not on the `timeoutSec` clock), a kill and a child that is gone are qwen's own result: no fallback.
   A qwen review is as bounded as any: the same payload (goal, checks with the red
   run, numstat, diff), read-only tools, the verdict tool, a fresh child (never the
   author's session), and its requests wait in the local queue like a local child's.
@@ -359,7 +359,7 @@ pause or error of a child holder hands the stream over at once.
   shutdown of a child) leaves the queue at once, and the next waiter moves
   up. A child's or review's wait ends after `hookTimeoutSec` (600, the
   actor's timeout); the main's after `mainHoldSec` (600), whether or not
-  pi gives it an abort signal. Then the request is sent anyway.
+  pi gives it an abort signal. Then the request is sent anyway; a qwen review's attempt ends there (it falls back, REV-6).
 - *Slots and `queueMaxSec`.* The queue is per request, inside running
   sessions; a member's `slots` and `queueMaxSec` stay the spawn-level limit
   (how many children a member runs, and how long a spawn waits for a free
@@ -574,7 +574,7 @@ REV-9; design `docs/local-first/design.md` §5.6).
   episode, and never after a spawn the actor refused. A wait with a
   `scope` (a per-model window) holds only its own model. A reviewer child that loads quota-wait itself does not fail: its turn
   is held. While quota-wait lists the child's session, the attempt's
-  `overseer.timeoutSec` clock stands and no reminder is sent (D125).
+  `overseer.timeoutSec` clock stands and no reminder is sent (D125); so it does while the child's request waits in the local queue (a qwen review's wait is the stream's, not the model's).
 - *The fallback (without quota-wait).* Each overseer attempt on a cloud
   member (leaf and integration reviews, plan reviews, spot-checks,
   correctives, steers) first asks the fallback rule, with the provider's

@@ -735,6 +735,46 @@ test("RND-5: the shadow share is in the session's snapshot with E17 (m5)", () =>
   assert.equal(bad.e17ShadowShare(), undefined);
 });
 
+// rv-lf18m nit 2 (D133, RND-5): whether E16 is inert is frozen with the snapshot, in the direction that changes draws: a session that began with
+// E16 inert (no plans component) stays so after a resume with plans on (no arm appears mid-request); one that began with it active loses it
+// at once when plans turn off (its `plan_request` is gone: the main's `split` of the root must stay open, D133's liveness), and has it back with plans.
+test("D133 (nit 2): E16's inertness is frozen at the session's start: inert stays inert; an active E16 follows the plans component off and on", () => {
+  let plans = false;
+  const inert = (id: FactorId): boolean => id === "E16" && !plans;
+  const settings = parseSettings({ ...LF, experiments: { factors: { E16: SECOND(2) } } }, LATER).settings;
+  const unit = ["request", "s-main:auth"] as const, e: { type: string; data: any }[] = [];
+  const first = createArmStore((type, data) => e.push({ type, data }), FACTORS, inert);
+  first.start("s-main", [], settings.experiments, LATER);
+  assert.deepEqual(first.armsFor(...unit), [], "plans off at the start: inert");
+  assert.deepEqual(e[0]!.data.inert, ["E16"], "the entry freezes it");
+  const branch = e.map((x) => ({ type: "custom", customType: x.type, data: x.data }));
+  plans = true; // the resume with plans on
+  const resumed = createArmStore(() => { throw new Error("the snapshot is written once"); }, FACTORS, inert);
+  resumed.start("s-main", branch, settings.experiments, LATER);
+  assert.deepEqual(resumed.armsFor(...unit), [], "still inert: no arm appears in a session that began without it");
+  // a session that began with plans on: E16 is drawn; the entry freezes nothing
+  const on: { type: string; data: any }[] = [];
+  const live = createArmStore((type, data) => on.push({ type, data }), FACTORS, inert);
+  live.start("s-main", [], settings.experiments, LATER);
+  assert.deepEqual(live.armsFor(...unit), ["E16=opus"]);
+  assert.equal(on[0]!.data.inert, undefined);
+  const kept = on.map((x) => ({ type: "custom", customType: x.type, data: x.data }));
+  for (const [now, want] of [[false, []], [true, ["E16=opus"]]] as const) {
+    plans = now;
+    const again = createArmStore(() => { throw new Error("the snapshot is written once"); }, FACTORS, inert);
+    again.start("s-main", kept, settings.experiments, LATER);
+    assert.deepEqual(again.armsFor(...unit), want, `plans ${now ? "on" : "off"} after the start`);
+  }
+  // an entry without the field (taken before it) or a malformed one: only the live reading
+  plans = true;
+  const { inert: _, ...old } = e[0]!.data;
+  for (const data of [old, { ...old, inert: "E16" }]) {
+    const legacy = createArmStore(() => undefined, FACTORS, inert);
+    legacy.start("s-main", [{ type: "custom", customType: e[0]!.type, data }], settings.experiments, LATER);
+    assert.deepEqual(legacy.armsFor(...unit), ["E16=opus"]);
+  }
+});
+
 test("stage 5: without the settings no stage-5 factor is drawn: no arm on any line, the defaults", async () => {
   const a = stage5({});
   const n = await a.start({ slug: "feat", goal: "do", check: "true", estimate: { kind: "code", lines: 30 } });
