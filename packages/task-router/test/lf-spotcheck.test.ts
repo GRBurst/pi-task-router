@@ -3,7 +3,8 @@
 // Which units are sampled is a deterministic draw per unit (D79): the instrument, not a factor (no `arms` entry).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SAMPLE_KINDS, spotDue } from "../core/local/spot.ts";
+import { SAMPLE_KINDS, shadowShare, spotDue, type SpotUnit } from "../core/local/spot.ts";
+import { parseSettings } from "../core/settings.ts";
 import { ENUMS_V2 } from "../core/outcome.ts";
 import type { Verdict } from "../core/local/verdict.ts";
 import { APPROVE, REVISE, finding } from "./merge-rig.ts";
@@ -30,9 +31,9 @@ test("sample", () => {
 
 /** A local-first session that samples every spot unit (`spotCheckShare` 1 unless given); the actor answers each overseer with
  *  APPROVE, a spot-check with the next of `spots` (default APPROVE). `settled(n)`: waits until `n` spot review lines are written. */
-function spotRig(share = 1) {
-  const raw = { ...LF, localFirst: { experimental: true, spotCheckShare: share }, mergeGate: { extraChecks: ["true"] } };
-  const s = treeRig(raw, undefined, { apiExt: true });
+function spotRig(share = 1, more: Record<string, unknown> = {}) {
+  const raw = { ...LF, localFirst: { experimental: true, spotCheckShare: share }, mergeGate: { extraChecks: ["true"] }, ...more };
+  const s = treeRig(raw, undefined, { apiExt: true, ...(more.experiments !== undefined && { extra: { settings: parseSettings(raw, "9.9.9").settings } }) });
   provideSkills(s.h, ["tdd-implementation-planner", "code-reviewer"]);
   const spots: Verdict[] = [];
   let answered = 0;
@@ -131,4 +132,43 @@ test("M3: two same-name ungated children of two sessions draw independently", as
   };
   assert.deepEqual(await run(hit, 1), [["ungated", "scout"]]);
   assert.deepEqual(await run(miss, 0), []);
+});
+
+// LF18.T5a (spec REV-11, D87; design §5.4): a review in an E17 stratum is shadowed at `localFirst.e17ShadowShare` (0.5), in both
+// arms; every other review keeps `spotCheckShare`. The shadow is the CON-8 ticket (a fresh Opus reviewer after the merge,
+// `sample: shadow`, `of` the shadowed review's id) and its line carries the arm of the shadowed review.
+test("REV-11 the shadow rate: e17ShadowShare in an E17 stratum, in both arms; spotCheckShare outside", () => {
+  const s = { spotCheckShare: 0.1, e17ShadowShare: 0.5 };
+  const unit = (arm: string | undefined, i: number): SpotUnit => ({ sample: "shadow", unit: `rv-${arm}-${i}`, of: `rv-${arm}-${i}`, input: async () => "", cwd: ".",
+    ...(arm && { arms: [`E17=${arm}`] }) });
+  const freq = (arm: string | undefined, share: { spotCheckShare: number; e17ShadowShare: number }) => {
+    const us = Array.from({ length: 20000 }, (_, i) => unit(arm, i));
+    return us.filter((u) => spotDue(u.sample, u.unit, shadowShare(u, share))).length / us.length;
+  };
+  // 0.5 in both arms (the stratum does not change the rate: the units are the strata's reviews, drawn per review id)
+  for (const arm of ["cloud", "qwen"]) assert.ok(Math.abs(freq(arm, s) - 0.5) <= 0.02, `${arm}: ${freq(arm, s)}`);
+  // outside E17 (no E17 arm on the review): spotCheckShare
+  assert.ok(Math.abs(freq(undefined, s) - 0.1) <= 0.02, `outside: ${freq(undefined, s)}`);
+  assert.deepEqual([shadowShare(unit("qwen", 0), s), shadowShare(unit("cloud", 0), s), shadowShare(unit(undefined, 0), s)], [0.5, 0.5, 0.1]);
+  // an arm of another factor is no E17 stratum; the two shares are settings: 1 and 0 are the edges
+  assert.equal(shadowShare({ ...unit(undefined, 0), arms: ["E3=sonnet"] }, s), 0.1);
+  assert.equal(shadowShare(unit("qwen", 0), { spotCheckShare: 0, e17ShadowShare: 1 }), 1);
+  // only a gate review's shadow is E17's: an inert merge or an ungated child's sample keeps spotCheckShare whatever its arms
+  assert.equal(shadowShare({ ...unit("qwen", 0), sample: "inert" }, s), 0.1);
+});
+
+test("REV-11 end to end: a small review with E17 is shadowed (e17ShadowShare 1), a standard-tier one is not (spotCheckShare 0); the shadow's line carries the arm", async () => {
+  const x = spotRig(0, { localFirst: { experimental: true, spotCheckShare: 0, e17ShadowShare: 1 }, experiments: { cloudOnlyShare: 0, factors: { E17: { enabled: true, weights: [0, 1] } } } });
+  // 40 lines: small, in the small stratum; E17 = qwen
+  const g = await x.node("feat", { "src/feat.ts": code(40) });
+  assert.equal(g.status, "merged");
+  await x.settled(1);
+  const gate = x.lines("review").find((l) => l.role === "merge")!, shadow = x.spotLines()[0]!;
+  assert.deepEqual([gate.reviewer, gate.binding, gate.arms], ["qwen", true, ["E17=qwen"]]);
+  assert.deepEqual([shadow.sample, shadow.of, shadow.member, shadow.binding, shadow.arms], ["shadow", g.reviewId, "opus", false, ["E17=qwen"]]);
+  // 100 lines: the standard tier (Opus), in no stratum: no E17 arm, spotCheckShare 0: no shadow
+  const h = await x.node("big", { "src/big.ts": code(100) });
+  assert.equal(h.status, "merged");
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(x.spotLines().length, 1, "the standard-tier review is no E17 shadow");
 });

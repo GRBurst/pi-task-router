@@ -329,7 +329,7 @@ factors with `enabled` by settings.
 | `lf-integration` CON-13 | the integration reviewer from the leaf's drawn tier, not the combined diff's actual size | the reviewer property | [x] |
 | `lf-integration` CON-14 | a ticket for every node merge | the "ticket iff `integrationReview`" property | [x] |
 | `lf-integration` over-cap | the full diff sent, no `overCap` | input ≤ `overCapBytes`, `overCap: true` | [x] |
-| `lf-spotcheck` REV-11 | the E17 shadow drawn with `spotCheckShare` | the 0.5 frequency per arm | [ ] |
+| `lf-spotcheck` REV-11 | the E17 shadow drawn with `spotCheckShare` | the 0.5 frequency per arm | [x] |
 | `lf-api3` XR-3 | the fake ignores `signal` | the aborted hold settles | [ ] |
 | `lf-lqueue` XR-3 (LF10.T6) | an aborted waiter stays queued | the next waiter is granted at once | [x] |
 | `lf-outcome` ENUMS_V2 | a builder writes `kind: "other"` | the `∈ ENUMS_V2` assertion | [x] |
@@ -2406,13 +2406,20 @@ gains E0b, `EVENTS_V2` `refuse`, `ENUMS_V2` `refuse.reason`), the commit message
   `lf-reviewer` "REV-5" (a 600-case property + the strata by hand), `lf-reviewer-gate` "REV-5 the arm is in-stratum only" (small → qwen with the arm;
   standard and elevated → Opus, no E17 arm; plant seen: the filter off → red). Red seen: the table ignored E17. The qwen review's availability and bounds are T6, T7.
 
-#### LF18.T5a E17 shadow reviews (REV-11, D87) `[ ] todo`
+#### LF18.T5a E17 shadow reviews (REV-11, D87) `[x] done`
 - Files: `core/local/spot.ts`; test `lf-spotcheck` "REV-11".
 - RED: with `localFirst.e17ShadowShare = 0.5`, a review in an E17 stratum is shadowed with probability 0.5 in both arms
   (frequencies over 20 000 units within ±2 % per arm and stratum); the shadow = a fresh Opus reviewer (CON-8, both arms),
   after the merge, `review.sample = "shadow"`, `of` = the shadowed review id, the arm of the
   shadowed review on the line; outside E17 the shadow rate stays `spotCheckShare`.
 - GREEN: `shadowShare(unit) = inE17(unit) ? s.e17ShadowShare : s.spotCheckShare` in `spotDue`.
+- As built (lf18): `shadowShare(u, shares)` in `spot.ts` (a `shadow` sample whose `SpotUnit.arms` hold `E17=…`, either level: `e17ShadowShare`, else
+  `spotCheckShare`), used by `spotCheck`; `SpotPorts.share()` became `shares(): {spotCheckShare, e17ShadowShare}` (the install passes the settings'
+  `localFirst`). `merge.ts` puts the shadowed review's arms (`armsToLines(drawn)`, E17 only in-stratum: T5) on the `SpotUnit`, so the shadow's own line
+  carries them (`RunArgs.arms`). The draw stays the CON-8 one per review id (D79), so both arms are shadowed at the same rate. Tests: `lf-spotcheck`
+  "REV-11 the shadow rate …" (20 000 units per arm: qwen and cloud at 0.5 ± 2 %, outside at 0.1 ± 2 %; the edges; inert/ungated samples unaffected) and
+  "REV-11 end to end …" (a small review with E17 → shadowed, `of` = its review id, arms `["E17=qwen"]`; a standard-tier one → none at `spotCheckShare` 0). Red seen:
+  `shadowShare` missing. Plant seen red: `shadowShare` returning `spotCheckShare` (§11 row ticked).
 
 #### LF18.T6 qwen fallback, intention to treat (REV-6, RND-7) `[ ] todo`
 - Files: `core/local/overseer.ts`; test `lf-reviewer-gate` "REV-6", "RND-7".

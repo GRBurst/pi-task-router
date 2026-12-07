@@ -510,7 +510,10 @@ Every time the router asks a cloud model about a node on its own behalf is a
   not on every replay. Its `review` line says `role: spot`, `sample` (`inert`,
   `shadow`, `ungated`) and `of` (the merged branch, the shadowed review id,
   the child's name). A spot verdict is logged only: it never reverts or
-  blocks. Cloud-first keeps its own spot-check (`spotCheck.share`).
+  blocks. A gate review in an E17 stratum (`E17` on its arms, either level) is
+  shadowed at `localFirst.e17ShadowShare` (0.5) instead, in both arms; the
+  shadow's line carries the shadowed review's arms. Cloud-first keeps its own
+  spot-check (`spotCheck.share`).
 - *Batching.* While E4 is on, consecutive small or inert leaves of one parent
   merge into it with their checks only, up to the E5 cap: 150 changed lines
   per batch, or 300 where E5 draws `300`; an elevated or larger leaf is reviewed on its own and closes the

@@ -869,7 +869,8 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     const at = { cwd: p.branches.facts.mainCheckout.get(repo) ?? repo, node: { id: self!.id, ...counted }, ...(line && { line }), commit, branch };
     if (shadowed) {
       const sh = shadowed;
-      seen.spot = ({ ...at, sample: "shadow", unit: sh.reviewId, of: sh.reviewId, targets: new Set(sh.paths), input: async () => spotInput.shadow(sh.reviewId, sh.input) });
+      seen.spot = ({ ...at, sample: "shadow", unit: sh.reviewId, of: sh.reviewId, targets: new Set(sh.paths), input: async () => spotInput.shadow(sh.reviewId, sh.input),
+        arms: armsToLines(drawn) }); // REV-11: the shadowed review's arms (E17 decides the share, and rides the shadow's line)
     } else if (reviewId === undefined && choice?.reviewer === "none") {
       const from = target.sha;
       seen.spot = ({ ...at, sample: "inert", unit: `${branch}@${commit}`, of: branch, targets: new Set(st.map((f) => f.path)),
