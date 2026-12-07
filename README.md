@@ -117,7 +117,7 @@ The details: `docs/task-router.md` (Routing profiles, Local components).
 The repository is also a pi package with one extension, the router:
 
 ```sh
-pi install git:github.com/GRBurst/pi-task-router@v0.6.0
+pi install git:github.com/GRBurst/pi-task-router@v0.7.0
 ```
 
 Its settings are `~/.pi/agent/task-router/settings.json` (keys and defaults:
