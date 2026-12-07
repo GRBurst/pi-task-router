@@ -403,6 +403,31 @@ test("LOC-6 `queued`: a session's request waits in the queue now; not once grant
   assert.equal(h.queued("b"), false, "granted");
 });
 
+// rv-lf18m minor 1: the overseer asks whether a session's request left the queue by the actor's hook timeout (REV-6's slot timeout); an Esc,
+// a kill or a grant is not one, and a session's kill or re-spawn forgets it.
+test("LOC-6 `timedOut`: a request that left the queue by the hook timeout, until the session is killed or spawned again", async () => {
+  const h = createHolds({ now: () => 0, sleep: () => new Promise(() => {}), affinityMs: () => 1000, queued: () => true, roleOf: () => "child", log: () => {} });
+  assert.equal(await h.hold("a"), "held");
+  assert.equal(h.timedOut("b"), false);
+  const esc = new AbortController(), w1 = h.hold("b", esc.signal);
+  esc.abort();
+  assert.equal(await w1, "aborted");
+  assert.equal(h.timedOut("b"), false, "an abort is no timeout");
+  const hook = new AbortController(), w2 = h.hold("b", hook.signal);
+  assert.equal(h.timedOut("b"), false, "still waiting");
+  hook.abort("timeout");
+  assert.equal(await w2, "timeout");
+  assert.equal(h.timedOut("b"), true);
+  assert.equal(h.timedOut("a"), false, "the holder");
+  h.onEvent({ type: "kill", name: "b", ts: 0 });
+  assert.equal(h.timedOut("b"), false, "a kill forgets it");
+  const w3 = h.hold("c", AbortSignal.abort("timeout"));
+  assert.equal(await w3, "timeout");
+  assert.equal(h.timedOut("c"), true, "a signal already aborted by the timeout");
+  h.onEvent({ type: "spawn", name: "c", by: "main", parent: "main", childSessionId: "s", ts: 0 });
+  assert.equal(h.timedOut("c"), false, "a re-spawn under the name forgets it");
+});
+
 // rv-lf10 m2 (LOC-6: "a holder releases without affinity"): Esc on a main that holds the stream ends its request with an aborted
 // assistant message; the stream goes to the next waiter at once, not after the affinity.
 test("LOC-6 b an aborted assistant message of the holding main releases at once (rv-lf10 m2)", async () => {

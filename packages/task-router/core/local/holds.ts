@@ -32,6 +32,8 @@ export function createHolds(d: HoldsDeps) {
   const open = new Map<string, string>();
   /** A session's role, taken at its first request: a ticket forgotten at its kill still logs as `review` in the kill's lines. */
   const roles = new Map<string, LQueueRole>();
+  /** rv-lf18m minor 1: the sessions whose request left the queue by the hook timeout (REV-6's slot timeout), until their kill or re-spawn. */
+  const expired = new Set<string>();
   const role = (sid: string): LQueueRole => roles.get(sid) ?? d.roleOf(sid);
   const line = (sid: string, holder: string | undefined, waitedMs: number, outcome: LQueueOutcome): void =>
     d.log({ name: sid, waiter: role(sid), ...(holder === undefined ? {} : { holder: role(holder) }), waitedMs, outcome });
@@ -56,12 +58,16 @@ export function createHolds(d: HoldsDeps) {
     if (rest.length) waits.set(sid, rest);
     else waits.delete(sid);
     line(sid, q.holder?.sid, d.now() - w.since, r);
+    if (r === "timeout") expired.add(sid);
     w.done(r);
     if (!rest.length) step({ type: "kill", sid });
   };
   /** S51: waits until `sid` holds the stream, its signal aborts, or `boundMs` passes. */
   const hold = (sid: string, signal?: AbortSignal, boundMs?: number): Promise<HoldResult> => {
-    if (signal?.aborted) return Promise.resolve(signal.reason === "timeout" ? "timeout" : "aborted");
+    if (signal?.aborted) {
+      if (signal.reason === "timeout") expired.add(sid);
+      return Promise.resolve(signal.reason === "timeout" ? "timeout" : "aborted");
+    }
     if (!roles.has(sid)) roles.set(sid, d.roleOf(sid));
     step({ type: "acquire", sid });
     if (q.holder?.sid === sid) return Promise.resolve("held");
@@ -83,6 +89,8 @@ export function createHolds(d: HoldsDeps) {
     hold,
     /** rv-lf18 M1: `sid` has a request waiting in the queue now (not granted, not left). */
     queued: (sid: string): boolean => waits.has(sid),
+    /** rv-lf18m minor 1: a request of `sid` left the queue by the actor's hook timeout (not an Esc, a kill or a grant): the slot timeout. */
+    timedOut: (sid: string): boolean => expired.has(sid),
     /** The request of `sid` ended (the main's `message_end`): its affinity starts. */
     end: (sid: string): void => step({ type: "end", sid }),
     drop,
@@ -101,7 +109,7 @@ export function createHolds(d: HoldsDeps) {
       } else if (e.type === "kill" || e.type === "error") drop(e.name);
       else if (e.type === "pause") for (const n of e.names) drop(n);
       // rv-lf10 n1: the actor may reuse a name (a re-spawn) for another role; a kill forgets it after its lines, a spawn anyway
-      if (e.type === "kill" || e.type === "spawn") roles.delete(e.name);
+      if (e.type === "kill" || e.type === "spawn") { roles.delete(e.name); expired.delete(e.name); }
     },
   };
 }

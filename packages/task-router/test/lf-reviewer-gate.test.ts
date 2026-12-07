@@ -600,12 +600,18 @@ test("REV-6 qwen's server is down or has no free slot → the stratum's cloud re
   }
 });
 
-test("REV-6 qwen answers too late (the slot timeout: its request still waits in the local queue) → Sonnet; a transient error is no retry on qwen", async () => {
+// rv-lf18m minor 1: the slot timeout is the request's leaving the local queue by the actor's hook timeout (`slotTimedOut`, `holds`), seen
+// at the next poll, not the run clock's timeout: a request that waits runs on no clock (D125's way), so the hook timeout (600 s)
+// comes before the run's (900 s) with the defaults. The virtual clock is the rig's `sleep`.
+test("REV-6 qwen's request leaves the local queue by the hook timeout (the slot timeout) → Sonnet; a transient error is no retry on qwen", async () => {
   const x = qwenRig("small");
-  x.only((model) => model !== "llama/qwen3.8"); // the qwen child never submits: attempt 1 times out
-  x.d.queued = (name) => name === "ovs-merge-1"; // rv-lf18 M1: ... while its request waits for the stream (`holds`)
+  x.only((model) => model !== "llama/qwen3.8"); // the qwen child never submits
+  const t0 = x.h.clock.t, at = () => x.h.clock.t - t0, WAIT = 700_000; // the request waits 700 s, then the hook timeout ends the wait
+  x.d.queued = (name) => name === "ovs-merge-1" && at() < WAIT;
+  x.d.slotTimedOut = (name) => name === "ovs-merge-1" && at() >= WAIT;
   const out = await x.run();
   assert.equal(out.ok && out.member, "sonnet");
+  assert.ok(at() < 900_000, `the fall back came at the hook timeout (${at()} ms), not at the run's own`);
   assert.deepEqual(x.reviews().map((l) => [l.attempt, l.member, l.outcome, l.fallback]),
     [[1, "qwen-local", "timeout", null], [2, "sonnet", "approve", "local-unavailable"]]);
   assert.deepEqual(x.reviews().map((l) => l.arms), [["E17=qwen"], ["E17=qwen"]]);
@@ -642,6 +648,68 @@ test("REV-6 idle twice without a verdict is qwen's own result: attempt 2 on qwen
   assert.deepEqual(x.spawns().map(([, model]) => model), ["llama/qwen3.8", "llama/qwen3.8"]);
 });
 
+// rv-lf18m minor 2: a `kill` event (someone ended the review) and a child gone from the list are qwen's own result too, not outages.
+test("REV-6 a kill of the qwen child is qwen's own result: attempt 2 on qwen, no local-unavailable", async () => {
+  const x = qwenRig("small");
+  const on = x.on.each!;
+  x.on.each = async () => {
+    if (x.h.a.apiSpawns.length === 1 && !x.reviews().length) x.h.a.emit({ type: "kill", name: "ovs-merge-1", ts: 0 });
+    else await on();
+  };
+  const out = await x.run();
+  assert.equal(out.ok && out.member, "qwen-local", JSON.stringify(out));
+  assert.deepEqual(x.reviews().map((l) => [l.attempt, l.member, l.outcome, l.fallback]), [[1, "qwen-local", "error", null], [2, "qwen-local", "approve", "error"]]);
+  assert.deepEqual(x.spawns().map(([, model]) => model), ["llama/qwen3.8", "llama/qwen3.8"]);
+});
+
+test("REV-6 a qwen child gone from the actor's list is qwen's own result: attempt 2 on qwen, no local-unavailable", async () => {
+  const x = qwenRig("small");
+  const on = x.on.each!;
+  x.on.each = async () => {
+    const i = x.h.a.agents.findIndex((a) => a.name === "ovs-merge-1");
+    if (x.h.a.apiSpawns.length === 1 && i >= 0) x.h.a.agents.splice(i, 1);
+    else await on();
+  };
+  const out = await x.run();
+  assert.equal(out.ok && out.member, "qwen-local", JSON.stringify(out));
+  assert.deepEqual(x.reviews().map((l) => [l.attempt, l.member, l.outcome, l.fallback]), [[1, "qwen-local", "error", null], [2, "qwen-local", "approve", "error"]]);
+  assert.deepEqual(x.spawns().map(([, model]) => model), ["llama/qwen3.8", "llama/qwen3.8"]);
+});
+
+test("REV-6 a wait in the local queue is off the run clock: a request granted after more than overseer.timeoutSec still answers on qwen", async () => {
+  const x = qwenRig("small");
+  const t0 = x.h.clock.t, at = () => x.h.clock.t - t0, WAIT = 2_000_000; // 2000 s in the queue, the run's limit is 900 s
+  x.d.queued = (name) => name === "ovs-merge-1" && at() < WAIT;
+  x.only(() => at() >= WAIT); // qwen answers once its request is granted
+  const out = await x.run();
+  assert.equal(out.ok && out.member, "qwen-local", JSON.stringify(out));
+  assert.deepEqual(x.reviews().map((l) => [l.attempt, l.member, l.outcome, l.fallback]), [[1, "qwen-local", "approve", null]]);
+  assert.deepEqual(x.spawns().map(([, model]) => model), ["llama/qwen3.8"]);
+});
+
+test("REV-6 the slot timeout ends only a qwen choice's attempt: a cloud reviewer's ticket is never cut at it", async () => {
+  const x = qwenRig("small");
+  const t0 = x.h.clock.t;
+  x.d.slotTimedOut = () => true; // whatever the local queue says, a Sonnet review has none
+  x.only(() => x.h.clock.t - t0 >= 10_000); // it answers at its sixth poll, not the first
+  const out = await x.ov.run({ role: "merge", input: "review this", cwd: "/wt", submit: verdictSubmit(), retryTransient: true,
+    choice: { reviewer: "sonnet", binding: true, fresh: true, orthogonal: false } });
+  assert.equal(out.ok && out.member, "sonnet", JSON.stringify(out));
+  assert.deepEqual(x.reviews().map((l) => [l.attempt, l.member, l.outcome, l.fallback]), [[1, "sonnet", "approve", null]]);
+});
+
+test("REV-6 the run clock still runs outside the queue: 800 s waiting, then 900 s of run time ends the attempt, on qwen", async () => {
+  const x = qwenRig("small");
+  const t0 = x.h.clock.t, WAIT = 800_000;
+  x.d.queued = (name) => name === "ovs-merge-1" && x.h.clock.t - t0 < WAIT;
+  x.only(() => false);
+  const out = await x.run();
+  assert.deepEqual(out, { ok: false, outcome: "timeout" });
+  assert.deepEqual(x.reviews().map((l) => [l.attempt, l.member, l.outcome, l.fallback]), [[1, "qwen-local", "timeout", null], [2, "qwen-local", "timeout", "error"]]);
+  const ms = x.h.lines().filter((l) => l.event === "review").map((l) => l.durationMs as number);
+  assert.ok(ms[0]! >= WAIT + 896_000 && ms[0]! < WAIT + 904_000, `attempt 1 ran ${ms[0]} ms: the wait, then the run's limit (within two polls of the sum)`);
+});
+
 test("REV-6 a run timeout outside the local queue is qwen's own result: both attempts on qwen, the run times out", async () => {
   const x = qwenRig("small");
   x.only(() => false); // qwen never submits, and its request never waited (`queued` is absent)
@@ -664,27 +732,52 @@ test("REV-6 any provider error of the qwen child (not only a transient one) is a
   assert.deepEqual(x.reviews().map((l) => [l.attempt, l.member, l.outcome, l.fallback]), [[1, "qwen-local", "error", null], [2, "sonnet", "approve", "local-unavailable"]]);
 });
 
-test("REV-6 the shell tells the overseer when a qwen review's request waits in the local queue: the timeout there falls back", async () => {
+// rv-lf18m minor 1 (REV-6): the shell, with the real queue (`holds`) and the fake actor's hook timeout on the same virtual clock as the
+// overseer's polls (no real-time timer). A local child holds the stream; the qwen review's request waits behind it; `freeAtMs`: when that
+// child's request ends (never: absent). The review's request is sent once, at its first poll.
+async function queuedReview(o: { hookTimeoutSec?: number; freeAtMs?: number }) {
   const h = harness({ apiExt: true, policyApi: 3, extra: { argv: ["--model"], settings: parseSettings({ profile: "local-first",
     localFirst: { experimental: true }, experiments: { cloudOnlyShare: 0 } }, "0.4.0").settings } as never });
+  h.virtualHookTimer();
   h.f.fire("session_start", { reason: "startup" }, { hasUI: true, ui: { notify: () => {}, setStatus: () => {} },
     model: { provider: "anthropic", id: "claude-opus-5-5" }, sessionManager: { getSessionId: () => "s-x", getBranch: () => [] } });
   h.router.settings.models["qwen-local"]!.slots = 4;
-  // a local child holds the stream and never ends its request: the review's request waits behind it for the whole run
+  if (o.hookTimeoutSec !== undefined) h.router.settings.localFirst.localQueue.hookTimeoutSec = o.hookTimeoutSec;
   const c1 = accepted(await h.a.spawn({ name: "c1", task: card({ kind: "scout" }) } as never)) as Placed;
-  await h.a.request("c1", c1, {});
+  const r1 = await h.a.request("c1", c1, {});
   const spawns = () => h.a.apiSpawns.filter((x) => x.args.name.startsWith("ovs-"));
+  const t0 = h.clock.t;
+  let asked = false, freed = false;
+  const answer = (s: { policy?: unknown }) => void (s.policy as { childTools: { execute(v: unknown): unknown }[] }).childTools[0]!.execute(VALID);
   h.hooks.onSleep = () => {
     const [first, second] = spawns();
-    if (first?.result.ok && !h.a.held().length && !second) void h.a.request(first.args.name, first.policy as Placed, { n: 1 });
-    if (second?.result.ok) void (second.policy as { childTools: { execute(v: unknown): unknown }[] }).childTools[0]!.execute(VALID);
+    if (first?.result.ok && !asked) { asked = true; void h.a.request(first.args.name, first.policy as Placed, { n: 1 }); }
+    if (o.freeAtMs !== undefined && !freed && h.clock.t - t0 >= o.freeAtMs) { freed = true; h.a.usage("c1", r1.requestId); }
+    // qwen answers once its request was sent; the cloud reviewer (the second spawn) answers at once
+    if (first?.result.ok && h.a.requests.some((r) => r.name === first.args.name && r.outcome === "sent")) answer(first);
+    if (second?.result.ok) answer(second);
   };
   const out = await h.router.overseer.run({ role: "merge", input: "review this", cwd: "/work", submit: verdictSubmit(), retryTransient: true,
     choice: { reviewer: "qwen", binding: true, fresh: true, orthogonal: false, stratum: "small" }, arms: ["E17=qwen"],
     line: { class: "standard", tier: "small", actualTier: "small", reviewer: "qwen", binding: true } });
+  const reviews = h.lines().filter((l) => l.event === "review").map((l) => [l.attempt, l.member, l.outcome, l.fallback ?? null]);
+  return { h, out, reviews, elapsed: h.clock.t - t0 };
+}
+
+test("REV-6 the shell: a qwen review whose request leaves the local queue by the hook timeout falls back (the slot timeout), before the run's own", async () => {
+  const { h, out, reviews, elapsed } = await queuedReview({}); // hookTimeoutSec 600 < overseer.timeoutSec 900, nobody frees the stream
   assert.equal(out.ok && out.member, "sonnet", JSON.stringify(out));
-  assert.deepEqual(h.lines().filter((l) => l.event === "review").map((l) => [l.attempt, l.member, l.outcome, l.fallback ?? null]),
-    [[1, "qwen-local", "timeout", null], [2, "sonnet", "approve", "local-unavailable"]]);
+  assert.deepEqual(reviews, [[1, "qwen-local", "timeout", null], [2, "sonnet", "approve", "local-unavailable"]]);
+  assert.ok(elapsed >= 600_000 && elapsed < 610_000, `the fall back came at the hook timeout (${elapsed} ms)`);
+  assert.deepEqual(h.lines().filter((l) => l.event === "lqueue").map((l) => [l.waiter, l.outcome]), [["review", "timeout"]]);
+});
+
+test("REV-6 the shell: a wait in the queue is off the run clock: granted after 1000 s (hook timeout 1500 s, run limit 900 s), qwen answers", async () => {
+  const { h, out, reviews, elapsed } = await queuedReview({ hookTimeoutSec: 1500, freeAtMs: 1_000_000 });
+  assert.equal(out.ok && out.member, "qwen-local", JSON.stringify(out));
+  assert.deepEqual(reviews, [[1, "qwen-local", "approve", null]]);
+  assert.ok(elapsed >= 1_000_000 && elapsed < 1_030_000, `${elapsed} ms`);
+  assert.deepEqual(h.lines().filter((l) => l.event === "lqueue").map((l) => [l.waiter, l.outcome]), [["review", "granted"]]);
 });
 
 // rv-lf18 n3: a qwen member without a model ran no attempt: the cloud reviewer's attempt is numbered 1, not 2 (no phantom attempt; its line

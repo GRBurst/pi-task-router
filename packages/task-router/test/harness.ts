@@ -48,6 +48,11 @@ export function harness(o: { settings?: Partial<RouterSettings>; base?: "default
   };
   const sleeps: number[] = [];
   const hooks: { onSleep?: () => void } = {};
+  /** The virtual timers (`virtualHookTimer`): they fire, in order, when a `sleep` moves the clock past them. */
+  const timers: { at: number; fn: () => void }[] = [];
+  const fire = (): void => {
+    for (const x of timers.filter((t) => t.at <= clock.t).sort((p, q) => p.at - q.at)) { timers.splice(timers.indexOf(x), 1); x.fn(); }
+  };
   const router = install(f.pi, {
     agentDir,
     settings: parseSettings(o.base === "today" ? todayWith(deepMerge(NO_E0, o.settings ?? {})) : deepMerge(NO_E0, o.settings ?? {})).settings,
@@ -55,7 +60,7 @@ export function harness(o: { settings?: Partial<RouterSettings>; base?: "default
     api: () => a.api,
     fetch: fetchStub,
     fs: { exists: (p) => p.startsWith("/work/src/"), size: () => 1000, isDir: (p) => p === "/work" || p.startsWith("/work/src") },
-    sleep: async (ms) => { sleeps.push(ms); clock.t += ms; hooks.onSleep?.(); },
+    sleep: async (ms) => { sleeps.push(ms); clock.t += ms; fire(); hooks.onSleep?.(); },
     ...(o.routerVersion !== undefined && { routerVersion: o.routerVersion }),
     ...o.extra,
   });
@@ -63,7 +68,11 @@ export function harness(o: { settings?: Partial<RouterSettings>; base?: "default
     const file = outcomeFile(agentDir, new Date(clock.t));
     return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
   };
-  return { agentDir, f, a, clock, health, urls, sleeps, hooks, router, lines };
+  /** The fake actor's hook timeout runs on the manual clock too (REV-6): it fires when a `sleep` (the overseer's poll) passes it, never in real time. */
+  const virtualHookTimer = (): void => {
+    a.control.timer = (ms, fn) => { const x = { at: clock.t + ms, fn }; timers.push(x); return () => { const i = timers.indexOf(x); if (i >= 0) timers.splice(i, 1); }; };
+  };
+  return { agentDir, f, a, clock, health, urls, sleeps, hooks, router, lines, virtualHookTimer };
 }
 
 export function accepted(r: Awaited<ReturnType<ReturnType<typeof fakeApi>["spawn"]>>) {

@@ -22,8 +22,10 @@ export function fakeApi(o: { ext?: boolean; policyApi?: number } = {}) {
   const killed: string[] = [];
   /** `retune` awaits `gate` when a test sets it (a slow retune), then throws `fail` when set (T3.7).
    *  `spawnGate`: `api.spawn` awaits it before running the policy; `spawnFail`: `api.spawn` resolves `{ok: false}` with it.
-   *  `hookTimeoutMs`: replaces a policy's `hookTimeoutMs` in `request` (a test waits milliseconds, not minutes). */
-  const control: { gate?: Promise<void>; fail?: Error; spawnGate?: Promise<void>; spawnFail?: string; hookTimeoutMs?: number } = {};
+   *  `hookTimeoutMs`: replaces a policy's `hookTimeoutMs` in `request` (a test waits milliseconds, not minutes).
+   *  `timer`: the hook timeout's timer (default `setTimeout`); a test that drives a virtual clock passes its own (the harness's `virtualHookTimer`). */
+  const control: { gate?: Promise<void>; fail?: Error; spawnGate?: Promise<void>; spawnFail?: string; hookTimeoutMs?: number;
+    timer?: (ms: number, fn: () => void) => () => void } = {};
   const requests: ApiRequest[] = [];
   const holds = new Map<string, AbortController>();
   let requestSeq = 0;
@@ -85,13 +87,14 @@ export function fakeApi(o: { ext?: boolean; policyApi?: number } = {}) {
     if (hooks.beforeRequest) {
       const ac = new AbortController(), t0 = Date.now();
       holds.set(requestId, ac);
-      const timer = setTimeout(() => ac.abort("timeout"), hookTimeout(control.hookTimeoutMs ?? hooks.hookTimeoutMs));
+      const after = control.timer ?? ((ms: number, fn: () => void) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); });
+      const cancel = after(hookTimeout(control.hookTimeoutMs ?? hooks.hookTimeoutMs), () => ac.abort("timeout"));
       const stopped = new Promise<"timeout" | "aborted">((res) =>
         ac.signal.addEventListener("abort", () => res(ac.signal.reason === "timeout" ? "timeout" : "aborted"), { once: true }));
       const call = (async () => hooks.beforeRequest!(payload, { name, model, requestId, signal: ac.signal }))()
         .then((x) => ({ ok: true as const, x }), () => ({ ok: false as const }));
       const won = await Promise.race([call, stopped]);
-      clearTimeout(timer);
+      cancel();
       holds.delete(requestId);
       const outcome = typeof won === "string" ? won : won.ok ? "sent" : "error";
       out = { name, requestId, outcome, payload: typeof won !== "string" && won.ok && won.x !== undefined ? won.x : payload };

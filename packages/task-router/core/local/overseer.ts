@@ -131,8 +131,12 @@ export type OverseerDeps = {
   episodes?: { waits(): readonly { provider: string; waitId: string; model: string; scope?: string }[]; nextEnd(): Promise<void> };
   /** D125 (review rv-lf9 M1): quota-wait holds the child `name` now (its `waits()` lists the child's session); absent: never. */
   waiting?(name: string): boolean;
-  /** rv-lf18 M1 (REV-6): the child `name`'s request waits in the local queue now (`holds`); absent: never. */
+  /** rv-lf18 M1 (REV-6): the child `name`'s request waits in the local queue now (`holds`); absent: never. Its time is off the run clock
+   *  (rv-lf18m minor 1, as D125's quota holds are). */
   queued?(name: string): boolean;
+  /** rv-lf18m minor 1 (REV-6's slot timeout): a request of the child `name` left the local queue by the actor's hook timeout
+   *  (`holds.timedOut`); absent: never. A qwen review's attempt ends there, as an outage. */
+  slotTimedOut?(name: string): boolean;
 };
 /** Q-4 b (LF9.T7): a role's contact kind for the quota fallback (S43's reviews: a leaf's or an integration's, a plan's, a spot-check). rv-lf18 n2: a steer
  *  is the corrective's slot (its contact line says `corrective`); both are outside S43's reviews. */
@@ -227,7 +231,9 @@ export function budgetOf(branch: readonly unknown[]): Budget {
   return last ? { opusUsed: last.data.opusUsed, steerUsed: last.data.steerUsed } : { opusUsed: 0, steerUsed: 0 };
 }
 /** `unrouted` (review F1): the spawn succeeded, but not through the router's policy; logged as an `error`, never retried. */
-type Settled<T> = { kind: "ok"; value: T } | { kind: "invalid" | "aborted" | "unrouted" } | { kind: "timeout"; queued?: true }
+type Settled<T> = { kind: "ok"; value: T } | { kind: "invalid" | "aborted" | "unrouted" }
+  /** `slot` (rv-lf18m minor 1, REV-6): the request left the local queue by the hook timeout, the run did not time out: an outage. */
+  | { kind: "timeout"; slot?: true }
   /** `down` (rv-lf18 M1, REV-6): the member could not run it (a refused spawn, a provider error): an outage, not the model's own result. */
   | { kind: "error"; why?: string; transient?: true; down?: true };
 type SpawnApi = SubagentsApiV1 & Required<Pick<SubagentsApiV1, "spawn" | "kill">>;
@@ -299,13 +305,16 @@ export function createOverseer(d: OverseerDeps) {
         await Promise.race([done, d.sleep(POLL_MS)]);
         if (settled) break;
         const state = a.list().find((x) => x.name === name)?.state;
-        // D125: while quota-wait holds the child (a failed turn kept until the reset) its time is off the clock and nothing nudges it
-        if (state !== undefined && d.waiting?.(name)) { holdFrom ??= d.now(); continue; }
+        // D125: while quota-wait holds the child (a failed turn kept until the reset) its time is off the clock and nothing nudges it;
+        // rv-lf18m minor 1: so is the time its request waits in the local queue (the stream is another session's, not the model's)
+        if (state !== undefined && (d.waiting?.(name) || d.queued?.(name))) { holdFrom ??= d.now(); continue; }
         if (holdFrom !== undefined) { held += d.now() - holdFrom; holdFrom = undefined; }
         if (state === undefined) finish({ kind: "error" });
+        // REV-6's slot timeout: a qwen review's request left the queue by the hook timeout (it would go on against a busy server)
+        else if (r.choice?.reviewer === "qwen" && d.slotTimedOut?.(name)) finish({ kind: "timeout", slot: true });
         else if (d.now() - t0 - held >= s.timeoutSec * 1000) {
           if (checking) await Promise.race([done, checking]).catch(() => undefined); // a submission made in time is judged first
-          else finish({ kind: "timeout", ...(d.queued?.(name) && { queued: true as const }) }); // rv-lf18 M1: the request still waits for the local stream
+          else finish({ kind: "timeout" });
         }
         else if (busy && state === "idle") {
           busy = false;
@@ -464,9 +473,10 @@ export function createOverseer(d: OverseerDeps) {
       };
       const backoff = r.retryTransient ? RETRY_MS : [];
       let retries = 0, gaveUp = false, waited = 0;
-      /** REV-6 (rv-lf18 M1): the attempt of a qwen choice that its server could not run: a refused spawn, a provider error, a timeout while
-       *  its request still waited in the local queue. An idle child without a verdict, a run timeout, a kill are qwen's own result (as `invalid`). */
-      const outage = (o: Attempted): boolean => (o.kind === "error" && o.down === true) || (o.kind === "timeout" && o.queued === true);
+      /** REV-6 (rv-lf18 M1): the attempt of a qwen choice that its server could not run: a refused spawn, a provider error, a request that left
+       *  the local queue by the hook timeout (`slot`, rv-lf18m minor 1). An idle child without a verdict, a run timeout, a kill, a child gone from
+       *  the list are qwen's own result (as `invalid`). */
+      const outage = (o: Attempted): boolean => (o.kind === "error" && o.down === true) || (o.kind === "timeout" && o.slot === true);
       /** REV-6: qwen could not run: the step reruns on its stratum's cloud reviewer (a step of its own to the attempt numbers). */
       const unavailable = (ran = true): boolean => {
         if (choice?.reviewer !== "qwen") return false;
