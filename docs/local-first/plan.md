@@ -2447,8 +2447,9 @@ commit: "local mode retired (D59); superseded by REQ-…".
   with the reason "local mode retired (D59); superseded by HM-1 b".
 - GREEN: the option sets `profile`; the `>= 2` assertion removed (HM-1 b covers it). A breaking module change:
   R4's commit message and the release note say so.
-- As built: `settings.profile` is one `mkMerge` of the option's and HM-1 a's `mkDefault`s; the `settings.mode` contradiction
-  assertion stays (a user's explicit `settings.mode = "default"` still contradicts the switch); `home-files` reads
+- As built: `settings.profile` is one `mkMerge` of the option's and HM-1 a's `mkDefault`s; the contradiction assertion checks
+  the profile (rv-lf19 m1: `localMode.enable` with `settings.profile` other than `local-first` fails; a `settings.mode`
+  beside the module's profile does not, since the profile wins at run time; `mode` stands in only for an unset profile); `home-files` reads
   `profile = "local-first"` from the rendered file; the plant (the option sets `mode = "local"`) failed the HM-1 b case.
 
 #### LF19.T8 Docs and the migration note `[x] done`

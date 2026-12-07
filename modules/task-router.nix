@@ -99,11 +99,19 @@ in {
           assertion = p.actorSubagents.enable && (p.actorSubagents.package.passthru.spawnPolicyApi or 0) >= 1;
           message = "pi-task-router: programs.piTaskRouter requires programs.pi.actorSubagents with passthru.spawnPolicyApi >= 1 (the router registers through registerSpawnPolicy, and shell.ts swallows its absence: without the patched build the router does nothing)";
         }
-        # (local mode L1.T7, design §2.1) A settings.mode other than "local" contradicts the switch.
-        {
-          assertion = !cfg.localMode.enable || (cfg.settings.mode or "local") == "local";
-          message = "pi-task-router: programs.piTaskRouter.localMode.enable needs programs.piTaskRouter.settings.mode = \"local\" (found ${builtins.toJSON (cfg.settings.mode or null)})";
-        }
+        # (local mode L1.T7, design §2.1) A setting that contradicts the switch. rv-lf19 m1: the profile, which wins over
+        # the deprecated mode at run time (spec §2.1); mode only stands in for a profile that is not set.
+        (let
+          found =
+            cfg.settings.profile or (
+              if (cfg.settings.mode or "local") == "local"
+              then "local-first"
+              else "cloud-first"
+            );
+        in {
+          assertion = !cfg.localMode.enable || found == "local-first";
+          message = "pi-task-router: programs.piTaskRouter.localMode.enable needs programs.piTaskRouter.settings.profile = \"local-first\" (found ${builtins.toJSON found})";
+        })
         # (local-first LF7.T3, HM-1 b, D88) Local-first needs the request hooks (API 3); experimental = the degraded preview (XR-2).
         # LF19.T7a (HM-1 c): localMode.enable selects local-first, so this covers it (the former >= 2 assertion is gone).
         {

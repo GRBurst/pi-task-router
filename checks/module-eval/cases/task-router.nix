@@ -172,14 +172,22 @@ in {
       programs.piTaskRouter.localMode.enable = true;
     }))
     [msgEnable];
-  task-router-local-mode-needs-mode =
+  # rv-lf19 m1 (local mode retired (D59); superseded by HM-1 c): the module writes settings.profile, which wins over mode at
+  # run time, so the contradiction is a profile other than local-first; a settings.mode beside the profile is the
+  # deprecated key the router reads as profile only without one (no assertion).
+  task-router-local-mode-needs-profile =
     eq "assertions"
     (failed "pi-task-router:" (eval ".pi/agent" {
         localMode.enable = true;
-        settings.mode = "default";
+        settings.profile = "cloud-first";
       }
       withActor))
-    [''pi-task-router: programs.piTaskRouter.localMode.enable needs programs.piTaskRouter.settings.mode = "local" (found "default")''];
+    [''pi-task-router: programs.piTaskRouter.localMode.enable needs programs.piTaskRouter.settings.profile = "local-first" (found "cloud-first")'']
+    ++ eq "settings.mode beside it: no assertion" (failed "pi-task-router:" (eval ".pi/agent" {
+        localMode.enable = true;
+        settings.mode = "default";
+      }
+      withActor)) [];
   # (local mode L4.T15, design §3.0.4, AC-R5) The overseer needed the spawn-api patch (spawnPolicyApi 2).
   # LF19.T7a (local mode retired (D59); superseded by HM-1 b): localMode.enable selects local-first, so
   # an actor at 2 fails HM-1 b, exactly; settings.localFirst.experimental allows the degraded preview.
