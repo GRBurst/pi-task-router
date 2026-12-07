@@ -329,6 +329,8 @@ test("stage 3", async () => {
   assert.equal(batches.length, 1, JSON.stringify(batches));
   assert.deepEqual(batches[0]!.batch, ["auth.l0", "auth.l1", "auth.l2", "auth.l3"]);
   assert.deepEqual(batches[0]!.arms, ["E4=on", "E5=300"], "E4 and E5 on the batch's review line; no E17 (REV-5)");
+  // the decision and the tree op share the one cap (rv-lf16 minor 1): every leaf's batch op carries 300
+  assert.deepEqual(a.s.ops().filter((o) => o.op === "batch").map((o) => o.cap), [300, 300, 300, 300]);
   // per session: every line carries E4 and E5 (the plan's integration review may draw E17: its own unit, not a batch's)
   for (const l of a.lines()) assert.deepEqual(l.arms.filter((x: string) => !x.startsWith("E17=")), ["E4=on", "E5=300"], JSON.stringify(l));
   // without E5: the cap is 150, so the leaves make two batches (3 leaves, then 1) and two reviews; the lines carry E4 only

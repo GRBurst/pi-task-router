@@ -34,7 +34,7 @@ import { createContacts, type ContactRecord } from "./contacts.ts";
 import { linesOf, withoutSplits } from "./size.ts";
 import { cutBytes, fileHunks, overCapInput } from "./overcap.ts";
 import { spotInput, type SpotUnit } from "./spot.ts";
-import { batchCap, joins, type Batch, type BatchLeaf } from "./batch.ts";
+import { BATCH_CAP, batchCap, joins, type Batch, type BatchLeaf } from "./batch.ts";
 
 export const REASONS = ["main-branch", "dirty", "behind", "fixer-running", "abandoned", "blocked", "size", "scope",
   "check", "main-dirty", "plan-changed", "no-worktree", "review-unavailable", "aborted", "git",
@@ -669,7 +669,7 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   // ── local-first (LF6.T8): the class, after the checks (CLS-3); the reviewer by the class and the diff's actual tier (REV-1) ──
   let choice: ReviewerChoice | undefined, line: ReviewFields | undefined, drawn: Arms = {};
   let counted: Pick<ContactRecord, "class" | "tier"> | undefined; // a local-first review's contact (CON-2): the class and drawn tier
-  let batchLeaf: BatchLeaf | undefined, batched = false; // CON-9: this leaf in its parent's batches (E4 on)
+  let batchLeaf: BatchLeaf | undefined, batchLimit = BATCH_CAP, batched = false; // CON-9: this leaf in its parent's batches (E4 on); its cap (E5)
   // S45 (LF11.T8b, T8c): a node with merged children takes the integration contact at its review point (CON-13), else it merges
   // on its level checks only (CON-14)
   const merging = lf && self!.merged.length > 0;
@@ -703,7 +703,8 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     // (no review here: its batch's review runs before the parent merges up)
     if (arms.E4 === "on" && !self!.split && self!.parent !== undefined && target.parent?.id === self!.parent) {
       batchLeaf = { id: self!.id, cls: c.cls, actual: actualTier, lines: z.lines, base: target.sha, head: commit };
-      batched = joins(batchLeaf, batchCap(arms)); // E5 (LF16.T2) sets the cap; rv-lf8 m4: decided once, the leaf's and the cap's alone (the op after the merge agrees)
+      batchLimit = batchCap(arms); // E5 (LF16.T2): one cap for the decision and the op below (rv-lf16 minor 1)
+      batched = joins(batchLeaf, batchLimit); // rv-lf8 m4: decided once, the leaf's and the cap's alone (the op after the merge agrees)
     }
     // CON-9: a parent's batches not reviewed yet, one review each, before its own review and its merge up
     for (const b of (self!.batches ?? []).filter((x) => !x.reviewed)) {
@@ -840,7 +841,7 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   let detail = `merged ${branch} into ${target.name} at ${commit.slice(0, 7)}${adv.push}`;
   const pushed = adv.pushed;
   // CON-9: the leaf joins its parent's batch, or closes the open one; batched, the parent reviews it before it merges up
-  const unbatched = batchLeaf && p.nodes!.tree.apply({ op: "batch", node: target.parent!.id, leaf: batchLeaf, cap: batchCap(p.nodes!.arms()) });
+  const unbatched = batchLeaf && p.nodes!.tree.apply({ op: "batch", node: target.parent!.id, leaf: batchLeaf, cap: batchLimit });
   if (batched) {
     detail += unbatched === undefined ? `; its review is batched (CON-9): one review of the batch runs before ${target.name} merges up`
       : `; its review was deferred to a batch the tree did not record (${unbatched}): ask for a review of ${commit.slice(0, 7)}`;
