@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { seeded } from "./rand.ts";
-import { EMPTY_TREE, apply, canSplit, replay, step, type Node, type Tree, type TreeOp } from "../core/local/tree.ts";
+import { EMPTY_TREE, apply, canSplit, replay, step, unitArmLines, type Node, type Tree, type TreeOp } from "../core/local/tree.ts";
 import { localFirst } from "../core/strategy/local-first.ts";
 import { defaults, parseSettings } from "../core/settings.ts";
 import { TREE_TYPE } from "../core/local/treestore.ts";
@@ -185,4 +185,26 @@ test("E6", () => {
   const state = (maxDepth: number) => ({ effort: "xhigh" as const, taken: [], mergedChildren: 0, state: "active" as const, depth: 1, maxDepth, quotaWait: false });
   assert.equal(strategy.ladder(state(strategy.treeCaps({ E6: "flat" }).maxDepth), { E6: "flat" }), "corrective");
   assert.equal(strategy.ladder(state(strategy.treeCaps({}).maxDepth), {}), "split");
+});
+
+// LF17.T2 review M1 (D131): a node's unit arms ask the snapshot by `<sid>:<request root>` (E6, E7, E9) and `<sid>:<node>` (E8 of the
+// node, E10 of its package), and by no other key; a node outside the tree is its own request.
+test("D131 unit keys", () => {
+  const t = replay([
+    { op: "add", node: node("auth", undefined, { state: "split", split: { summary: "s", children: [child("form")] }, started: ["form"] }) },
+    { op: "add", node: node("auth.form", { id: "auth", depth: 0 }, { state: "split", split: { summary: "s", children: [child("x")] }, started: ["x"] }) },
+    { op: "add", node: node("auth.form.x", { id: "auth.form", depth: 1 }) },
+  ]);
+  const asked = (id: string) => {
+    const calls: string[] = [];
+    const lines = unitArmLines(t, "s-main", id, (kind, unit) => { calls.push(`${kind} ${unit}`); return [`${kind}=${unit}`]; });
+    return { calls: calls.sort(), lines };
+  };
+  assert.deepEqual(asked("auth.form"), {
+    calls: ["node s-main:auth.form", "package s-main:auth.form", "request s-main:auth"],
+    lines: ["node=s-main:auth.form", "package=s-main:auth.form", "request=s-main:auth"],
+  });
+  assert.deepEqual(asked("auth.form.x").calls, ["node s-main:auth.form.x", "package s-main:auth.form.x", "request s-main:auth"]);
+  assert.deepEqual(asked("auth").calls, ["node s-main:auth", "package s-main:auth", "request s-main:auth"]);
+  assert.deepEqual(asked("ghost").calls, ["node s-main:ghost", "package s-main:ghost", "request s-main:ghost"], "outside the tree: its own request");
 });

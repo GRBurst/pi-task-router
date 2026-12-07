@@ -30,7 +30,7 @@ import { cardSection, coordinatorSection } from "./prompt.ts";
 import { componentOn, statusText } from "./local/mode.ts";
 import { installLocal } from "./local/install.ts";
 import { createTreeStore } from "./local/treestore.ts";
-import { requestOf } from "./local/tree.ts";
+import { unitArmLines } from "./local/tree.ts";
 import { createMergeQueue } from "./local/mqueue.ts";
 import { createContacts } from "./local/contacts.ts";
 import { createContactGate } from "./local/contacts.ts";
@@ -150,10 +150,7 @@ export function install(pi: PiLike, deps: Deps) {
   const armed = deps.armed ?? (() => profile.current() === "local-first");
   const sessionArms = (): string[] => [...(e0drawn ? [`E0=${e0}`] : []), ...(armed() ? arms.armsFor("session", sessionId ?? "") : [])].sort();
   // LF17.T2 (D131): a node's unit arms, keyed `<session>:<id>`: E6, E7, E9 of its request (keyed by the root), E8 of the node, E10 of its package
-  const unitLines = (node: string): string[] => {
-    const sid = sessionId ?? "", root = requestOf(tree.tree(), node);
-    return [...arms.armsFor("request", `${sid}:${root}`), ...arms.armsFor("node", `${sid}:${node}`), ...arms.armsFor("package", `${sid}:${node}`)].sort();
-  };
+  const unitLines = (node: string): string[] => unitArmLines(tree.tree(), sessionId ?? "", node, (k, u) => arms.armsFor(k, u));
   const log = createOutcomeLog({ append, now, armed, arms: sessionArms, unitLines });
   /** The session's arms as a map (S33): what the strategy parts read. */
   const armMap = (): Record<string, string> => armsToMap(arms.armsFor("session", sessionId ?? ""));

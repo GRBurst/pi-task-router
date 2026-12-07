@@ -86,7 +86,7 @@ async function splitNow(d: SplitDeps, n: Node | undefined, p: Record<string, unk
   // SIZE-4 (review lf56 M2): a code child above the session tier's package budget is refused here, not at its start
   const tier = d.nodes.strategy.sessionTier(d.nodes.arms()), budget = { lines: d.nodes.strategy.tierBudget(tier, "standard"), tier };
   // R3A.T2 (owner B10): a package node's children stay inside its contract and inherit its `forbidden`
-  const caps = d.nodes.caps(n?.id ?? ""), contract = n && contractOf(d.nodes.tree.tree(), n), why = validateSplit(plan, n, caps, budget, contract);
+  const caps = n ? d.nodes.caps(n.id) : d.nodes.caps(), contract = n && contractOf(d.nodes.tree.tree(), n), why = validateSplit(plan, n, caps, budget, contract);
   if (why.length > 0) return { ok: false, errors: [why.join("; ")] };
   const norm = inheritForbidden(normalizeSplit(plan as SplitPlan), contract?.forbidden);
   const c = await commitSplit(d.git, n!.worktree, d.settings.plans.dir, n!.id, norm);

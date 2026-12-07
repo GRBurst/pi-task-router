@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import { harness } from "./harness.ts";
 import { seeded } from "./rand.ts";
 import { parseSettings } from "../core/settings.ts";
-import { FACTORS, assign } from "../core/strategy/arms.ts";
-import type { FactorId, FactorUnit } from "../core/strategy/arms.ts";
+import { FACTORS, armsOf, assign } from "../core/strategy/arms.ts";
+import type { ExperimentsSnapshot, FactorId, FactorUnit } from "../core/strategy/arms.ts";
 import { LF, treeRig } from "./tree-rig.ts";
 import { createArmStore } from "../core/armstore.ts";
 import { APPROVE, REVISE, finding } from "./merge-rig.ts";
@@ -351,13 +351,13 @@ const LF17 = (factors: Record<string, unknown>) => {
   return treeRig(raw, undefined, { apiExt: true, extra: { settings: parseSettings(raw, LATER).settings } });
 };
 /** The actor answers each ticket: a plan review approves, any other reviewer approves (`APPROVE`). */
-function answerTickets(s: ReturnType<typeof LF17>) {
+function answerTickets(s: ReturnType<typeof LF17>, review: unknown = APPROVE, revised: (sp: { args: { message?: unknown } }) => boolean = () => true) {
   let answered = 0;
   s.h.hooks.onSleep = () => {
     if (s.h.a.apiSpawns.length <= answered) return;
     const sp = s.h.a.apiSpawns[answered++]!;
     const submit = (sp.policy as { childTools?: { execute(v: unknown): unknown }[] } | undefined)?.childTools?.[0];
-    if (sp.result.ok && submit) void submit.execute(String(sp.args.name).includes("plan-review") ? { verdict: "approve", reasons: ["fine"] } : APPROVE);
+    if (sp.result.ok && submit) void submit.execute(String(sp.args.name).includes("plan-review") ? { verdict: "approve", reasons: ["fine"] } : revised(sp) ? review : APPROVE);
   };
 }
 const ROOT17 = { slug: "auth", goal: "plan", check: "true", estimate: { kind: "plan", lines: 0 } };
@@ -396,9 +396,9 @@ test("stage 4: E8 is the integration review of a node; E6 caps the request's dep
     return s;
   };
   const on = await merged({ E8: ON });
-  assert.deepEqual(on.h.lines().filter((l) => l.event === "review" && l.role === "integration").length, 1, "E8 on: the root is reviewed");
+  assert.equal(on.h.lines().filter((l) => l.event === "review" && l.role === "integration").length, 1, "E8 on: the root is reviewed");
   const off = await merged({ E8: OFF });
-  assert.deepEqual(off.h.lines().filter((l) => l.event === "review" && l.role === "integration").length, 0, "E8 off: checks only");
+  assert.equal(off.h.lines().filter((l) => l.event === "review" && l.role === "integration").length, 0, "E8 off: checks only");
   // E6 flat: the request's children get no depth below them: a start under the depth-1 node is refused with the cap named
   const flat = LF17({ E6: OFF }); // E6 levels: recursive (first), flat (second)
   answerTickets(flat);
@@ -434,6 +434,109 @@ test("stage 4: every node's lines carry its request's and its own units' arms (R
   const reviews = s.h.lines().filter((l) => l.event === "review") as Record<string, any>[];
   for (const l of reviews.filter((x) => x.role === "integration")) assert.deepEqual(l.arms, want("auth"), JSON.stringify(l));
   // the leaf's review: E10 of the package `auth.form` on its line
-  const leaf = reviews.find((x) => x.role === "merge" && x.taskId === "auth.form") ?? reviews[0]!;
-  assert.ok(leaf.arms.some((a: string) => a.startsWith("E10=")), JSON.stringify(leaf));
+  const leaf = reviews.find((x) => x.role === "merge" && x.branch === child.details.branch);
+  assert.deepEqual(leaf?.arms, expectArms(snap, "auth.form", "auth"), JSON.stringify(leaf));
+});
+
+// LF17.T2 review M2 (D131, TREE-2, TREE-13, CON-1, CON-9): the shell paths that read a request's or a node's unit arms, each seen red
+// against a planted mutant (E6 read from the session's arms; E10 read from the session's arms; unit arms off the lines).
+/** The arms a line about `node` (in request `root`) must carry: the snapshot's enabled factors of its request and of its own units. */
+function expectArms(snap: ExperimentsSnapshot, node: string, root: string): string[] {
+  return [...armsOf(snap, "request", `s-main:${root}`), ...armsOf(snap, "node", `s-main:${node}`), ...armsOf(snap, "package", `s-main:${node}`)].sort();
+}
+
+test("stage 4: E6 flat reaches the package's tools and the split of its depth-1 node (TREE-2, TREE-13)", async () => {
+  /** A request `auth` split into `form` (started, depth 1) and `docs`; the split's plan review (E7 default on) is approved. */
+  const planned = async (factors: Record<string, unknown>) => {
+    const s = LF17(factors);
+    answerTickets(s);
+    await s.start(ROOT17);
+    const sp = await s.call("split", { summary: "two", children: [
+      { slug: "form", goal: "the form", files: ["src/form/**"], estimate: { lines: 5, kind: "code" }, check: "true" },
+      { slug: "docs", goal: "document it", files: ["docs/login.md"], estimate: { lines: 0, kind: "inert" }, check: "true" },
+    ] } as never);
+    assert.equal(sp.isError, undefined, sp.content[0]!.text);
+    assert.equal((await s.start({ parent: "auth", child: "form" })).isError, undefined);
+    return s;
+  };
+  const flat = await planned({ E6: OFF });
+  // the split of the depth-1 node is refused, the cap named (TREE-2)
+  const sp = await flat.call("split", { node: "auth.form", summary: "s", children: [{ slug: "a", goal: "g", files: ["src/a/**"], estimate: { lines: 5, kind: "code" }, check: "true" }] });
+  assert.equal(sp.isError, true, sp.content[0]!.text);
+  assert.match(sp.content[0]!.text, /would exceed maxDepth 1/);
+  // a package child of the depth-1 node is offered no submit_split under flat, and is under the settings' depth
+  const pkg = async (s: ReturnType<typeof LF17>) => {
+    const placed = accepted(await s.h.a.spawn({ name: "form-1", task: card({ kind: "implement", files: ["src/form/a.ts"], package: "auth.form" } as never) } as never)) as { childTools?: unknown[] };
+    return [placed.childTools?.length ?? 0];
+  };
+  assert.deepEqual(await pkg(flat), [0], "flat: no submit_split");
+  assert.deepEqual(await pkg(await planned({})), [1], "no E6 level: the depth-1 package may split");
+});
+
+test("stage 4: E10 is the leaf's review rounds (CON-1) and the batch's (CON-9), and the ladder's lines carry the units' arms", async () => {
+  // E10 1 (OFF's level): the leaf's first rejection uses up its rounds and enters the ladder; E10 2: a plain revise
+  const revise = { ...REVISE, findings: [finding("F1", true, "src/form.ts:1")] };
+  const leaf = async (factors: Record<string, unknown>) => {
+    const s = LF17(factors);
+    answerTickets(s, revise);
+    const root = await s.start(ROOT17);
+    s.r.commit("docs/auth.md", "one\n", "plan", root.details.worktree);
+    const child = await s.start({ parent: "auth", slug: "form", goal: "form", check: "true", estimate: { kind: "code", lines: 5 } });
+    s.r.commit("src/form.ts", code(5), "form", child.details.worktree);
+    const m = (await s.call("request_merge", { branch: child.details.branch })).details;
+    return { s, m };
+  };
+  const one = await leaf({ E10: OFF });
+  assert.equal(one.m.status, "revise", one.m.detail);
+  assert.match(one.m.detail, /the review rounds are used up \(1\)/);
+  const ladder = one.s.h.lines().filter((l) => l.event === "ladder") as Record<string, any>[];
+  assert.ok(ladder.length >= 1, "E10 1: the ladder is entered");
+  const snap1 = one.s.h.router.arms.snapshot()!;
+  for (const l of ladder) assert.deepEqual(l.arms, expectArms(snap1, l.node, "auth"), JSON.stringify(l));
+  const two = await leaf({ E10: ON });
+  assert.equal(two.m.status, "revise", two.m.detail);
+  assert.doesNotMatch(two.m.detail, /used up/, "E10 2: one rejection is not the rounds' end");
+  // the batch: E4 batches the leaf, the parent's review rejects it, E10 1 (the parent's rounds) ends it
+  const batch = async (e10: Record<string, unknown>) => {
+    const revise = { ...REVISE, findings: [finding("F1", true, "src/l0.ts:1")] }; // the batch's changed files: src/l0.ts, src/l1.ts
+    const s = LF17({ E4: OFF, ...e10 }); // E4 levels: off (first), on (second)
+    answerTickets(s, revise, (sp) => String(sp.args.message).includes("batch review"));
+    const root = await s.start(ROOT17);
+    s.r.commit("docs/auth.md", "one\n", "plan", root.details.worktree);
+    for (const slug of ["l0", "l1"]) { // two 50-line leaves: one open batch, reviewed once at the parent's merge up
+      const child = await s.start({ parent: "auth", slug, goal: slug, check: "true", estimate: { kind: "code", lines: 50 } });
+      s.r.commit(`src/${slug}.ts`, code(50), slug, child.details.worktree);
+      assert.equal((await s.call("request_merge", { branch: child.details.branch })).details.status, "merged");
+    }
+    const up = (await s.call("request_merge", { branch: root.details.branch })).details;
+    // the batch's review line (its unit: the parent `auth`): the parent's arms, E10 included
+    const bl = s.h.lines().filter((l) => l.event === "review" && l.batch !== undefined) as Record<string, any>[];
+    assert.equal(bl.length, 1, JSON.stringify(bl));
+    assert.deepEqual(bl[0]!.arms, [...expectArms(s.h.router.arms.snapshot()!, "auth", "auth"), "E4=on"].sort(), JSON.stringify(bl[0])); // + the session's E4
+    return up;
+  };
+  assert.match((await batch({ E10: OFF })).detail, /the review rounds are used up \(1\)/);
+  assert.doesNotMatch((await batch({ E10: ON })).detail, /used up/);
+});
+
+test("stage 4: the split, contact and ladder lines of a node carry its request's and its own units' arms (RND-6, D131)", async () => {
+  const s = LF17({ E6: OFF, E7: ON, E8: ON, E9: OFF, E10: OFF });
+  answerTickets(s, { ...REVISE, findings: [finding("F1", true, "src/form/a.ts:1")] });
+  const root = await s.start(ROOT17);
+  // the root's plan: two children, a plan review (E7 on): a split line and a plan-review contact on `auth`
+  const split = await s.call("split", { summary: "two", children: [
+    { slug: "form", goal: "the form", files: ["src/form/**"], estimate: { lines: 5, kind: "code" }, check: "true" },
+    { slug: "docs", goal: "document it", files: ["docs/login.md"], estimate: { lines: 0, kind: "inert" }, check: "true" },
+  ] } as never);
+  assert.equal(split.isError, undefined, split.content[0]!.text);
+  const child = await s.start({ parent: "auth", child: "form" });
+  assert.equal(child.isError, undefined, child.content[0]!.text);
+  s.r.commit("src/form/a.ts", code(5), "form", child.details.worktree);
+  const m = (await s.call("request_merge", { branch: child.details.branch })).details;
+  assert.equal(m.status, "revise", m.detail);
+  const snap = s.h.router.arms.snapshot()!;
+  const lines = s.h.lines().filter((l) => ["split", "contact", "ladder"].includes(l.event) && ["auth", "auth.form"].includes(l.node ?? l.taskId)) as Record<string, any>[];
+  assert.deepEqual([...new Set(lines.map((l) => l.event))].sort(), ["contact", "ladder", "split"], JSON.stringify(lines.map((l) => l.event)));
+  for (const l of lines) assert.deepEqual(l.arms, expectArms(snap, l.node ?? l.taskId, "auth"), JSON.stringify(l));
+  void root;
 });

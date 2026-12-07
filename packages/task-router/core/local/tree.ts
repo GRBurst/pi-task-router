@@ -3,6 +3,7 @@
 // entries replay to the live tree (S36). Pure: no I/O.
 import type { NodeLogInput } from "../outcome.ts";
 import type { ContactKind, LadderStep, NodeKind, RoutingProfile } from "../strategy/types.ts";
+import type { FactorUnit } from "../strategy/arms.ts";
 import { select, type Batch, type BatchLeaf } from "./batch.ts";
 
 /** A package's size estimate (spec §2.3). */
@@ -192,4 +193,10 @@ export function requestOf(t: Tree, id: string): string {
   let n = nodeOf(t, id);
   while (n?.parent !== undefined && nodeOf(t, n.parent)) n = nodeOf(t, n.parent);
   return n?.id ?? id;
+}
+
+/** LF17.T2 (D131): a node's unit arms as `id=level` lines: E6, E7, E9 of its request (`<sid>:<root>`), E8 of the node and E10 of its
+ *  package (both `<sid>:<node>`). `armsFor(kind, unit)` is the snapshot's (`ArmStore.armsFor`); no session arms. Pure. */
+export function unitArmLines(t: Tree, sid: string, node: string, armsFor: (kind: FactorUnit, unit: string) => string[]): string[] {
+  return [...armsFor("request", `${sid}:${requestOf(t, node)}`), ...armsFor("node", `${sid}:${node}`), ...armsFor("package", `${sid}:${node}`)].sort();
 }

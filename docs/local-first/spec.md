@@ -259,11 +259,11 @@ predates 0.5.0 keeps E0's per-session draw (MEAS-2).
 | E13 | package child, medium arm | `unbounded`, `16k`, `32k` | 0.5.0 |
 | E4 | session | `off`, `on` | 0.6.0 |
 | E5 | session | `150`, `300` | 0.6.0 |
-| E6 | request (root node id) | `recursive`, `flat` | 0.7.0 |
+| E6 | request (`<sessionId>:<root node id>`, D131) | `recursive`, `flat` | 0.7.0 |
 | E7 | request | `on`, `off` | 0.7.0 |
 | E8 | node | `on`, `off` | 0.7.0 |
 | E9 | request | `on`, `off` | 0.7.0 |
-| E10 | package (node id) | `2`, `1` | 0.7.0 |
+| E10 | package (`<sessionId>:<node id>`, D131) | `2`, `1` | 0.7.0 |
 | E11 | ladder entry (node id + entry count) | `corrective-handoff`, `corrective`, `steer` | 0.8.0 |
 | E14c | session | `64k`, `32k` (children's soft hint) | 0.8.0 |
 | E14m | session | `96k`, `64k` (main's soft hint) | 0.8.0 |

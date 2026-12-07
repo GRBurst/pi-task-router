@@ -85,7 +85,7 @@ export async function startNode(d: StartDeps, n: NodeDeps, input: unknown, cwd: 
     return startBranch(d, input, cwd);
   }
   if (i.parent !== undefined && typeof i.parent !== "string") return fail("parent must be a node id");
-  const tree = n.tree.tree(), caps = n.caps(typeof i.parent === "string" ? i.parent : String(i.slug ?? ""));
+  const tree = n.tree.tree(), caps = typeof i.parent === "string" ? n.caps(i.parent) : n.caps(); // a root reads the settings caps: no request of its own yet
   // TREE-5: a package of the parent's split brings its slug, goal, check, estimate and files
   let pkg: SplitChild | undefined;
   if (i.child !== undefined) {

@@ -22,7 +22,7 @@ const ROOT_NODE = node({ id: "auth", parent: undefined, depth: 0, kind: "plan", 
   started: ["form"] });
 
 /** A driver over a live tree store with recording action fakes; `fail`: the steps whose action cannot run. */
-function driver(o: { fail?: string[]; actions?: (keyof LadderActions)[]; quotaWait?: boolean; arms?: Record<string, string> } = {}) {
+function driver(o: { fail?: string[]; actions?: (keyof LadderActions)[]; quotaWait?: boolean; arms?: Record<string, string>; unitArms?: (node: string) => Record<string, string> } = {}) {
   const entries: { type: string; data: Record<string, any> }[] = [], lines: Record<string, unknown>[] = [], acts: [string, string, string][] = [];
   const tree = createTreeStore((type, data) => entries.push({ type, data: data as Record<string, any> }));
   tree.apply({ op: "add", node: ROOT_NODE });
@@ -31,7 +31,9 @@ function driver(o: { fail?: string[]; actions?: (keyof LadderActions)[]; quotaWa
   for (const s of o.actions ?? ["retry-xhigh", "split", "corrective", "handoff", "steer", "stop"] as const) {
     actions[s] = async (n, e) => { acts.push([s, n.id, e.failure]); return o.fail?.includes(s) ? { ok: false, detail: `${s} refused` } : { ok: true, detail: `${s} ran` }; };
   }
-  const d = createLadderDrive({ tree, strategy: localFirst(SETTINGS), arms: () => o.arms ?? {}, log: { ladder: (i) => lines.push(i) },
+  // LF17 review M2: a node's unit arms (E6 of its request) reach its ladder; the session's arms do not
+  const arms = (node?: string) => (node === undefined ? o.arms ?? {} : o.unitArms?.(node) ?? o.arms ?? {});
+  const d = createLadderDrive({ tree, strategy: localFirst(SETTINGS), arms, log: { ladder: (i) => lines.push(i) },
     quotaWait: () => o.quotaWait ?? false, actions });
   return { d, tree, entries, lines, acts, ops: () => entries.filter((e) => e.data.op === "ladder").map((e) => [e.data.node, e.data.step]) };
 }
@@ -303,4 +305,17 @@ test("driver: after a resume the taken steps and the retry's effort persist", as
   const n = x.tree.tree().nodes["auth.form"]!;
   assert.deepEqual([n.ladder, n.effort], [["retry-xhigh"], "xhigh"]);
   assert.equal((await x.d.enter({ node: "auth.form", reason: "check", failure: "red again" })).step, "split");
+});
+
+// LF17 review M2 (E6 flat, TREE-10, TREE-13): a depth-1 node under `flat` takes no split step: its ladder goes on to the corrective,
+// where the settings' depth (recursive) would split it. The session's arms do not carry E6 (its unit is the request).
+test("E6 flat: the ladder skips split at depth 1 (TREE-10)", async () => {
+  const flat = driver({ unitArms: () => ({ E6: "flat" }) });
+  await flat.d.enter({ node: "auth.form", reason: "check", failure: "red" }); // retry-xhigh (a medium child)
+  await flat.d.enter({ node: "auth.form", reason: "breaker", trip: "same-test", failure: "red" });
+  assert.equal(flat.lines.at(-1)!.step, "corrective", JSON.stringify(flat.lines));
+  const rec = driver({ unitArms: () => ({}) });
+  await rec.d.enter({ node: "auth.form", reason: "check", failure: "red" });
+  await rec.d.enter({ node: "auth.form", reason: "breaker", trip: "same-test", failure: "red" });
+  assert.equal(rec.lines.at(-1)!.step, "split", "no E6: the depth-1 node may split");
 });
