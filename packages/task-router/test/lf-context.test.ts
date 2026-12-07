@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { block } from "../core/local/hints.ts";
 import { defaults, parseSettings } from "../core/settings.ts";
 import { localFirst } from "../core/strategy/local-first.ts";
+import { FACTORS } from "../core/strategy/arms.ts";
 import { kTokens } from "../core/strategy/limits.ts";
 import { card, harness } from "./harness.ts";
 import { rig } from "./pkg-rig.ts";
@@ -384,4 +385,19 @@ test("LOC-5 uncached (child): E14b = 32k → a package child's request of 33k un
   for (let i = 0; i < 100 && ladder().length === 0; i++) await new Promise((r) => setTimeout(r, 5));
   assert.deepEqual(trips(), [["p1", "uncached", "hint", 33 * K]]);
   assert.deepEqual(ladder(), [["auth.form", "breaker", "uncached"]]);
+});
+
+// LF18.T2 (spec §2.8 E14c, E14m, E14f, E14b; LOC-5): the registry's second level of each E14 factor changes exactly its own value and
+// no other; its first level is the settings' default; the four together change all four.
+test("E14: each factor's second level changes exactly its value", () => {
+  const s = localFirst(defaults()), field = { E14c: "childSoft", E14m: "mainSoft", E14f: "mainFold", E14b: "uncached" } as const;
+  const base = s.context({});
+  for (const id of ["E14c", "E14m", "E14f", "E14b"] as const) {
+    const [first, second] = FACTORS[id].levels as readonly [string, string];
+    assert.deepEqual(s.context({ [id]: first }), base, `${id}=${first} is the default`);
+    const got = s.context({ [id]: second }), changed = (Object.keys(base) as (keyof typeof base)[]).filter((k) => got[k] !== base[k]);
+    assert.deepEqual(changed, [field[id]], `${id}=${second} changes ${field[id]} alone`);
+    assert.equal(got[field[id]], kTokens(second));
+  }
+  assert.deepEqual(s.context({ E14c: "32k", E14m: "64k", E14f: "150k", E14b: "32k" }), { childSoft: 32 * K, mainSoft: 64 * K, mainFold: 150 * K, uncached: 32 * K });
 });

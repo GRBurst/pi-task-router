@@ -2364,9 +2364,12 @@ gains E0b, `EVENTS_V2` `refuse`, `ENUMS_V2` `refuse.reason`), the commit message
   The main session's own persistent-trip steer (`createSteer`'s `allowed`, CON-10) still reads the session's arms, which hold no E11 (its unit is the
   ladder entry): a local-first main never steers; the arm lives on the package ladder.
 
-#### LF18.T2 E14 levels `[ ] todo`
+#### LF18.T2 E14 levels `[x] done`
 - Files: `core/strategy/local-first.ts` (`context`); test `lf-context` "E14".
 - RED: each of E14c/m/f/b's second level changes exactly its value.
+- As built (lf18): no production change: LF12 (T1–T8) already read E14c/m/f/b through `context(arms)` and the shell draws them per session (session
+  arms), so the guard was green at once. Test `lf-context` "E14" (registry-driven: each factor's first level is the default, its second changes its
+  own field alone, all four together). Plant seen red: `E14b=32k` also moving `childSoft` fails it (and "LOC-5 context(arms)").
 
 #### LF18.T3 E15 plan budgets `[ ] todo`
 - Files: `core/strategy/local-first.ts` (`treeCaps`); test `lf-tree` "E15".
