@@ -267,6 +267,8 @@ function memberProblem(m: Record<string, unknown>): string | undefined {
   if (typeof m.model !== "string") return "model must be a string";
   if (m.model === "") return undefined;
   if (typeof m.tier !== "string" || !m.tier || typeof m.route !== "string" || !m.route) return "tier and route must be non-empty strings";
+  // r081: a quota provider is a model's prefix (`quotaProvider`): a non-local member's model names one, else its quota lines would carry ""
+  if (m.route !== "local" && !/^[^/]+\/.+$/.test(m.model)) return "model must be provider/id for a non-local member (its quota key is the provider)";
   if (!isObj(m.abilities) || !Object.values(m.abilities).every((l) => isInt(l, 0))) return "abilities must be non-negative integers";
   const e = m.efforts;
   if (!Array.isArray(e) || !e.length || !e.every((x, i) => EFFORTS.includes(x) && x !== "max" && (i === 0 || effortRank(x) > effortRank(e[i - 1]))))

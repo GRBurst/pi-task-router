@@ -549,7 +549,9 @@ REV-9; design `docs/local-first/design.md` §5.6).
   (`anthropic-ratelimit-unified-{5h,7d}-{utilization,reset,status}`) of the
   main's responses and, through the actor's `afterResponse` hook (API 3), of
   each child's. One reading per provider and window is kept until its reset;
-  a window `rejected` counts as exhausted. Other providers send none. A 5h or
+  a window `rejected` counts as exhausted. The provider is the prefix of a
+  member's `model`: a non-local member's `model` must be `provider/id` (else a
+  settings problem, the member is not taken); a blank one is no member. Other providers send none. A 5h or
   7d reading crossing `localFirst.quotaFallback.q5hOpenEnded` (0.8) upward
   writes one `quota` line `kind: threshold`. A rejected response whose
   `representative-claim` names one model's weekly window (`seven_day_opus`),

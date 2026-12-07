@@ -38,9 +38,9 @@ test("defaults pin the pilot (T0.3) t0Limits", () => {
 });
 
 test("nested keys deep-merge over defaults; wrong types and unknown keys are ignored", () => {
-  const s = loadSettings(write({ t0Limits: { files: 5, tokens: "many" }, cloudDailyCap: "x", extra: 1, models: { sonnet: { model: "m" } } }));
+  const s = loadSettings(write({ t0Limits: { files: 5, tokens: "many" }, cloudDailyCap: "x", extra: 1, models: { sonnet: { model: "p/m" } } }));
   const d = defaults();
-  assert.deepEqual(s, { ...d, t0Limits: { files: 5, tokens: 150000 }, models: { ...d.models, sonnet: { ...d.models.sonnet, model: "m" } } });
+  assert.deepEqual(s, { ...d, t0Limits: { files: 5, tokens: 150000 }, models: { ...d.models, sonnet: { ...d.models.sonnet, model: "p/m" } } });
 });
 
 test("profiles and pathRules are taken as given (open keys)", () => {
@@ -101,10 +101,10 @@ test("defaults: five members, Haiku enabled (OD2; RD1's blank lives in the fixtu
 
 test("a member the file does not mention stays; a mentioned one merges field by field", () => {
   const d = defaults().models;
-  const m = parseSettings({ models: { sonnet: { model: "m" } } }).settings.models;
+  const m = parseSettings({ models: { sonnet: { model: "p/m" } } }).settings.models;
   assert.deepEqual(m.opus, d.opus);
   assert.deepEqual(m["qwen-local"], d["qwen-local"]);
-  assert.deepEqual(m.sonnet, { ...d.sonnet, model: "m" });
+  assert.deepEqual(m.sonnet, { ...d.sonnet, model: "p/m" });
 });
 
 test("a new member key is taken as given", () => {
@@ -239,6 +239,10 @@ const BAD: [string, Record<string, unknown>, string][] = [
   ["a cap of 1.5", { dailyCap: 1.5 }, "dailyCap must be a non-negative integer (0 = never selected)"],
   ["a cap of −1", { dailyCap: -1 }, "dailyCap must be a non-negative integer (0 = never selected)"],
   ["a health url of 3", { health: 3 }, "health must be a string"],
+  // r081: a cloud member's model names its provider, the key of its quota readings (a blank model stays legal: no member)
+  ["a model without a provider", { model: "/y" }, "model must be provider/id for a non-local member (its quota key is the provider)"],
+  ["a model without an id", { model: "x/" }, "model must be provider/id for a non-local member (its quota key is the provider)"],
+  ["a model that is no provider/id", { model: "y" }, "model must be provider/id for a non-local member (its quota key is the provider)"],
 ];
 for (const [what, patch, why] of BAD) {
   test(`member validation: ${what} → the default member is kept and the problem named`, () => {
@@ -258,6 +262,13 @@ test("member validation: a blank member is not validated; a new member without t
   const r = parseSettings({ models: { haiku: { model: "", efforts: [], cost: -1 }, extra: { model: "x/y" } } });
   assert.equal(r.settings.models.haiku.model, "");
   assert.deepEqual(r.problems, ["models.extra: tier and route must be non-empty strings; dropped"]);
+});
+
+test("member validation: r081 a local member's model is not held to provider/id; a blank cloud member stays legal", () => {
+  const r = parseSettings({ models: { "qwen-local": { model: "qwen3.8" }, "qwen-cloud": { model: "" } } });
+  assert.deepEqual(r.problems, []);
+  assert.equal(r.settings.models["qwen-local"].model, "qwen3.8");
+  assert.equal(r.settings.models["qwen-cloud"].model, "");
 });
 
 test("member validation: the defaults pass without a problem", () => {
