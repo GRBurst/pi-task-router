@@ -489,8 +489,8 @@ Every time the router asks a cloud model about a node on its own behalf is a
   the child's name). A spot verdict is logged only: it never reverts or
   blocks. Cloud-first keeps its own spot-check (`spotCheck.share`).
 - *Batching.* While E4 is on, consecutive small or inert leaves of one parent
-  merge into it with their checks only, up to 150 changed lines per batch
-  (E5); an elevated or larger leaf is reviewed on its own and closes the
+  merge into it with their checks only, up to the E5 cap: 150 changed lines
+  per batch, or 300 where E5 draws `300`; an elevated or larger leaf is reviewed on its own and closes the
   batch. Before the parent merges up, each batch gets one review of the
   parent's diff its leaves made (`review.batch` lists them); a revise refuses
   the parent's merge until the parent fixes it. With E4 off (the default)
