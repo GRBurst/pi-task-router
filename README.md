@@ -6,22 +6,21 @@ runs it on the cheapest member that has them (a local model, a free-cloud
 model, Haiku, Sonnet, …), waits a bounded time for a busy pool, moves a child
 off a failing provider, escalates a re-spawn one level, and logs spawns, moves
 and verdicts to an outcome log. `/force` fixes the model for the next spawns.
-Local mode serves a main session that runs on a local model: hints, an Opus
-overseer, worktree branches, a merge gate and plans.
 
 Each session runs under a routing profile: `cloud-first` (the default, the
 routing above) or `local-first` (a local coordinator with local children; it
-needs an actor with the spawn policy API 3, or `settings.localFirst.experimental = true` for a degraded preview). The
-module option `programs.piTaskRouter.profile` sets the start, `/profile`
-switches it in a session. It is not the card-kind `profiles.<kind>`, which
+needs an actor with the spawn policy API 3, or `settings.localFirst.experimental = true` for a degraded preview;
+its local components are hints, an Opus overseer, worktree branches, a merge
+gate and plans). The module option `programs.piTaskRouter.profile` sets the
+start, `/profile` switches it in a session. It is not the card-kind `profiles.<kind>`, which
 gain `localFirst.placement`.
 
 A Home Manager module (`programs.piTaskRouter`) and a pi package. Extracted
 from [pi-economics](https://github.com/GRBurst/pi-economics) at `3d0f2e1`,
 with its history.
 
-Every option, its default and its effect, the routing profiles, local mode and
-the scout gate:
+Every option, its default and its effect, the routing profiles, the local
+components and the scout gate:
 [`docs/task-router.md`](docs/task-router.md). The outcome log's format:
 [`docs/outcome-log.md`](docs/outcome-log.md). The local-first design (not built):
 [`docs/local-first/design.md`](docs/local-first/design.md).
@@ -80,12 +79,22 @@ and enable the router:
 }
 ```
 
-The router needs the patched actor (an assertion says so; local mode needs its
-spawn API as well). It follows pi-setup's agent directory,
+The router needs the patched actor (an assertion says so; local-first needs its
+spawn policy API 3 as well, or `settings.localFirst.experimental = true`). It follows pi-setup's agent directory,
 `programs.pi.agentDir` (`.pi/agent` by default): the settings file is
 `<agentDir>/task-router/settings.json`, the outcome log
 `<agentDir>/task-router/outcomes/YYYY-MM.jsonl`. pi-economics'
 `programs.piEconomics.agentDir` is not forwarded to it: keep the two equal.
+
+### Migrating from local mode
+
+The legacy local mode is retired; its components serve local-first sessions.
+Breaking: `localMode.enable` now selects `profile = "local-first"` and needs the actor's API 3 (or `settings.localFirst.experimental = true`); `mode: "local"` is deprecated.
+The module writes `settings.profile` instead of `settings.mode`, and an actor
+below API 3 fails its assertion. A settings file with `mode: "local"` is read
+as `profile: "local-first"` and reports `mode is deprecated; use profile`;
+replace it with `profile`. The details: `docs/task-router.md` (Local
+components).
 
 ## Without Nix
 
@@ -102,7 +111,7 @@ Its settings are `~/.pi/agent/task-router/settings.json` (keys and defaults:
 
 | Package | Used by | Without it |
 |---|---|---|
-| pi-actor-subagents | required by `task-router` (spawn-policy API) | the router warns once and routes nothing (no `task_verdict`, no task cards, no nudge; its effort guard stays on). The router's local mode needs the actor's spawn API (the third patch): with an actor that lacks it, local mode warns once, refuses every merge and offers no plans. The router's local-first needs the actor's request hooks (`spawnPolicyApi` 3, the request-hooks patch): below it a local-first session stays cloud-first with one notice, unless `localFirst.experimental` (then a degraded preview: one notice, spawns placed, no child gating, budgets, breakers from results or `contextFiles`). Patched build via pi-setup's Nix module (`programs.pi.actorSubagents`); upstream support pending. |
+| pi-actor-subagents | required by `task-router` (spawn-policy API) | the router warns once and routes nothing (no `task_verdict`, no task cards, no nudge; its effort guard stays on). The router's local-first needs the actor's request hooks (`spawnPolicyApi` 3, the request-hooks patch): below it a local-first session stays cloud-first with one notice, unless `localFirst.experimental` (then a degraded preview: one notice, spawns placed, no child gating, budgets, breakers from results or `contextFiles`; without the actor's spawn API, the third patch, it also warns once, refuses every merge and offers no plans). Patched build via pi-setup's Nix module (`programs.pi.actorSubagents`); upstream support pending. |
 
 ### Together with the Nix module or pi-economics
 

@@ -1,7 +1,7 @@
 # `programs.piTaskRouter` (`modules/task-router.nix`)
 
 The module contract: every option, its default and its effect, the routing
-profiles, local mode and the scout gate. Extracted from pi-economics' `docs/pi-economics.md`
+profiles, the local components (the retired local mode) and the scout gate. Extracted from pi-economics' `docs/pi-economics.md`
 (section `taskRouter`) at `3d0f2e1`; the options moved from
 `programs.piEconomics.taskRouter` to `programs.piTaskRouter`, the actor from
 `programs.piEconomics.actorSubagents` to pi-setup's
@@ -36,7 +36,7 @@ on. Spawns, moves, escalations and verdicts go to the outcome log
 | `package` | the flake's `packages/task-router` | the extension (`package.json`, `index.ts`, `core/`); its tests run when it builds |
 | `settings` | `{}` | written to `<agentDir>/task-router/settings.json` when non-empty (`<agentDir>` = `programs.pi.agentDir`); free-form, the schema and defaults are `packages/task-router/core/settings.ts` (`models` and `importanceTable` merge over the defaults: `models.<member>` field by field, `model = ""` removes the member; a given table cell replaces the default cell); the rollback to the routing before the new defaults is `lib.importJSON` of `packages/task-router/test/fixtures/today-config.json`; pi-setup's `programs.pi.router.localHealthUrl`, when set, is `models.qwen-local.health` |
 | `profile` | `"cloud-first"` | the routing profile a session starts with ("Routing profiles", below): `"local-first"` defines `settings.profile = lib.mkDefault "local-first"` (a `settings.profile` given in `settings` wins); the default writes nothing; local-first needs an actor with `passthru.spawnPolicyApi >= 3` unless `settings.localFirst.experimental = true` (the degraded preview) is set (an assertion) |
-| `localMode.enable` | `false` | local mode (below): defines `settings.mode = lib.mkDefault "local"`, so the settings file is written even for `settings = {}`; asserts `enable` (`pi-task-router: programs.piTaskRouter.localMode.enable requires programs.piTaskRouter.enable`) and that a given `settings.mode` is `"local"` (`pi-task-router: programs.piTaskRouter.localMode.enable needs programs.piTaskRouter.settings.mode = "local" (found …)`) |
+| `localMode.enable` | `false` | the retired local mode's switch ("Local components", below; changed in LF19, a breaking change): defines `settings.profile = lib.mkDefault "local-first"` (no longer `settings.mode = "local"`), so the settings file is written even for `settings = {}`, and local-first's assertion applies (`pi-task-router: profile local-first needs programs.pi.actorSubagents with passthru.spawnPolicyApi >= 3 (or settings.localFirst.experimental = true)`; the former `>= 2` assertion is gone); asserts `enable` (`pi-task-router: programs.piTaskRouter.localMode.enable requires programs.piTaskRouter.enable`) and that a given `settings.mode` is `"local"` (`pi-task-router: programs.piTaskRouter.localMode.enable needs programs.piTaskRouter.settings.mode = "local" (found …)`) |
 
 Models are configured through `settings.models`, as in the option's example:
 
@@ -79,12 +79,13 @@ card kind's place in a local-first session is
 (`profiles.<kind>.localFirst: must be {placement: "local" | "cloud"};
 dropped`). Cloud-first ignores it.
 
-**Profile and local mode.** A valid `profile` wins over the legacy `mode:
-"local"` (local mode below): the session is cloud-first or local-first. Without
-`profile`, `mode: "local"` is the session profile `local-mode` (outcome lines
-and `/profile` name it so); local mode is unchanged: `/profile` shows it and
-refuses a switch (`task-router: /profile is not available in local mode (mode:
-"local") before its retirement`), and a stored profile entry does not leave it.
+**Profile and the retired local mode.** The legacy local mode is retired
+(local-first plan LF19, D59; spec RET-1): the settings key `mode` is read as
+`profile`, `"local"` as `local-first` and `"default"` as no profile, each with
+the problem `mode is deprecated; use profile`; a valid `profile` wins over it.
+A local-first session is what local mode was: its local components ("Local
+components", below) are on. Outcome lines that older releases wrote for it
+name the profile `local-mode` (`docs/outcome-log.md`); none is written now.
 
 **Per session.** The settings give the profile a session starts with; the
 session entry `task-router/profile` (`{v: 1, profile, by: "settings" |
@@ -108,7 +109,7 @@ arm. Under local-first:
   changed lines per package), the tree caps (`localFirst.tree`) and the
   do-or-split rule.
 - *Tools and hooks.* The local components whose switch is `auto`
-  (`worktrees`, `mergeGate`, `plans`, `hints`) are on, as in local mode:
+  (`worktrees`, `mergeGate`, `plans`, `hints`) are on:
   `start_branch`, `request_merge`, `split`, `plan_request` and `amend_plan` register at
   the session's first local-first moment (a cloud-first session has none).
   Back in cloud-first they leave the active tool set (pi cannot unregister a
@@ -228,8 +229,9 @@ split files (`<plans.dir>/split/**`) never.
   (100 %). The reviewer is now <reviewer>; consider a split.` (where E3's
   draw decides the reviewer, `<reviewer>` is `opus or sonnet`, in both arms.) The main gets it
   as a `<router-hint size="80|100">` block on its next tool result, a child as
-  a message from the router. A hint never blocks, kills or pauses. (The legacy
-  local mode keeps its one-stage `over-size` hint.)
+  a message from the router. A hint never blocks, kills or pauses. (A branch
+  without a node, in a cloud-first session with `worktrees` on, keeps the
+  one-stage `over-size` hint.)
 - *Crossings.* Each stage writes one `crossing` line: the node, the stage, the
   lines against the budget, the estimate, the tier, the class, the depth, the
   work kind, and when (turn, call, time since the node was first measured). A
@@ -390,8 +392,8 @@ placement sets the child's level itself).
   carries the trip (`docs/outcome-log.md`). A package child gets one
   `context-soft` hint when its context passes the child value at one of its
   turns (armed again below it). The main's `context-soft` hint comes at the
-  main value (not at `hints.contextSoftTokens`, which the legacy local mode
-  keeps) and names no fold. The main's `context-fold` hint comes at a package
+  main value (not at `hints.contextSoftTokens`, which a cloud-first session
+  with the hints on keeps) and names no fold. The main's `context-fold` hint comes at a package
   boundary (a node merged, and no other package's child working) while its
   context is above the main value, and at
   the fold point wherever it is: a fold rewrites the local prefix, which costs
@@ -627,45 +629,46 @@ children is judged as a whole (local-first plan LF11; the design:
   node of kind `fix`, merges through the normal gate, and a failure enters
   its ladder at its first step (its `ladder` lines say `reason: fit`).
 
-## Local mode
+## Local components
 
 The milestones L1–L7 below, then a reference (switch, settings, tools, session
-entries, events, failure modes) after the plans. The local-first design that
-builds on it (revision 4, not built): `docs/local-first/design.md`.
+entries, events, failure modes) after the plans. They were built as the legacy
+local mode (`mode: "local"`); local-first builds on them
+(`docs/local-first/design.md`). Local mode is retired (LF19, D59; "Routing
+profiles", above): below, a *local session* is a local-first one (local
+mode's place) and a *cloud-first session* the former default mode.
 
-**Local mode (milestone L1).** For a main session driven by a local model
-(Qwen). The settings key `mode` is `"default"` (the default) or `"local"`;
-`localMode.enable` sets it. There is no auto-detection: a Claude main with
-`mode = "local"` runs in local mode too. The settings declare the local
+**Local components (milestone L1).** For a main session driven by a local model
+(Qwen). A local-first session (`profile`; `localMode.enable` and the
+deprecated `mode: "local"` select it) is a local session; there is no
+auto-detection: a Claude main under local-first runs as one too. The settings declare the local
 components `hints`, `worktrees`, `mergeGate` and `plans`, each with
-`enabled = "auto" | "on" | "off"` (default `"auto"`: on in local mode, off in
-default mode), the `overseer` that serves them (no switch of its own), and `force` (below); L1 validates them (a bad value is reported and its
+`enabled = "auto" | "on" | "off"` (default `"auto"`: on in a local session, off in
+a cloud-first one), the `overseer` that serves them (no switch of its own), and `force` (below); L1 validates them (a bad value is reported and its
 default kept); `hints` works since L3, the overseer since L4, `worktrees` since L5, `mergeGate` since L6 and `plans` since L7 (below). The keys, their defaults and
 the messages are in `packages/task-router/core/settings.ts` and
-`packages/task-router/core/local/settings.ts`. In local mode:
+`packages/task-router/core/local/settings.ts`. In a local session:
 
 - Importance: the main session's effort is no importance source (a main at
   `xhigh`, the local member's only effort, would make every child `high`); the
   card's `importance`, the parent's importance and `pathRules` still count. The
   routing table, the members and the selection are unchanged, so level-0 work
   goes to the local member at cost 0 and the rest to Claude.
-- The prompt section `task_cards` of the main session is the shorter
-  `## Local mode` section (`localSection`, `packages/task-router/core/prompt.ts`:
-  do most of the work yourself, spawn only for more ability, end the turn after
-  a spawn; the card schema and one example). The orchestrator rule is off, even
-  when `delegation.rule` is `"on"`. Children still get no section.
+- The prompt section `task_cards` of the main session is the coordinator
+  section ("Routing profiles", above; local mode's shorter `## Local mode`
+  section is gone, RET-1 c). A child gets the card section without the
+  orchestrator rule.
 - The delegation nudge is off; hints (below) replace it.
-- The status line `task-router` reads `local`, or `local (main: <model>)` when
-  the main model is no local member's (set at `session_start` and on
-  `model_select`), and adds `hint <trip>` after a hint until the next progress.
+- The status line `task-router` reads `local-first` and adds `hint <trip>`
+  after a hint until the next progress.
 
-With `mode = "default"` and every component `"auto"`, the router registers the
+In a cloud-first session with every component `"auto"`, the router registers the
 same tools and hooks as before plus the `/force` command, the section is
 byte-identical, outcome lines carry no new key while no force is active, and
 `router-golden` is unchanged (`test/local-default.test.ts` pins the inventory).
 
 **Force override (milestone L2).** The user, never the main model, can fix the
-model (and effort) of routed spawns, in either mode:
+model (and effort) of routed spawns, in either profile:
 
     /force <model> [effort] [next[:N] | session]
     /force off
@@ -697,7 +700,7 @@ settings clears it, `/force <model>` overrides it for this session`` (`/force
 off` does not end a settings force). Overseer reviews are not forced
 (they use `overseer.*`), and with `routing = false` nothing is forced; `/force`
 says both. The status line `task-router` shows `force <model> [effort]
-[(<N> left)]`, after `local` in local mode. Logs: a `force` outcome line
+[(<N> left)]`, after `local-first` in a local session. Logs: a `force` outcome line
 (`taskId: ""`, `action` `set`, `clear`, `used`, `expired` or `rejected`,
 `source` `command` or `settings`, optional `model`, `effort`, `reason`), and a
 forced `spawn` carries `forced: true`, `forceSource` and the routed
@@ -705,8 +708,8 @@ counterfactual `routedModel`, `routedEffort` (`docs/outcome-log.md`).
 The code: `packages/task-router/core/force.ts`, `core/forceinstall.ts` and the
 force branch of `core/policy.ts`.
 
-**Hints (milestone L3).** With hints on (`hints.enabled = "auto"` in local
-mode, or `"on"` in either mode) the router watches the main session's tool
+**Hints (milestone L3).** With hints on (`hints.enabled = "auto"` in a local
+session, or `"on"` in either profile) the router watches the main session's tool
 calls (`tool_call`, `tool_result`, `turn_end`) and keeps a ring of the last
 `4 × identicalCalls + 8` calls: the tool, a hash of its input, and for `edit` and
 `write` the file's hash before and after. Pure detectors fire these trips (the
@@ -756,7 +759,7 @@ at `turn_end` goes into the next result. The same trip then stays quiet for
 (third) one without progress carries a fixed escalation instead ("Spawn a
 debug-design card for it; the router will route it to Sonnet or above."),
 unless the steer overseer (below) takes it.
-Children (local mode only): the router sees a routed child's calls, without
+Children (local sessions only): the router sees a routed child's calls, without
 results, through the spawn policy's `toolGuard`, composed in front of a
 profile's file guard, and checks `identical-call` and `alternation`. The child
 gets the hint as a message from `router`; when the trip persists, its parent
@@ -791,7 +794,7 @@ spawn, without waiting, on a member that is blocked after a provider error
 (`<member> is blocked until <time>`), at its `dailyCap`, down or busy by its
 health probe (`is down (its health check fails)`, `has no free slot (its
 server is busy)`; only a member with `health`) or without a free slot, the
-same checks a routed spawn passes (local mode L8; a fixer under a force skips
+same checks a routed spawn passes (local mode's L8; a fixer under a force skips
 them, as a forced spawn does): a review attempt then does not start (the
 second one runs on the fallback member); with neither member left the merge
 review fails closed (`error` `review-unavailable`, the detail names each
@@ -810,22 +813,25 @@ its own spawn policy is registered, and only that policy may take the ticket: an
 agent it did not route is killed at once, with a warning, and the attempt is an
 `error` that is neither charged nor retried. A ticket no policy took is closed
 when its spawn fails. A submitted verdict is kept as a session entry
-(`task-router/review`). Budget (per session branch, session entries
+(`task-router/review`). Budget (a cloud-first session only: a local session
+has no session cap, CON-11, RET-1 d; per session branch, session entries
 `task-router/budget`): each spawn on `overseer.member` counts against `budget`
 (15), a steer review also against `steerBudget` (3); with the budget spent a
 review runs on the fallback member and a steer review is skipped. A pick of
 `overseer.member` holds its unit from the pick on, so reviews running at the
 same time cannot overrun the budget. These three counts (`budget`, `steerBudget`,
 `resubmits`) and `mergeGate.fixerRounds` may be 0 (Opus never used, no steering,
-no resubmits, no fixer); every other count is positive. The status
-line adds `opus <n> left` once three or fewer are left. Steer (`hints.steer = "on"`):
+no resubmits, no fixer); every other count is positive. (The status line no
+longer shows the budget.) Steer (`hints.steer = "on"`; in a local session only
+while the session's E11 draw is `steer`, CON-10, RET-1 d):
 when a trip persists (above), the router spawns a steer review instead of the
 escalation, with the trip and the last 12 calls (tool, target, result; no file
 contents), one at a time, and sends its summary and findings to the main
 session as a steer message (`task-router/steer`); without the spawn API or with
 the steer budget spent the escalation goes into the result as before, and when
-the review fails the escalation is sent as that steer message instead. In local mode without the spawn API the router warns once at
-`session_start`: "task-router: local mode needs actor-subagents with
+the review fails the escalation is sent as that steer message instead. In a local session without the spawn API (the
+local-first preview, `localFirst.experimental`) the router warns once at
+`session_start` (the text keeps its old name): "task-router: local mode needs actor-subagents with
 spawnPolicyApi ≥ 2; merges are refused and plans are unavailable". Logs: one
 `review` outcome line per attempt (`taskId` the review id, `role`, `member`,
 `model`, `outcome` `approve`, `revise`, `invalid`, `timeout` or `error`,
@@ -836,7 +842,7 @@ The code: `packages/task-router/core/local/overseer.ts` (tickets, the run,
 the prompts), `core/local/schema.ts`, `core/local/verdict.ts`,
 `core/local/steer.ts`.
 
-**Worktrees (milestone L5).** With `worktrees` on (local mode, or `worktrees.enabled
+**Worktrees (milestone L5).** With `worktrees` on (a local session, or `worktrees.enabled
 = "on"`) the main session makes its code changes on branches in git worktrees.
 The tool `start_branch` takes `slug` (`[a-z0-9-]{1,40}`, without `--`: the worktree
 directory joins a plan unit's parts with it), `goal` and `check` (each
@@ -853,9 +859,8 @@ tail (a branch that git could not add is not left behind). The same slug again
 re-activates the branch (a branch that is `merged`, `fixer` or `blocked` is refused;
 one whose worktree disappeared is `abandoned`, and starting it again fails because
 the branch exists). The newest started branch whose state is `active` is the
-*active worktree*; the section line of the prompt says "Code changes happen on
-branches: start_branch, then edit and commit in its worktree (absolute paths)."
-While one is active:
+*active worktree* (local mode's section line about it is gone with that
+section; the coordinator section names `start_branch`). While one is active:
 
 - an `edit` or `write` whose resolved path is inside the main checkout (the
   worktree that has a main branch checked out) and in no linked worktree is
@@ -865,7 +870,7 @@ While one is active:
   and `session_start` refresh, and answers at once;
 - a card without `cwd` gets the worktree as its `cwd`, and the child session
   starts there (`PolicyResult.cwd`); a card's own `cwd` is the child's directory
-  too (local mode only: default mode leaves both as they were), the verify gate
+  too (local sessions only: a cloud-first session leaves both as they were), the verify gate
   runs the check there, and a `read-only+files` child's relative paths resolve
   under it;
 - the steer overseer (above) gets the branch's goal and check and the focal diff
@@ -885,7 +890,7 @@ repositories (`git` is a `nativeCheckInputs` of the package). The code:
 `core/local/worktree.ts` (names, `startBranch`, the guard, cleanup),
 `core/local/branches.ts` (the store), `core/local/branchtool.ts` (the tool).
 
-**Merge gate (milestone L6).** With `mergeGate` on (local mode, or
+**Merge gate (milestone L6).** With `mergeGate` on (a local session, or
 `mergeGate.enabled = "on"`) a branch reaches a main branch (the first of
 `mergeGate.mainBranches` that exists, `main`, `master`) only through the tool
 `request_merge`, registered for the main session. It takes `branch` (default:
@@ -893,9 +898,8 @@ the active worktree's branch) and `summary` (at most 500 characters, for the
 reviewer) and answers with the text `status: <status> (<reason>)`, the detail
 and one line per finding, plus `details` `{status, reason?, detail, commit?,
 reviewId?, findings?, pushed?}`; only `status: "error"` and invalid input are
-error results. The section line of the prompt names it ("…, then
-request_merge. You cannot merge, push or commit to a main branch; the router
-blocks it."). The pipeline runs the cheap and deterministic steps first and
+error results. The coordinator section names it ("Merge with request_merge;
+…"). The pipeline runs the cheap and deterministic steps first and
 Opus last (`packages/task-router/core/local/merge.ts`):
 
 1. resolve the repository, the branch, its worktree, the main branch and
@@ -906,7 +910,8 @@ Opus last (`packages/task-router/core/local/merge.ts`):
    when no branch is given and none is active, or the branch has no worktree;
 3. size: the diff `main...commit` over `maxDiffLines` (150) changed lines or
    `maxDiffFiles` (6) files is refused with `size` ("split the branch"), no
-   review;
+   review; only in a cloud-first session (a local session never refuses
+   `size`: a node's size is its tier budget, SIZE-8, RET-1 b);
 4. checks: the branch's check, then `extraChecks` (`[]`), in the worktree
    (`checkTimeoutSec`); the first failure is refused with `check` and the
    output's tail (40 lines, 4 kB);
@@ -953,7 +958,9 @@ writes into it are blocked and `request_merge` answers `fixer-running` until
 the fixer reports to main (the router then kills it) or dies. A fixer round
 rejected again with `fixerRounds` (1) used up makes the branch `blocked`:
 abandon it and start a smaller one. `fixerRounds: 0` spawns no fixer (every
-rejection answers `revise`).
+rejection answers `revise`). The fixer serves a branch without a node (a
+cloud-first session's); a local session's branch is a node, whose rejections
+use its review rounds and then its ladder (CON-1, CON-4; RET-1 e, D129).
 
 Git guard: a `bash` or `powershell` call of the main session, of a routed
 child or of the fixer that would write a main branch is blocked with "merging
@@ -990,14 +997,12 @@ pipeline, approvals, the fixer's brief, bypass detection, the tool),
 `core/local/gitcmd.ts` and `core/local/childguards.ts` (the guard),
 `core/local/install.ts` (the wiring).
 
-**Plans (milestone L7).** With `plans` on (local mode, or `plans.enabled =
+**Plans (milestone L7).** With `plans` on (a local session, or `plans.enabled =
 "on"`) a request that needs more than one branch is planned first. Plans need
 `worktrees` and `mergeGate`: `"on"` without both is reported (`plans: needs
 worktrees and mergeGate; off`) and switched off, `"auto"` stays inactive. The
-main session gets two tools, `plan_request` and `amend_plan`, and the section
-line "A request that needs more than one branch starts with plan_request.
-Follow the plan file, tick only your task's checkbox, and change the plan only
-with amend_plan." Both answer like `request_merge` (`status: <status>
+main session gets two tools, `plan_request` and `amend_plan` (local mode's
+section line about them is gone with that section). Both answer like `request_merge` (`status: <status>
 (<reason>)`, the detail, one line per finding, and the result as `details`);
 only `status: "error"` and invalid input are error results.
 
@@ -1151,23 +1156,26 @@ tick rule), `core/local/plans.ts` (the store), `core/local/planflow.ts`
 **Reference (milestone L8).** What the paragraphs above introduce, in one
 place.
 
-*Switch and components.* `mode` (`"default"` or `"local"`) switches local mode;
-`localMode.enable` sets it. `hints`, `worktrees`, `mergeGate` and `plans` each
-have `enabled` (`"auto"`: on in local mode only; `"on"`; `"off"`). The overseer
-has no switch: it serves what needs it (steer reviews, the merge review, the
-fixer, the plans). `force` works in both modes. The *active set* (`activeSet`,
-`packages/task-router/core/local/mode.ts`) decides the tools and the section
-lines: `worktrees` and `mergeGate` by their switches (the merge gate does not
-need worktrees), `plans` only while both are active too.
+*Switch and components.* The session's profile is the switch: a local session
+is a local-first one (`profile`; `localMode.enable` and the deprecated `mode:
+"local"` select it, "Routing profiles", above). `hints`, `worktrees`,
+`mergeGate` and `plans` each have `enabled` (`"auto"`: on in a local session
+only; `"on"`; `"off"`). The overseer has no switch: it serves what needs it
+(steer reviews, the merge review, the fixer, the plans). `force` works in both
+profiles. The *active set* (`activeSet`, `packages/task-router/core/local/mode.ts`,
+which takes the session's profile, never the settings' `mode`: RET-1 f) decides
+the tools: `worktrees` and `mergeGate` by their switches (the merge gate does
+not need worktrees), `plans` only while both are active too. The prompt
+section has no component lines any more (local mode's `## Local mode` section
+is gone, RET-1 c).
 
-| Active | Tools | Line of the `## Local mode` section |
-|---|---|---|
-| `worktrees` and `mergeGate` | `start_branch`, `request_merge` | "Code changes happen on branches: start_branch, then edit and commit in its worktree (absolute paths), then request_merge. You cannot merge, push or commit to a main branch; the router blocks it." |
-| `worktrees` only | `start_branch` | "Code changes happen on branches: start_branch, then edit and commit in its worktree (absolute paths)." |
-| `mergeGate` only | `request_merge` | "Merge into a main branch only with request_merge. You cannot merge, push or commit to a main branch; the router blocks it." |
-| `plans` | `plan_request`, `amend_plan` | "A request that needs more than one branch starts with plan_request. Follow the plan file, tick only your task's checkbox, and change the plan only with amend_plan." (after the branch line) |
+| Active | Tools |
+|---|---|
+| `worktrees` | `start_branch` |
+| `mergeGate` | `request_merge` |
+| `plans` | `plan_request`, `amend_plan` |
 
-`/force` is registered in both modes, `task_verdict` as before; the overseer's
+`/force` is registered in both profiles, `task_verdict` as before; the overseer's
 submit tools (`submit_verdict`, `submit_plan`) are child tools of its agents
 only.
 
@@ -1181,7 +1189,7 @@ checked only while a local component can run.
 
 | Key | Default | Unit, values | Effect |
 |---|---|---|---|
-| `mode` | `"default"` | `"default"`, `"local"` | local mode (L1) |
+| `mode` | — | `"default"`, `"local"` | deprecated (LF19): read as `profile` (`"local"` → `local-first`) with the problem `mode is deprecated; use profile` |
 | `hints.enabled` | `"auto"` | `"auto"`, `"on"`, `"off"` | the hint engine (L3) |
 | `hints.identicalCalls` | 3 | calls | `identical-call` |
 | `hints.noChangeWrites` | 4 | writes | `no-change-writes` |
@@ -1254,7 +1262,7 @@ session branch; never in the model's context):
 | `task-router/approval` | `{repo, branch, commit, tree, reviewId, reviewer?, binding?}` (`reviewer`, `binding`: the local-first choice that approved) |
 | `task-router/main-ref` | `{repo, branch, sha}`, the last main tip the router knows |
 | `task-router/plan` | `{slug, repo, file, skeletonHash, approvedBy, triggers: [{id, kind, task?, open, rejected?}]}` |
-| `task-router/arms` | `{v: 1, sessionId, experiments: {seed, cloudOnlyShare, factors: {<id>: {enabled, levels, weights}}}, routerVersion, arms: {<id>: level}}`, once per main session, in default mode too (Experiments, below); `arms` holds the session's draws of its enabled factors, E0 and E0b aside (E0's is on the `session` line, E0b's on `spawn` and `refuse` lines) |
+| `task-router/arms` | `{v: 1, sessionId, experiments: {seed, cloudOnlyShare, factors: {<id>: {enabled, levels, weights}}}, routerVersion, arms: {<id>: level}}`, once per main session, in either profile (Experiments, below); `arms` holds the session's draws of its enabled factors, E0 and E0b aside (E0's is on the `session` line, E0b's on `spawn` and `refuse` lines) |
 | `task-router/chain` | `{v: 1, taskId, root, e0b?}`, one per routed spawn of an E0 v2 session (from 0.5.0): the task's chain root and the chain's E0b level once applied ("The snapshot", E0 below) |
 
 A steer review's result reaches the main session as a displayed message of
@@ -1283,14 +1291,14 @@ verdict slot.
 | a forced spawn cannot run | rejected; the text names the force and how to end it (above) |
 | a spawn of a task chain drawn cloud-only (E0b, from 0.5.0) whose plan on the cloud members finds no member (a re-spawn at a level only a local member reaches) | rejected with `no enabled member reaches <ability> level <n> (cloud-only task chain (E0b): local members are off)`; the router writes a `refuse` line (`reason: "no-plan"`, the chain's arm). An explicit `model`, local or not, is never refused for E0b: it is the caller's choice and carries no arm |
 | an explicit `model` naming a local member, or a card whose level only a local member reaches, in an E0 cloud-only session (E0 v1: a session first started before 0.5.0) | rejected with the cause: `model <m> is not available: cloud-only session (E0): local members are off`, or `no enabled member reaches <ability> level <n> (cloud-only session (E0): local members are off)`; not the settings' "not an enabled member" or "blank or missing" (a force is not refused: it is the owner's override) |
-| no spawn API (`spawnPolicyApi` < 2) in local mode | one warning at `session_start` ("task-router: local mode needs actor-subagents with spawnPolicyApi ≥ 2; merges are refused and plans are unavailable"); `request_merge` fails closed (`review-unavailable`), `plan_request` answers `author-unavailable`, steer falls back to the escalation; the git guard still blocks |
+| no spawn API (`spawnPolicyApi` < 2) in a local session (the local-first preview) | one warning at `session_start` ("task-router: local mode needs actor-subagents with spawnPolicyApi ≥ 2; merges are refused and plans are unavailable"); `request_merge` fails closed (`review-unavailable`), `plan_request` answers `author-unavailable`, steer falls back to the escalation; the git guard still blocks |
 | an overseer's member and its fallback are blocked, capped, down or full | the review does not run: `request_merge` and `amend_plan` answer `error` `review-unavailable`, `plan_request` `author-unavailable` (the detail names each cause); a fixer does not start (`revise`) |
 | an agent the router's policy did not place takes a ticket | killed with a warning; the attempt is an `error`, neither charged nor retried |
 | a branch's worktree is gone | the branch becomes `abandoned` at `session_start` |
 | a plan made in another session | its record is not here (known limit): `start_branch {plan}` and `amend_plan` refuse with "… was approved in another session …; continue the plan there, or plan_request a new slug", `plan_request` refuses its slug |
 | git cannot make a red run's worktree | `plan_request` and `amend_plan` answer `error` `git` ("git failed: the red run of <id> has no worktree: …"); the check never counts as passed |
 | a fixer did not survive a restart | its branch is `active` again ("the fixer … of … did not survive the restart"); a restored fixer is killed ("killed the restored fixer …: a restored agent runs without the router's git guard") |
-| the actor restores routed children after a restart | in local mode, with routing and the router's policy on, the main session kills each child its policy did not place this session, at `session_start` or when the actor announces it, with the warning "task-router: killed the restored subagent(s) …: the actor restores a routed child without the router's tool guard and cwd; branches and worktrees stay"; not at a reload (its children kept their guards; a child still being spawned then is kept too), never in a child session (its copy cannot register a policy while main's is: the actor accepts one), and default mode keeps them (L8) |
+| the actor restores routed children after a restart | in a local session, with routing and the router's policy on, the main session kills each child its policy did not place this session, at `session_start` or when the actor announces it, with the warning "task-router: killed the restored subagent(s) …: the actor restores a routed child without the router's tool guard and cwd; branches and worktrees stay"; not at a reload (its children kept their guards; a child still being spawned then is kept too), never in a child session (its copy cannot register a policy while main's is: the actor accepts one), and a cloud-first session keeps them (L8) |
 | main moved outside the gate | `gatebypass` line, a warning and a `<router-hint trip="gatebypass">`; nothing is reverted |
 | a hook of the hint engine fails | reported once (`task-router: hint engine: …`); the tool result is unchanged |
 
@@ -1346,8 +1354,8 @@ they were stored with. A restore checks the whole shape (a malformed entry is
 no snapshot, and the session takes a new one). E0 is not in `arms`: the shell
 draws E0 only in an eligible session (D93: a child, an empty id, routing off
 or no cloud member draws none), after the snapshot is written, so E0's arm is
-the `session` line's `arms`. A child session, a session without an id and
-legacy local mode take none (they draw nothing).
+the `session` line's `arms`. A child session and a session without an id take
+none (they draw nothing); so did the retired local mode.
 
 The snapshot's `routerVersion` decides the session's E0 design for its whole
 life: a snapshot taken by a router before 0.5.0 marks an E0 v1 session (the
@@ -1536,8 +1544,8 @@ has at least one enabled cloud member (a `route` other than `local`; a
 table of local members only has no cloud-only arm) and its share is above 0. Any other session draws
 nothing and writes its `session` line (a cloud-first one only while the share is above 0) without `localMembers`
 and `cloudOnlyShare`, a cloud-first one also without `arms`; a child
-session that loads the router writes none. Local mode is not part of E0: it
-writes its `session` line with `profile: "local-mode"` and never draws. Within an E0 v2 session,
+session that loads the router writes none. The retired local mode was not part of E0: it
+wrote its `session` line with `profile: "local-mode"` and never drew; `mode: "local"` is local-first now. Within an E0 v2 session,
 a forced spawn, an explicit `model`, a ticket child, an unrouted spawn and a local-first spawn never
 carry an E0b arm.
 
@@ -1559,14 +1567,13 @@ with `passthru.spawnPolicyApi >= 1` (the router registers through
 `registerSpawnPolicy`, and its shell swallows the absence of the API, so
 without the patched build it would do nothing); an assertion says so
 (`pi-task-router: programs.piTaskRouter requires programs.pi.actorSubagents
-with passthru.spawnPolicyApi >= 1 …`). Local mode needs `spawnPolicyApi >= 2`
-(the overseer spawns through the API's `spawn` and `childTools`): with
-`localMode.enable` a third assertion says so (`pi-task-router:
-programs.piTaskRouter.localMode requires programs.pi.actorSubagents with
-passthru.spawnPolicyApi >= 2 …`). Local-first needs `spawnPolicyApi >= 3`
+with passthru.spawnPolicyApi >= 1 …`). The local components' overseer needs
+`spawnPolicyApi >= 2` (it spawns through the API's `spawn` and `childTools`);
+the retired local mode's assertion of it is gone (LF19): `localMode.enable`
+selects local-first, whose assertion below covers it. Local-first needs `spawnPolicyApi >= 3`
 (the request hooks: `beforeRequest`, `afterResponse`, `hookTimeoutMs`, the
 `usage`, `tool_result` and `hook` events; local-first spec §2.6): with
-`profile` (or `settings.profile`) local-first a fourth assertion says so
+`profile`, `localMode.enable` or `settings.profile` local-first a third assertion says so
 (`pi-task-router: profile local-first needs programs.pi.actorSubagents with
 passthru.spawnPolicyApi >= 3 (or settings.localFirst.experimental = true)`),
 unless `settings.localFirst.experimental` is set. At run time the router reads

@@ -2451,11 +2451,17 @@ commit: "local mode retired (D59); superseded by REQ-…".
   assertion stays (a user's explicit `settings.mode = "default"` still contradicts the switch); `home-files` reads
   `profile = "local-first"` from the rendered file; the plant (the option sets `mode = "local"`) failed the HM-1 b case.
 
-#### LF19.T8 Docs and the migration note `[ ] todo`
+#### LF19.T8 Docs and the migration note `[x] done`
 - Files: `docs/task-router.md`, `docs/local-mode/limitations.md` (a pointer to local-first; historical plans
   untouched); README: a migration note "`localMode.enable` now selects `profile = "local-first"` and needs
   the actor's API 3 (or `settings.localFirst.experimental = true`); `mode: "local"` is deprecated"
   (`readme` green).
+- As built: the module-eval case `readme-package` requires the migration note on one README line (and the
+  actor row no longer names local mode: its "local mode needs the spawn API" sentence is superseded; the
+  preview without the spawn API keeps it); `docs/task-router.md`: "Local mode" → "Local components" (a local
+  session = local-first), the `localMode.enable` row, the deprecated `mode` key, no size refusal / session
+  cap / default steer / gate fixer for a node in a local session, the assertions; `docs/outcome-log.md`:
+  `local-mode` is no longer written.
 
 ## 15. Order, parallelism, cross-repository milestones, releases
 

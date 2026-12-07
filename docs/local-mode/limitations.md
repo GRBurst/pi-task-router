@@ -1,5 +1,10 @@
 # Local mode: known gaps and limitations
 
+> **Retired.** Local mode is retired (local-first plan LF19, D59; spec RET-1): `mode: "local"` and
+> `localMode.enable` select the routing profile `local-first`, whose local components are the ones below.
+> This record is historical (state after L8); the current behaviour is `docs/task-router.md` (Routing profiles,
+> Local components) and the local-first design, spec and plan in `docs/local-first/`.
+
 State of `main` after L8 (1dfafb6). Each item: what is missing, its effect, and where the details are.
 Sources: `docs/local-mode/plan-L1-L3.md` §12, `docs/local-mode/plan-L4-L8.md` §12, its L4 review follow-up,
 its L8 deviations and `docs/task-router.md` (taskRouter, local mode).
