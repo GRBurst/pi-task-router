@@ -543,10 +543,15 @@ REV-9; design `docs/local-first/design.md` §5.6).
   readings:
   - at most `quotaFallback.maxCloud` (2) of them run at once; the next
     waits for one to end, first come first served;
-  - a unified window exhausted (≥ 1: the 5h window, or the unscoped 7d):
-    every review waits until the reading resets (re-checked every 60 s),
-    the standard one too: Anthropic's 5h window is unified across models,
-    so a lower tier would land on the same window (D127);
+  - a unified window exhausted (≥ 1: the 5h window, or the unscoped 7d) on
+    the reviewer's own provider: every review waits until the reading resets
+    (re-checked every 60 s), the standard one too: Anthropic's 5h window is
+    unified across models, so a lower tier of that provider would land on
+    the same window (D127). D128: each tier is bound by its own provider's
+    readings alone, so a standard review drops to the first tier below it
+    that no provider binds (say an OpenAI tier while Anthropic's 5h window
+    is exhausted), and waits when none is left; an elevated one waits.
+    A same-provider chain is the D127 case;
   - a model-scoped window exhausted (one model's weekly limit) binds the
     reviewers of that family alone (the model's id names it: an `opus`
     reading binds an Opus reviewer; a Sonnet or Haiku reviewer goes, no
