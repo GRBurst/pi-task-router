@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { candidates, labelLeg, pickMember } from "../core/select.ts";
+import { candidates, labelLeg, pickMember, preferring } from "../core/select.ts";
 import type { MemberState } from "../core/select.ts";
 import { defaults, parseSettings } from "../core/settings.ts";
-import { named } from "../core/members.ts";
+import { enabled, meeting, named } from "../core/members.ts";
 import { TODAY_RAW, todayWith } from "./harness.ts";
 
 const S = defaults();
@@ -154,4 +154,48 @@ test("memberState: `slots: 2`, nothing running, probe busy → up, not free; not
   assert.deepEqual(memberState(d, m, new Map(), 0, { up: true, busy: true }), { name: "qwen-local", cost: m.cost, up: true, free: false });
   assert.deepEqual(memberState(d, m, new Map(), 0, { up: true, busy: false }), { name: "qwen-local", cost: m.cost, up: true, free: true });
   assert.deepEqual(memberState(d, m, new Map(), 0, { up: false, busy: false }), { name: "qwen-local", cost: m.cost, up: false, free: false });
+});
+
+// qf MP-3, P-pref-set, P-pref-order: a kind's preferred member P is moved to the front of its cost group in every candidate list
+// of a plan (a settings view); the set of candidates is unchanged, no member cheaper than P follows it, and without P (or P not
+// enabled) the settings are the same object.
+test("P-pref: preferring keeps every candidate set, moves P to the front of its cost group only, identity without an enabled P", () => {
+  const H = "http://e.invalid:11545";
+  const fast = { model: "local/fast", tier: "qwen", route: "local", abilities: { write: 0, read: 0 }, efforts: ["high", "xhigh"],
+    contextWindow: 131072, cost: 0, order: 1, slots: 1, health: H };
+  const tables: [string, Record<string, unknown>][] = [
+    ["defaults", {}],
+    ["fast", { models: { "qwen-local": { model: "local/deep", health: H }, "qwen-fast": fast } }],
+    ["today+fast", { ...todayWith({}), models: { ...todayWith({}).models, "qwen-fast": { ...fast, order: 2 }, haiku: { model: "anthropic/claude-haiku-5-5" },
+      "sonnet-b": { model: "x/sonnet-b", tier: "T1", route: "T1", abilities: { write: 1, read: 2 }, efforts: ["high"], contextWindow: 300000, cost: 3, order: 0 } } }],
+  ];
+  let checked = 0;
+  for (const [name, raw] of tables) for (const fit of [0, 0.8]) {
+    const s = parseSettings({ ...raw, contextFit: fit }).settings;
+    const blank = Object.keys(s.models).filter((n) => s.models[n].model === "");
+    assert.equal(preferring(s, undefined), s, `${name}: undefined → identity`);
+    assert.equal(preferring(s, "nobody"), s, `${name}: unknown → identity`);
+    for (const b of blank) assert.equal(preferring(s, b), s, `${name}: blank ${b} → identity`);
+    for (const P of enabled(s.models).map((m) => m.name)) {
+      const v = preferring(s, P);
+      assert.notEqual(v, s);
+      for (const a of ["write", "read"] as const) for (const level of [0, 1, 2, 3]) for (const need of [0, 150_000, 250_000, 900_000, 2_000_000]) {
+        const at = `${name} fit=${fit} P=${P} ${a} ${level} need=${need}`;
+        if (meeting(s.models, a, level).length === 0) { assert.equal(meeting(v.models, a, level).length, 0, at); continue; }
+        const base = candidates(s, a, level, need).cands, pref = candidates(v, a, level, need).cands;
+        assert.deepEqual(pref.map((m) => m.name).sort(), base.map((m) => m.name).sort(), `${at}: the same set`);
+        const names = base.map((m) => m.name), i = names.indexOf(P);
+        let want = names;
+        if (i >= 0) {
+          const cost = s.models[P].cost, first = base.findIndex((m) => m.cost === cost);
+          want = [...names.slice(0, first), P, ...names.slice(first).filter((n) => n !== P)];
+          const j = pref.findIndex((m) => m.name === P);
+          for (const m of pref.slice(j + 1)) assert.ok(m.cost >= cost, `${at}: ${m.name} is cheaper than P and follows it`);
+        }
+        assert.deepEqual(pref.map((m) => m.name), want, `${at}: P first in its cost group, the rest in order`);
+        checked++;
+      }
+    }
+  }
+  assert.ok(checked > 500, `${checked} cases`);
 });

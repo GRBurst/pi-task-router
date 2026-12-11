@@ -1,5 +1,5 @@
 // Candidates of a leg and its label (spec §4.1, §4.5 first item, mi5), with the context filter (T3.1), and the runtime pick over them (T3.2). Pure.
-import { effortAt, meeting } from "./members.ts";
+import { effortAt, enabled, meeting } from "./members.ts";
 import type { Named } from "./members.ts";
 import type { Ability, Leg, PlanLeg, RouterSettings } from "./types.ts";
 
@@ -16,6 +16,16 @@ export function candidates(s: RouterSettings, a: Ability, level: number, need: n
   const maxW = Math.max(...meet.map((m) => m.contextWindow));
   const big = meet.filter((m) => m.contextWindow === maxW);
   return { cands: big, reason: `context: files need ~${n} tokens (whole files); no member meeting ${a} ${level} holds them; took the largest window (${big[0].name}, ${maxW} tokens): list only the files the task reads, or split the task` };
+}
+
+/** qf MP-3: the settings as a plan of a kind preferring `member` sees them: a copy whose `member` comes first among the enabled
+ *  members of its cost (its `order` below theirs), so every candidate list of the plan puts it first in its cost group and never
+ *  ahead of a cheaper member; the candidate sets are unchanged. The same object when `member` is undefined or not enabled (P-ID). */
+export function preferring(s: RouterSettings, member?: string): RouterSettings {
+  const p = member === undefined ? undefined : s.models[member];
+  if (!p || p.model === "") return s;
+  const order = Math.min(...enabled(s.models).filter((m) => m.cost === p.cost).map((m) => m.order ?? 0)) - 1;
+  return { ...s, models: { ...s.models, [member!]: { ...p, order } } };
 }
 
 /** A leg labelled with its planned member: the first candidate, its effort at the step (clamped to its ladder). */
