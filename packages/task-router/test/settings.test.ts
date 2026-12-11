@@ -508,3 +508,22 @@ test("validation order: a member problem before a table problem before a profile
   });
   assert.deepEqual(r.problems.map((l) => l.split(/[.:]/)[0]), ["models", "importanceTable", "profiles"]);
 });
+
+// qf SP-5: members on one server (same `health` URL) whose `slots` differ get one kept problem per pool, keyed by its first
+// member in (cost, order, name); the pool holds the smallest.
+test("SP-5: differing slots on one server → one problem naming every member and the pool's capacity; equal or other servers → none", () => {
+  const H = "http://e.invalid:11545";
+  const fast = { model: "local/fast", tier: "qwen", route: "local", abilities: { write: 0, read: 0 }, efforts: ["high"], contextWindow: 262144,
+    cost: 0, order: 1, health: H };
+  const sp5 = (models: Record<string, unknown>) =>
+    parseSettings({ models: { "qwen-local": { model: "local/deep", health: H }, ...models } }).problems.filter((p) => p.includes(".slots: members on the same server"));
+  assert.deepEqual(sp5({ "qwen-fast": { ...fast, slots: 2 } }),
+    [`models.qwen-local.slots: members on the same server (${H}) differ (qwen-local=1, qwen-fast=2); the pool holds 1`]);
+  assert.deepEqual(sp5({ "qwen-fast": fast }),
+    [`models.qwen-local.slots: members on the same server (${H}) differ (qwen-local=1, qwen-fast=unset); the pool holds 1`]);
+  assert.deepEqual(sp5({ "qwen-fast": { ...fast, order: -1, slots: 1 }, "qwen-mid": { ...fast, model: "local/mid", order: 2, slots: 2, health: `${H}/` } }),
+    [`models.qwen-fast.slots: members on the same server (${H}) differ (qwen-fast=1, qwen-local=1, qwen-mid=2); the pool holds 1`]);
+  assert.deepEqual(sp5({ "qwen-fast": { ...fast, slots: 1 } }), []);
+  assert.deepEqual(sp5({ "qwen-fast": { ...fast, slots: 2, health: "http://f.invalid:11545" } }), []);
+  assert.deepEqual(sp5({ "qwen-fast": { ...fast, model: "", slots: 2 } }), [], "a disabled member is in no pool");
+});

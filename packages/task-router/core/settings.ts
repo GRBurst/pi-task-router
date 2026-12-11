@@ -1,7 +1,7 @@
 // Settings live in <agentDir>/task-router/settings.json. Every key has a
 // default, so the extension runs with no file at all (plain `pi install`).
 import { readFileSync } from "node:fs";
-import { EFFORTS, effortRank, enabled } from "./members.ts";
+import { EFFORTS, effortRank, enabled, poolCapacity, poolKey } from "./members.ts";
 import { validateLocal } from "./local/settings.ts";
 import { FACTORS } from "./strategy/arms.ts";
 import type { Factor, FactorId } from "./strategy/arms.ts";
@@ -400,6 +400,15 @@ function validatePlanning(s: Settings, base: Settings, problems: string[], raw: 
   }
 }
 
+/** qf SP-5: one kept problem per server pool (enabled members with the same `health` URL) whose `slots` differ (unset is a
+ *  value), keyed by its first member in (cost, order, name); the pool holds the smallest. */
+function poolProblems(models: Record<string, Member>): string[] {
+  const pools = new Map<string, ReturnType<typeof enabled>>();
+  for (const m of enabled(models)) pools.set(poolKey(m), [...(pools.get(poolKey(m)) ?? []), m]);
+  return [...pools].filter(([, p]) => new Set(p.map((m) => m.slots)).size > 1).map(([k, p]) =>
+    `models.${p[0].name}.slots: members on the same server (${k.slice("health:".length)}) differ (${p.map((m) => `${m.name}=${m.slots ?? "unset"}`).join(", ")}); the pool holds ${poolCapacity(p) ?? "unlimited"}`);
+}
+
 /** Spec §5.4, in order: members (an invalid default member gets its default back, an invalid new one is dropped), then the cap,
  *  the tables and the profiles (`validatePlanning`). */
 function validate(s: Settings, base: Settings, problems: string[], raw: Record<string, unknown>, version: string): void {
@@ -409,6 +418,7 @@ function validate(s: Settings, base: Settings, problems: string[], raw: Record<s
     if (name in base.models) { s.models[name] = structuredClone(base.models[name]); problems.push(`models.${name}: ${why}; default kept`); }
     else { delete s.models[name]; problems.push(`models.${name}: ${why}; dropped`); }
   }
+  problems.push(...poolProblems(s.models));
   const base2 = base as unknown as Record<string, unknown>;
   if ("readOnlyReview" in raw && raw.readOnlyReview !== "effort-step" && raw.readOnlyReview !== "review") {
     s.readOnlyReview = base2.readOnlyReview as Settings["readOnlyReview"];
