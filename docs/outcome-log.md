@@ -310,9 +310,12 @@ no `ENUMS_V2` key; `planned` is a member name (a settings key), not an enumerate
 members and server pools") among its worker leg's candidates. Absent on ticket, forced and explicit spawns (an explicit
 `model`), and when the kind prefers none or its member is no candidate of the leg. A string, not a boolean, so a line names
 the member without the settings; `preferred` ≠ `workerMember` is a preference that lost (its server busy until
-`queueMaxSec`, or down). No `ENUMS_V2` key and no list grows. With a preference E0b's `planned` (¤) may name the preferred
-member where 0.8.1 named another of the same cost (a fast member instead of `qwen-local`); E0b's arms and `triggered` are
-unchanged.
+`queueMaxSec`, or down). No `ENUMS_V2` key and no list grows. `preferred` is post-treatment under E0: a plan on E0's cloud
+table (E0b's cloud-only arm, an E0 v1 cloud-only session) never names a local member (that table has none), so a unit
+whose kind prefers a local member carries it in the as-used arm only. An analysis across E0 arms must not split or filter by it (no covariate; use
+`kind` or `planned`). With a preference E0b's `planned` (¤) may name the preferred member where 0.8.1 named another of the
+same cost (a fast member instead of `qwen-local`); E0b's arms and `triggered` are unchanged while the two members share one
+`health` URL and neither has a `dailyCap` (their up-state is then the same).
 
 § Optional, added with task-router's overseer (local mode L4, no `v` bump). The router spawns its own children (an
 overseer: `kind: "overseer"`; a fixer: `kind: "implement"`) with a ticket instead of a card: their `spawn` line has

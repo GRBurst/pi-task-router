@@ -78,7 +78,15 @@ spawn names no `model`, the plan gets the reason `member: kind <k> prefers <P>`
 and its `spawn` line `preferred: "<P>"` (`docs/outcome-log.md`); a forced
 spawn, a ticket and an explicit `model` carry neither. `preferred` other than
 `workerMember` marks a preference that lost (its server busy until
-`queueMaxSec`, or down). Cloud-first only: a local-first session drops the
+`queueMaxSec`, or down). A spawn with an explicit `model` plans without the
+preference: its default effort and the level it is checked against are those
+of the table's own order, as in 0.8.1. A forced spawn plans with it: without a
+forced effort it takes the routed plan's effort, the preferred member's (a fast
+member's `high` where the deep one's plan said `xhigh`), and its `routedModel`
+names the preferred member's model. With a preference, E0b's `planned` can name
+the preferred member where 0.8.1 named another of its cost; E0b's arms and
+`triggered` stay as they were while the two members share one `health` URL and
+neither has a `dailyCap` (their up-state is then the same). Cloud-first only: a local-first session drops the
 field before it plans (every plan of a spawn: as used, E0's cloud plan, the
 shadow), and its placement by kind and its packages keep
 `localFirst.startMember`. A bad field is reported and dropped; the rest of the
