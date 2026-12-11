@@ -17,6 +17,9 @@ export type Profile = {
   report: "default" | "answer" | "plan" | "review";
   /** Where a card of this kind runs in a local-first session (PRO-10, S34b); read only there (LF4.T12). */
   localFirst?: { placement: "local" | "cloud" };
+  /** qf MP-1: the member this kind prefers in cloud-first: first among the candidates of its cost, never ahead of a cheaper one;
+   *  ignored in a local-first session (MP-4). A built-in profile has none. */
+  member?: string;
 };
 
 export type T0 = {

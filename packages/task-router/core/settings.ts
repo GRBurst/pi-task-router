@@ -1,7 +1,7 @@
 // Settings live in <agentDir>/task-router/settings.json. Every key has a
 // default, so the extension runs with no file at all (plain `pi install`).
 import { readFileSync } from "node:fs";
-import { EFFORTS, effortRank, enabled, poolCapacity, poolKey } from "./members.ts";
+import { EFFORTS, bottom, effortRank, enabled, poolCapacity, poolKey } from "./members.ts";
 import { validateLocal } from "./local/settings.ts";
 import { FACTORS } from "./strategy/arms.ts";
 import type { Factor, FactorId } from "./strategy/arms.ts";
@@ -385,6 +385,10 @@ function validatePlanning(s: Settings, base: Settings, problems: string[], raw: 
       if (v === undefined || (f === "level" && v === "top") || (isInt(v, 0) && (v as number) <= top)) continue;
       drop(f, `${JSON.stringify(v)} is not a level of ${f2.a} (0..${top})`);
     }
+    if (o.member !== undefined) {
+      const why = preferenceProblem(s, k, o, f2.a, top);
+      if (why !== undefined) drop("member", why);
+    }
   }
   // Built-in floors (review G2 M1): a built-in level or minLevel no override replaces, above top(a) of the table its profile
   // plans on, makes planning reject the spawn (`planSpawn`), as the tier pipeline rejected a blank tier.
@@ -398,6 +402,21 @@ function validatePlanning(s: Settings, base: Settings, problems: string[], raw: 
       problems.push(`profiles.${k}.${f}: built-in ${v} above the top ${top} of ${e.a}; its spawns are rejected`);
     }
   }
+}
+
+/** qf MP-2: why a profile's preferred member is no member the kind can plan on: not a name, not an enabled member, without the
+ *  kind's ability `a`, or below its floor (the pinned level, `top` for "top", else minLevel, else bottom(a); the profile as
+ *  `profileFor` merges it). A costlier valid member is kept: it never comes first while a cheaper one is free (MP-3, L8). */
+function preferenceProblem(s: Settings, k: string, o: Obj, a: string, top: number): string | undefined {
+  const v = o.member, b = (BUILTIN_PROFILES[k] ?? {}) as Partial<Profile>;
+  if (typeof v !== "string") return "must be a member name";
+  const m = s.models[v];
+  if (!m || m.model === "") return `no enabled member ${v}`;
+  const l = m.abilities[a as keyof Member["abilities"]];
+  if (l === undefined) return `${v} has no ${a} ability`;
+  const pin = o.level ?? b.level, min = o.minLevel ?? b.minLevel;
+  const floor = pin === "top" ? top : typeof pin === "number" ? pin : typeof min === "number" ? min : bottom(s.models, a as keyof Member["abilities"]);
+  return l < floor ? `${v} has ${a} ${l}, below the kind's floor ${floor}` : undefined;
 }
 
 /** qf SP-5: one kept problem per server pool (enabled members with the same `health` URL) whose `slots` differ (unset is a

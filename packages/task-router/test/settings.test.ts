@@ -527,3 +527,35 @@ test("SP-5: differing slots on one server → one problem naming every member an
   assert.deepEqual(sp5({ "qwen-fast": { ...fast, slots: 2, health: "http://f.invalid:11545" } }), []);
   assert.deepEqual(sp5({ "qwen-fast": { ...fast, model: "", slots: 2 } }), [], "a disabled member is in no pool");
 });
+
+// qf MP-1, MP-2: `profiles.<kind>.member` names the member a kind prefers (cloud-first). A wrong name or a member too weak for
+// the kind is reported and dropped; the rest of the profile stays.
+test("MP-2: member must name an enabled member with the kind's ability at or above its floor; else dropped with a problem", () => {
+  const fast = { model: "local/fast", tier: "qwen", route: "local", abilities: { write: 0, read: 0 }, efforts: ["high"], contextWindow: 262144,
+    cost: 0, order: 1, slots: 1, health: "http://e.invalid:11545" };
+  const wonly = { ...fast, model: "local/w", abilities: { write: 0 } };
+  const run = (profiles: Record<string, unknown>) => {
+    const r = parseSettings({ models: { "qwen-local": { model: "local/deep" }, "qwen-fast": fast, "w-only": wonly }, profiles });
+    return { problems: r.problems.filter((p) => p.includes(".member")), profiles: r.settings.profiles as Record<string, Record<string, unknown>> };
+  };
+  const one = (profiles: Record<string, unknown>, kind: string, text: string) => {
+    const r = run(profiles);
+    assert.deepEqual(r.problems, [text]);
+    assert.equal(r.profiles[kind].member, undefined, `${kind}: the field is dropped`);
+  };
+  one({ mechanical: { member: 1 } }, "mechanical", "profiles.mechanical.member: must be a member name; dropped");
+  one({ mechanical: { member: "nobody" } }, "mechanical", "profiles.mechanical.member: no enabled member nobody; dropped");
+  one({ mechanical: { member: "qwen-cloud" } }, "mechanical", "profiles.mechanical.member: no enabled member qwen-cloud; dropped");
+  one({ scout: { member: "w-only", tools: "read-only" } }, "scout", "profiles.scout.member: w-only has no read ability; dropped");
+  assert.equal(run({ scout: { member: "w-only", tools: "read-only" } }).profiles.scout.tools, "read-only", "the rest of the profile stays");
+  assert.equal(run({ implement: { level: 1, member: "qwen-fast" } }).profiles.implement.level, 1);
+  one({ scout: { member: "qwen-local" } }, "scout", "profiles.scout.member: qwen-local has read 0, below the kind's floor 2; dropped");
+  one({ "debug-design": { member: "qwen-fast" } }, "debug-design", "profiles.debug-design.member: qwen-fast has write 0, below the kind's floor 1; dropped");
+  one({ implement: { level: 1, member: "qwen-fast" } }, "implement", "profiles.implement.member: qwen-fast has write 0, below the kind's floor 1; dropped");
+  one({ plan: { member: "sonnet" } }, "plan", "profiles.plan.member: sonnet has write 1, below the kind's floor 2; dropped");
+  const ok = run({ mechanical: { member: "qwen-fast" }, implement: { member: "sonnet" }, plan: { member: "opus" } });
+  assert.deepEqual(ok.problems, []);
+  assert.equal(ok.profiles.mechanical.member, "qwen-fast");
+  assert.equal(ok.profiles.implement.member, "sonnet", "a costlier valid member is kept without a problem (L8)");
+  assert.equal(ok.profiles.plan.member, "opus");
+});
