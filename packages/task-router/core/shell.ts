@@ -598,7 +598,7 @@ export function install(pi: PiLike, deps: Deps) {
     const coordinate = (): string => {
       const a = armMap(), tier = strategy.sessionTier(a);
       // rv-lf19 m3: the sentences of the components a local session has on (AC-R3)
-      return coordinatorSection({ tier, budget: strategy.tierBudget(tier, "standard"), ...strategy.treeCaps(a) }, budgetLine(tier, strategy, a),
+      return coordinatorSection(settings, { tier, budget: strategy.tierBudget(tier, "standard"), ...strategy.treeCaps(a) }, budgetLine(tier, strategy, a),
         { worktrees: componentOn(settings, "worktrees", true), mergeGate: componentOn(settings, "mergeGate", true) });
     };
     if (settings.routing) sections.task_cards = cloud || child ? cardSection(settings, cloud && settings.delegation.rule === "on" && !child) : coordinate();

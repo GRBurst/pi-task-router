@@ -27,20 +27,22 @@ export function cardRejection(s: RouterSettings, problem: string): string {
 export const ORCHESTRATOR_RULE =
   "You are the orchestrator: plan, split the work into task cards, delegate implementation and research, then integrate and review. Work inline only for small fixes or when the handoff would cost more than the work.";
 
+/** The card example (a fenced JSON block), shared by the card section and the coordinator's (qf LT-2): one copy. */
+const CARD_EXAMPLE = `\`\`\`json
+${JSON.stringify({
+  kind: "implement", files: ["src/parse.ts"], check: "npm test -- parse", acceptance: ["parse() rejects empty input"],
+  t0: Object.fromEntries(T0_KEYS.map((k) => [k, true])), t2: [],
+}, null, 2)}
+\`\`\``;
+
 /** `withRule`: put the orchestrator rule first; off leaves the section exactly as it was. */
 export function cardSection(s: RouterSettings, withRule = false): string {
-  const example = {
-    kind: "implement", files: ["src/parse.ts"], check: "npm test -- parse", acceptance: ["parse() rejects empty input"],
-    t0: Object.fromEntries(T0_KEYS.map((k) => [k, true])), t2: [],
-  };
   return `## Task cards
 
 ${withRule ? `${ORCHESTRATOR_RULE}\n\n` : ""}Every spawn_subagent call needs a task card in \`task\`; the router picks model and effort from it (do not set them). Fields:
 ${cardSchema(s)}
 
-\`\`\`json
-${JSON.stringify(example, null, 2)}
-\`\`\`
+${CARD_EXAMPLE}
 
 A rejected card comes back with the reason. Passing model/thinkingLevel is only accepted at or above the routed level; an explicit model waits for its own slot and is never replaced by another.`;
 }
@@ -50,10 +52,17 @@ export type Budgets = { tier: string; budget: number; maxChildren: number; maxDe
 /** The tools the section may name (rv-lf19 m3, AC-R3: no sentence about a tool that is not there): the session's active set. */
 export type CoordinatorTools = { worktrees: boolean; mergeGate: boolean };
 /** The local-first main's section (S41, PRO-8; text pinned by test/lf-prompt.test.ts): the coordinator's rules with the session's
- *  budgets; `budgets`: SIZE-9's line (`budgetLine`), on a line of its own after S41. Without `worktrees` there is no work tree
- *  (start_branch makes its nodes, the split tool needs it): no tree sentences; without `mergeGate` no merge sentence. */
-export const coordinatorSection = (b: Budgets, budgets?: string, tools: CoordinatorTools = { worktrees: true, mergeGate: true }): string =>
-  `${coordinator(b, tools)}${budgets === undefined ? "" : `\n${budgets}`}`;
+ *  budgets; `budgets`: SIZE-9's line (`budgetLine`), on a line of its own, last. Without `worktrees` there is no work tree
+ *  (start_branch makes its nodes, the split tool needs it): no tree sentences; without `mergeGate` no merge sentence.
+ *  qf LT-2: between the rules and the budgets line, the task card: its sentence, the schema (`s`'s kinds), the example and, with
+ *  `worktrees`, a package child's card (the local-first trial's main spawned without cards). */
+export const coordinatorSection = (s: RouterSettings, b: Budgets, budgets?: string, tools: CoordinatorTools = { worktrees: true, mergeGate: true }): string =>
+  `${coordinator(b, tools)}\n\n${coordinatorCard(s, tools)}${budgets === undefined ? "" : `\n${budgets}`}`;
+const coordinatorCard = (s: RouterSettings, tools: CoordinatorTools): string =>
+  "Every spawn_subagent call needs a task card in `task`; the router places it (do not set model or thinkingLevel). Fields:\n" +
+  `${cardSchema(s)}\n\n${CARD_EXAMPLE}` +
+  (tools.worktrees ? "\n\nA package child's card adds `package: <node id>` (a started child of a split). " +
+    "For a package without a split, set `cwd` to the worktree start_branch returned." : "");
 const coordinator = (b: Budgets, tools: CoordinatorTools): string => [
   "You coordinate; local children do the work.",
   `Tier budget this session: ${b.tier} = ${b.budget} changed lines per package (inert unlimited).`,

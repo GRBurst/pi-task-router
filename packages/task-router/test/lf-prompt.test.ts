@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { card, harness, provideSkills } from "./harness.ts";
 import { treeRig } from "./tree-rig.ts";
 import { budgetLine, localFirst } from "../core/strategy/local-first.ts";
-import { coordinatorSection } from "../core/prompt.ts";
+import { cardSchema, cardSection, coordinatorSection } from "../core/prompt.ts";
 import { parseSettings } from "../core/settings.ts";
 
 const S41 = (tier: string, budget: number, maxChildren: number, maxDepth: number, planLines: number): string =>
@@ -17,8 +17,10 @@ const S41 = (tier: string, budget: number, maxChildren: number, maxDepth: number
   "Merge with request_merge; the router chooses the reviewer and queues merges.";
 
 test("PRO-8", () => {
-  assert.equal(coordinatorSection({ tier: "standard", budget: 150, maxChildren: 5, maxDepth: 3, planLines: 150 }), S41("standard", 150, 5, 3, 150));
-  assert.equal(coordinatorSection({ tier: "large", budget: 300, maxChildren: 4, maxDepth: 2, planLines: 120 }), S41("large", 300, 4, 2, 120));
+  // the rules paragraph (qf LT-2: then the task card, pinned whole by `LT-2:` below)
+  const s = parseSettings({}).settings, rules = (b: Parameters<typeof coordinatorSection>[1]) => coordinatorSection(s, b).split("\n\n")[0];
+  assert.equal(rules({ tier: "standard", budget: 150, maxChildren: 5, maxDepth: 3, planLines: 150 }), S41("standard", 150, 5, 3, 150));
+  assert.equal(rules({ tier: "large", budget: 300, maxChildren: 4, maxDepth: 2, planLines: 120 }), S41("large", 300, 4, 2, 120));
 });
 
 test("PRO-8 shell: the local-first main's section carries the session's budgets (standard while E2 is disabled, SIZE-3)", () => {
@@ -48,7 +50,8 @@ test("SIZE-9", async () => {
   h.f.fire("session_start", { reason: "startup" }, c);
   const sections: Record<string, string> = { task_cards: "-" };
   h.f.fire("before_agent_start", { systemPromptOptions: { sections, skills: [] } }, c);
-  assert.deepEqual(sections.task_cards!.split("\n"), [S41("standard", 90, 4, 2, 80), BUDGETS(90, 80, 4)]);
+  const ls = sections.task_cards!.split("\n"); // qf LT-2: the task card between them
+  assert.deepEqual([ls[0], ls.at(-1)], [S41("standard", 90, 4, 2, 80), BUDGETS(90, 80, 4)]);
   // a package brief
   const t = treeRig();
   provideSkills(t.h, ["tdd-implementation-planner", "code-reviewer"]);
@@ -58,4 +61,33 @@ test("SIZE-9", async () => {
   assert.equal((await t.start({ parent: "auth", child: "form" })).isError, undefined);
   const r = await t.h.a.spawn({ name: "p1", task: card({ kind: "implement", files: ["src/form/a.ts"], package: "auth.form" } as never) } as never) as { briefAppend?: string };
   assert.ok(r.briefAppend?.split("\n").includes(BUDGETS(150, 150, 5)), r.briefAppend);
+});
+
+// qf LT-2 (router 0.9.0, B1): the coordinator section names the task card. In the local-first trial the main's spawns were rejected
+// for a missing or untyped card: the section had no card sentence and no schema. After the rules: the card sentence, the schema
+// (cardSchema, LT-1), the cloud-first section's JSON example (one shared copy), with worktrees the package child's card, and SIZE-9's
+// budgets line last. Pinned whole for worktrees × mergeGate × with and without the budgets line.
+const CARD = "Every spawn_subagent call needs a task card in `task`; the router places it (do not set model or thinkingLevel). Fields:";
+const EXAMPLE = "```json\n" + [
+  "{", '  "kind": "implement",', '  "files": [', '    "src/parse.ts"', "  ],", '  "check": "npm test -- parse",', '  "acceptance": [',
+  '    "parse() rejects empty input"', "  ],", '  "t0": {', '    "bounded": true,', '    "specified": true,', '    "verifiable": true,',
+  '    "lowRisk": true,', '    "small": true,', '    "linear": true', "  },", '  "t2": []', "}",
+].join("\n") + "\n```";
+const PACKAGE = "A package child's card adds `package: <node id>` (a started child of a split). For a package without a split, set `cwd` to the worktree start_branch returned.";
+const RULES = (worktrees: boolean, mergeGate: boolean) => [
+  "You coordinate; local children do the work.", "Tier budget this session: standard = 150 changed lines per package (inert unlimited).",
+  ...(worktrees ? ["Start every package with start_branch and an estimate; above the budget, split it: at most 5 children per node, " +
+    "depth at most 3 below the request, plans at most 150 lines.",
+  "One fresh child per package; it either does its package or submits a split and ends — you start the children of a split."] : []),
+  ...(mergeGate ? ["Merge with request_merge; the router chooses the reviewer and queues merges."] : []),
+].join(" ");
+
+test("LT-2: the coordinator section: rules, the card sentence, schema and example, the package card (worktrees), the budgets line last", () => {
+  const s = parseSettings({}).settings, b = { tier: "standard", budget: 150, maxChildren: 5, maxDepth: 3, planLines: 150 }, line = BUDGETS(150, 150, 5);
+  for (const worktrees of [true, false]) for (const mergeGate of [true, false]) for (const budgets of [line, undefined]) {
+    const want = `${RULES(worktrees, mergeGate)}\n\n${CARD}\n${cardSchema(s)}\n\n${EXAMPLE}${worktrees ? `\n\n${PACKAGE}` : ""}${budgets ? `\n${budgets}` : ""}`;
+    assert.equal(coordinatorSection(s, b, budgets, { worktrees, mergeGate }), want, JSON.stringify({ worktrees, mergeGate, budgets }));
+  }
+  // the example is the cloud-first section's, one copy
+  assert.ok(cardSection(s).includes(`\n\n${EXAMPLE}\n\n`));
 });

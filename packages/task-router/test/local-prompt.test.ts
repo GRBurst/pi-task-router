@@ -22,7 +22,7 @@ const fire = (h: ReturnType<typeof harness>, ctx: unknown = MAIN) => {
 /** The coordinator section with the default budgets: tier standard (E2 disabled, SIZE-3), the default tree caps, the budgets line. */
 const B = { tier: "standard", budget: 150, maxChildren: 5, maxDepth: 3, planLines: 150 };
 const LINE = budgetLine("standard", localFirst(defaults()), {});
-const S41 = coordinatorSection(B, LINE);
+const S41 = coordinatorSection(defaults(), B, LINE);
 const OFF = { enabled: "off" };
 /** Every component set the legacy section followed (AC-R3: none, worktrees, worktrees + mergeGate, all, mergeGate only). */
 const COMPONENTS: Record<string, unknown>[] = [
@@ -35,9 +35,11 @@ const TREE = [
   "One fresh child per package; it either does its package or submits a split and ends — you start the children of a split. ",
 ];
 const MERGE = "Merge with request_merge; the router chooses the reviewer and queues merges.";
+/** qf LT-2: the package child's card, a work-tree sentence too */
+const PACKAGE = "\n\nA package child's card adds `package: <node id>` (a started child of a split). For a package without a split, set `cwd` to the worktree start_branch returned.";
 const without = (tree: boolean, merge: boolean): string => {
   let s = S41;
-  if (tree) for (const x of TREE) s = s.replace(x, "");
+  if (tree) for (const x of [...TREE, PACKAGE]) s = s.replace(x, "");
   if (merge) s = s.replace(MERGE, "");
   return s.replace(" \n", "\n");
 };
@@ -51,7 +53,8 @@ test("RET-1 c: a local main gets the coordinator section with the sentences of i
     assert.equal(text.includes("request_merge"), !mg, JSON.stringify(c));
     assert.ok(!text.includes(ORCHESTRATOR_RULE) && !text.includes("## Local mode") && !text.includes("plan_request"), JSON.stringify(c));
   }
-  assert.equal(coordinatorSection(B, LINE, { worktrees: true, mergeGate: true }), S41, "both on: S41 as pinned");
+  assert.equal(coordinatorSection(defaults(), B, LINE, { worktrees: true, mergeGate: true }), S41, "both on: S41 as pinned");
+  assert.ok(S41.includes(PACKAGE), "the package sentence is one of S41's");
   assert.equal(fire(harness({ policyApi: 3, settings: { mode: "local" } as never })), fire(harness({ policyApi: 3, settings: { mode: "local" } as never })), "stable across sessions (cache)");
 });
 
