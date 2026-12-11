@@ -5,7 +5,7 @@ import { briefAppend } from "./brief.ts";
 import { forceRejection } from "./force.ts";
 import { parseCard } from "./card.ts";
 import type { ForcePort } from "./forceinstall.ts";
-import { byModel, effortAt, lvl, named, poolCapacity, poolKey, poolOf, sameLadder } from "./members.ts";
+import { byModel, effortAt, enabled, lvl, named, poolCapacity, poolKey, poolOf, sameLadder } from "./members.ts";
 import type { Named } from "./members.ts";
 import type { MemberCounter } from "./counter.ts";
 import type { Health } from "./health.ts";
@@ -131,17 +131,26 @@ function poolFor(d: PolicyDeps, m: Named): Named[] {
   const p = poolOf(d.poolModels ?? d.settings?.models ?? {}, m.name);
   return p.length ? p : [m];
 }
-/** The children holding a slot of the pool's server: routed ones on a pool member listed `running` or reserved, ticket
- *  children (an overseer, the fixer; L4 note, decided in L6) on a pool member listed `running` or pending (taken less than
- *  PENDING_MS ago; a forced one holds the pool of its model, qf SP-3 H1 c), and strays (qf SP-3, H1 b): agents the actor lists
- *  `running` on a pool member's model that the router neither routed nor ticketed (restored after `/reload`, unrouted); the
- *  actor lists the main session too, which is none. Read in the caller's synchronous step. `except`: the child being placed. */
+/** The children holding a slot of the pool's server, each once: a routed child by its record (its member) while listed
+ *  `running` or reserved, a ticket child (an overseer, the fixer; L4 note, decided in L6) by its record while listed `running` or
+ *  pending (taken less than PENDING_MS ago; a forced one's record is its model's pool, qf SP-3 H1 c). An agent listed `running` on
+ *  another member's model than its record's counts where it runs, by its listed model (rv-qf-t9 L2: a child moved by
+ *  `set_subagent_model`), its record only while reserved or pending (a router move retunes after its reservation); listed on no
+ *  member's model (a spawning child, a model outside the table), its record counts as before. Strays (qf SP-3, H1 b) are agents the router neither routed nor ticketed (restored after `/reload`, unrouted),
+ *  listed `running` on a pool member's model; the actor lists the main session too, which is none. `agents`: the listing of the
+ *  caller's synchronous step (absent: every listed model is taken as its record's). `except`: the child being placed. */
 function load(d: PolicyDeps, pool: Named[], listed: Map<string, string>, now: number, agents: AgentInfo[], except?: string): number {
   const names = new Set(pool.map((m) => m.name)), models = new Set(pool.map((m) => m.model).filter((x) => x !== ""));
-  const held = d.tickets?.held() ?? [];
-  const routed = [...d.children].filter(([n, c]) => n !== except && names.has(c.member) && (listed.get(n) === "running" || c.reservedUntil > now)).length;
-  const tickets = held.filter(([n, t]) => n !== except && (t.forced ? models.has(t.model) : names.has(t.member)) &&
-    (listed.get(n) === "running" || (t.takenAt ?? -Infinity) + PENDING_MS > now)).length;
+  const held = d.tickets?.held() ?? [], model = new Map(agents.map((a) => [a.name, a.model]));
+  const members = new Set(enabled(d.poolModels ?? d.settings?.models ?? {}).map((m) => m.model));
+  const holds = (n: string, mine: string, rec: boolean, reserved: boolean): boolean => {
+    if (n === except) return false;
+    const at = model.get(n), moved = at !== undefined && at !== mine && members.has(at);
+    return (reserved && rec) || (listed.get(n) === "running" && (moved ? models.has(at) : rec));
+  };
+  const routed = [...d.children].filter(([n, c]) => holds(n, c.model, names.has(c.member), c.reservedUntil > now)).length;
+  const tickets = held.filter(([n, t]) => holds(n, t.model, t.forced ? models.has(t.model) : names.has(t.member),
+    (t.takenAt ?? -Infinity) + PENDING_MS > now)).length;
   const known = new Set([...d.children.keys(), ...held.map(([n]) => n)]);
   const strays = agents.filter((a) => a.name !== except && a.name !== "main" && !known.has(a.name) &&
     a.state === "running" && models.has(a.model)).length;

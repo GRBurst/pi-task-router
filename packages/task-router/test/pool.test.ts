@@ -269,3 +269,33 @@ test("one listing: resolveLeg and ticketRoom read api.list() once per step, what
   assert.notEqual(await ticketSpawn(room.d, "qwen-local"), "ok");
   assert.equal(room.n.calls, 1, "the ticket's room");
 });
+
+// rv-qf-t9 L2: a listed `running` agent counts where it runs now, by its listed model, known or not: a child moved by
+// `set_subagent_model` holds its new server's slot and no longer its old member's. While its reservation (or a ticket's pending
+// time) runs, its record counts too: a spawning child is listed on no model yet, a router move retunes after its reservation.
+test("moved: a known child counts by its listed model (its new server, once), its record only while reserved", () => {
+  const s = withFast({}, { sonnet: { slots: 1 } }), two = withFast({ slots: 2 }, { "qwen-local": { model: "local/deep", health: H, slots: 2 } });
+  const at = (set: RouterSettings, st: State, retuned: Record<string, string>, member: string) => {
+    const { d, listed, agents } = rig(set, st);
+    for (const a of agents) if (retuned[a.name]) a.model = retuned[a.name];
+    return memberState(d, { ...set.models[member], name: member }, listed, NOW, set.models[member].health ? UP : undefined, agents).free;
+  };
+  const onSonnet = { ...ONE, counts: { sonnet: 1 } };
+  assert.equal(at(s, onSonnet, { "sonnet#0": "local/fast" }, "qwen-local"), false, "moved onto fast: holds the server");
+  assert.equal(at(s, onSonnet, { "sonnet#0": "local/fast" }, "sonnet"), true, "and no longer its old member's slot");
+  assert.equal(at(s, onSonnet, {}, "sonnet"), false, "not moved: its member's slot");
+  assert.equal(at(s, onSonnet, { "sonnet#0": "x/elsewhere" }, "sonnet"), false, "listed on no member's model: its record counts");
+  assert.equal(at(s, { ...onSonnet, listed: "idle" }, { "sonnet#0": "local/fast" }, "qwen-local"), true, "idle: nothing");
+  assert.equal(at(two, { ...ONE, counts: { "qwen-local": 1 } }, { "qwen-local#0": "local/fast" }, "qwen-fast"), true, "within its pool: once");
+  assert.equal(at(two, { ...ONE, counts: { "qwen-local": 1, "qwen-fast": 1 } }, { "qwen-local#0": "local/fast" }, "qwen-fast"), false);
+  // reserved: a spawning child (listed on no model yet) and a router move in flight (retuned after) hold their record's slot
+  const owner = parseSettings(raw("owner-0.8.json")).settings;
+  assert.equal(at(owner, { ...ONE, reserved: "future", counts: { "qwen-local": 1 } }, { "qwen-local#0": "(spawning)" }, "qwen-local"), false);
+  const inFlight = { ...ONE, reserved: "future" as const, counts: { "qwen-fast": 1 } };
+  assert.equal(at(s, inFlight, { "qwen-fast#0": "anthropic/claude-sonnet-5-5" }, "qwen-local"), false, "the move's target");
+  assert.equal(at(s, inFlight, { "qwen-fast#0": "anthropic/claude-sonnet-5-5" }, "sonnet"), false, "where it still runs");
+  // a ticket child retuned onto the server holds it too
+  const ticket = { ...ONE, counts: {}, ticket: "running" as const, ticketMember: "sonnet" };
+  assert.equal(at(s, ticket, { "held-1": "local/deep" }, "qwen-fast"), false);
+  assert.equal(at(s, ticket, { "held-1": "local/deep" }, "sonnet"), true);
+});
