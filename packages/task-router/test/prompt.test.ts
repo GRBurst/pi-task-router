@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { T0_KEYS, T2_VALUES } from "../core/card.ts";
 import { BUILTIN_PROFILES } from "../core/profile.ts";
 import { CARD_FIELDS, cardSchema } from "../core/prompt.ts";
+import { parseSettings } from "../core/settings.ts";
 import { harness } from "./harness.ts";
 
 const fire = (h: ReturnType<typeof harness>) => {
@@ -67,8 +68,22 @@ test("RF4: the kinds line glosses lookup as the narrow scout", () => {
 test("T5.9 wording: the t2 and attemptOf lines and the section's last paragraph", () => {
   const text = fire(harness()).task_cards;
   const lines = text.split("\n");
-  assert.deepEqual(lines.filter((l: string) => l.startsWith("- t2: ")), [`- t2: triggers that force the top level: ${T2_VALUES.join(", ")}; [] if none`]);
+  assert.deepEqual(lines.filter((l: string) => l.startsWith("- t2: ")), [`- t2: string[], triggers that force the top level: ${T2_VALUES.join(", ")}; [] if none`]); // qf LT-1: typed
   assert.ok(text.includes("attemptOf: the name of a failed child (optional, escalates one level above the model it ran on)"));
   assert.ok(text.endsWith("\n\nA rejected card comes back with the reason. Passing model/thinkingLevel is only accepted at or above the routed level; an explicit model waits for its own slot and is never replaced by another."));
   assert.ok(!/\btier\b/.test(text), "no \"tier\" in the section");
+});
+
+// qf LT-1 (router 0.9.0, B1): the schema states each field's type (the local-first trial: "acceptance: expected string[]"). The
+// text is shared by the cloud-first section and the rejections (`cardRejection`), and from LT-2 by the coordinator's.
+test("LT-1: the schema's files, t0, t2 and skills lines state their types", () => {
+  const lines = cardSchema(parseSettings({}).settings).split("\n");
+  assert.deepEqual(lines.slice(1, 4), [
+    "- files: string[], the files the task touches; check: string, a command that proves it; acceptance: string[], what must hold afterwards",
+    `- t0: an object of booleans, keys ${T0_KEYS.join(", ")}; each true only if you are sure; code verifies and can only lower them`,
+    `- t2: string[], triggers that force the top level: ${T2_VALUES.join(", ")}; [] if none`,
+  ]);
+  assert.ok(lines[1]!.includes("check: string, "), "check is a string (L3)");
+  assert.ok(lines[4]!.endsWith("; skills: string[], extra skill names (optional)"), lines[4]);
+  assert.ok(!lines[4]!.includes("skills: extra skill names"), lines[4]);
 });

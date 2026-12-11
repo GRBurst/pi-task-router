@@ -6,14 +6,15 @@ import type { RouterSettings } from "./types.ts";
 
 export const CARD_FIELDS = ["kind", "files", "check", "acceptance", "t0", "t2", "importance", "attemptOf", "skills", "cwd", "reviewOf"];
 
-/** Compact card schema: kinds (built-in and settings profiles; `lookup` glossed, spec §4.3, D13), fields, t0 keys, t2 values. */
+/** Compact card schema: kinds (built-in and settings profiles; `lookup` glossed, spec §4.3, D13), fields, t0 keys, t2 values.
+ *  qf LT-1: each field states its type (the local-first trial: a card without types was rejected, "acceptance: expected string[]"). */
 export function cardSchema(s: RouterSettings): string {
   const kinds = [...new Set([...Object.keys(BUILTIN_PROFILES), ...Object.keys(s.profiles)])].join(", ");
   return `- kind: ${kinds}; lookup: the narrow scout, a question with a short, checkable answer
-- files: the files the task touches; check: command that proves it; acceptance: what must hold afterwards
-- t0: ${T0_KEYS.join(", ")}, each true only if you are sure; code verifies and can only lower them
-- t2: triggers that force the top level: ${T2_VALUES.join(", ")}; [] if none
-- importance: "high" | "critical" (optional); attemptOf: the name of a failed child (optional, escalates one level above the model it ran on); skills: extra skill names (optional)
+- files: string[], the files the task touches; check: string, a command that proves it; acceptance: string[], what must hold afterwards
+- t0: an object of booleans, keys ${T0_KEYS.join(", ")}; each true only if you are sure; code verifies and can only lower them
+- t2: string[], triggers that force the top level: ${T2_VALUES.join(", ")}; [] if none
+- importance: "high" | "critical" (optional); attemptOf: the name of a failed child (optional, escalates one level above the model it ran on); skills: string[], extra skill names (optional)
 - cwd: absolute or ~/ directory that files and check are relative to (optional, default your cwd); reviewOf: the task id a spot-check review card reviews (optional)`;
 }
 
