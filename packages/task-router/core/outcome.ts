@@ -61,6 +61,8 @@ const KEYS = [
   // the quota line (LF9.T2, spec §2.4; D122, D123): the provider and window, the reading, the window's reset; `source`, `kind`,
   // `waitedMs`, `outcome` above
   "provider", "window", "utilization", "resetAt",
+  // the spawn line, router 0.9.0 (qf MP-6): the kind's preferred member, when the plan's preference applied (MP-5)
+  "preferred",
   // NOT listed: `arms` (RND-6, S33) is added by log.ts after the builders, and is not clipped to MAX_ITEMS: the registry has 21
   // factors, so a line can carry 21 `id=level` items, one more than the cap.
 ];
@@ -103,7 +105,7 @@ export const spawnEvent = (i: { now: Date; taskId: string; card: Card; plan: Log
     sessionId: i.sessionId, parentSessionId: i.parentSessionId, attemptOf: i.attemptOf ?? i.card.attemptOf,
     assigned: i.plan.assigned, routeBase: i.plan.routeBase, unresolved: i.unresolved || undefined, reviewOf: i.card.reviewOf,
     ...(i.cf ? { planned: i.cf.planned, localUp: i.cf.localUp, triggered: i.cf.triggered } : {}),
-    estTokens: i.estTokens,
+    estTokens: i.estTokens, preferred: i.plan.preferred,
     ...(i.forced ? { forced: true, forceSource: i.forced.source, routedModel: i.forced.routedModel, routedEffort: i.forced.routedEffort } : {}),
   });
 /** E0 v2 (D106, MEAS-11): why a spawn was refused after its E0b level applied: its cloud plan failed (`no-plan`), or the selection's

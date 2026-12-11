@@ -418,6 +418,9 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
       const effort = f.thinkingLevel ?? plan.worker.effort;
       const forced: Forced = { source: f.source, routedModel: plan.worker.model, routedEffort: plan.worker.effort };
       const member = byModel(base.settings.models, f.model);
+      // qf MP-6 (M5): the force chose the model, so the kind's preference did not apply: no `preferred`, no MP-5 reason
+      delete plan.preferred;
+      plan.reasons = plan.reasons.filter((r) => !r.startsWith("member: kind "));
       plan.reasons.push(`force: ${f.model} ${effort} (${f.source})`);
       if (member) {
         const to = await resolveLeg(d, { name: args.name, cands: [member], planned: member, step: plan.worker.step, effort, pinned: true, failover: [],

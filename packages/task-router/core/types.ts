@@ -78,7 +78,7 @@ export type Plan = {
 export type LoggedPlan = {
   worker: { tier: string; effort: ThinkingLevel; level?: number }; review?: { tier: string; effort: ThinkingLevel; level?: number };
   base: string; importance: Importance; reasons: string[]; assigned?: "router" | "random"; routeBase?: string;
-  ability?: Ability; level?: number; draft?: true;
+  ability?: Ability; level?: number; draft?: true; preferred?: string;
 };
 /** What a routed child started on (spec §6.4, AC4): its member and model, the effort it started at, the time it waited. */
 export type Start = { member: string; model: string; effort: ThinkingLevel; waitMs: number };
