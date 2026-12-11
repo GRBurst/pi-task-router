@@ -71,6 +71,8 @@ export type PlanLeg = Leg & { member: string; model: string; tier: string; effor
 export type Plan = {
   ability: Ability; level: number; draft?: true; worker: PlanLeg; review?: PlanLeg;
   base: string; importance: Importance; reasons: string[]; assigned?: "router" | "random"; routeBase?: string;
+  /** qf MP-5: the kind's preferred member, when the worker leg's candidates hold it and no explicit model was asked for. */
+  preferred?: string;
 };
 /** What `spawnEvent` reads; a routed Plan and the unrouted stand-in both satisfy it. */
 export type LoggedPlan = {
