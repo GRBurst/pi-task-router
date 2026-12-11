@@ -65,6 +65,8 @@ events and new values, which need no further bump:
   line only, E0's (`["E0=as-used"]` or `["E0=cloud-only"]`) while E0 (v1)
   is drawn, and from 0.5.0 on a `spawn` or `refuse` line whose E0b level
   applies (`["E0b=as-used"]` or `["E0b=cloud-only"]`, E0 v2);
+- from 0.9.0: `preferred` (string, ※ below) on routed `spawn` lines, the
+  member the card's kind prefers;
 - the exports a reader takes its lists from instead of copying them:
   `EVENTS_V2` (the events v2 added), `ENUMS_V2` (`"<event>.<field>"` → the
   field's values; only fields v2 added, the values of the v1 fields stay in
@@ -161,7 +163,7 @@ on `review` lines; the node id on `node`, `split`, `contact`, `ladder` and `mque
 
 | event | fields (required **bold**) | meaning |
 | --- | --- | --- |
-| `spawn` | **`kind`**, **`workerTier`** (`qwen` \| `haiku` \| `T1` \| `T2` \| …), **`workerEffort`**, `reviewTier`, `reviewEffort`, `cardHash`, `base`, `importance`, `reasons` (string[]), `arm`* (`v` ≤ 1), **`sessionId`** (child), **`parentSessionId`**, `attemptOf`, `assigned`† (`router` \| `random`), `routeBase`† (tier), `unresolved`† (`true`), `reviewOf`†, `ability`†, `level`† (int ≥ 0), `draft`† (`true`), `workerLevel`†, `reviewLevel`† (int ≥ 0), `workerMember`†, `workerModel`†, `startEffort`†, `waitMs`† (≥ 0), `forced`‡ (`true`), `forceSource`‡ (`command` \| `settings`), `routedModel`‡, `routedEffort`‡, `ticket`§ (`merge` \| `plan-author` \| `plan-review` \| `delta` \| `steer` \| `fixer`), `planned`¤, `localUp`¤ (bool), `triggered`¤ (bool), `estTokens`¤ (int ≥ 0), `arms`∥ | a routed (or unrouted) spawn; with `ticket`, the router's own child (§) |
+| `spawn` | **`kind`**, **`workerTier`** (`qwen` \| `haiku` \| `T1` \| `T2` \| …), **`workerEffort`**, `reviewTier`, `reviewEffort`, `cardHash`, `base`, `importance`, `reasons` (string[]), `arm`* (`v` ≤ 1), **`sessionId`** (child), **`parentSessionId`**, `attemptOf`, `assigned`† (`router` \| `random`), `routeBase`† (tier), `unresolved`† (`true`), `reviewOf`†, `ability`†, `level`† (int ≥ 0), `draft`† (`true`), `workerLevel`†, `reviewLevel`† (int ≥ 0), `workerMember`†, `workerModel`†, `startEffort`†, `waitMs`† (≥ 0), `forced`‡ (`true`), `forceSource`‡ (`command` \| `settings`), `routedModel`‡, `routedEffort`‡, `ticket`§ (`merge` \| `plan-author` \| `plan-review` \| `delta` \| `steer` \| `fixer`), `planned`¤, `localUp`¤ (bool), `triggered`¤ (bool), `estTokens`¤ (int ≥ 0), `preferred`※, `arms`∥ | a routed (or unrouted) spawn; with `ticket`, the router's own child (§) |
 | `refuse` | **`kind`**, **`importance`**, **`ability`**, `attemptOf`, **`sessionId`** (the main session; `""` when the main's id is unknown), **`reason`** (`no-plan` \| `no-member-up` \| `no-member-free`), `planned`¤, `localUp`¤ (bool), **`triggered`**¤ (bool), `estTokens`¤ (int ≥ 0), **`arms`**∥ | v2, from 0.5.0 (E0 v2): a spawn whose E0b level applied (a triggered cloud-first spawn of an E0 v2 session, or a re-spawn of a chain drawn cloud-only) was refused after the level applied, in either arm; written instead of a `spawn` line, so the unit stays in its arm (no child, so no worker fields and no `parentSessionId`). `reason`: `no-plan` = the plan (in a chain drawn cloud-only, on the cloud members) found no member, `no-member-up` / `no-member-free` = the selection found none up, or none free within `queueMaxSec`. Any other refused spawn writes no line |
 | `session` | **`profile`** (`cloud-first` \| `local-first` \| `local-mode`), **`mainModel`**, **`startSet`** (bool), **`localMembers`** (`on` \| `off`), **`routerVersion`**, `cloudOnlyShare`⁂ (number), `arms`∥ | v2: a main session started; `taskId` is its session id; `local-mode` = `mode: "local"` before its retirement (LF19; since then `mode: "local"` is local-first and no line says `local-mode`); `mainModel` is `provider/id` (`""` when unknown); `localMembers` is E0's arm: `off` = the router routed no spawn of the session to a `route: "local"` member (a forced spawn is excluded: it may run on one, and its `spawn` line has `forced`), `on` = it may; it is absent when the session is outside E0 (routing off, no enabled cloud member in the member table, a local-first session) and in an E0 v2 session (first started under 0.5.0, ⁂); the legacy `local-mode` line says `on`; `routerVersion` is the package's version; `startSet` (from 0.4.0) = the router set the session's main model at this start (local-first's start model, `docs/task-router.md` "Routing profiles"), and `mainModel` is that model |
 | `profile` | **`from`** (`cloud-first` \| `local-first` \| `local-mode`), **`to`** (`cloud-first` \| `local-first`), **`by`** (`settings` \| `command`), `arms`∥ | v2, from 0.4.0: the session's routing profile switched; `taskId` is its session id; `/profile` writes it with `by: "command"` (the profile a session starts with is on its `session` line; `settings` is enumerated, no line carries it yet) |
@@ -302,6 +304,15 @@ after the counterfactual was computed (no member up or free within `queueMaxSec`
 `triggered` is lost with it, so counts of `triggered` spawns omit such spawns (rare with the default table: the cloud members have no
 `health` or `slots`). A reader that rejects unknown fields must take the three keys and `estTokens`. They are strings and booleans, so
 no `ENUMS_V2` key; `planned` is a member name (a settings key), not an enumerated list.
+
+※ Optional, within v2, from 0.9.0; no bump: `preferred` (a member name, a settings key such as `qwen-fast`) on a routed
+`spawn` line whose kind prefers a member (`profiles.<kind>.member`, cloud-first only; `docs/task-router.md`, "Preferred
+members and server pools") among its worker leg's candidates. Absent on ticket, forced and explicit spawns (an explicit
+`model`), and when the kind prefers none or its member is no candidate of the leg. A string, not a boolean, so a line names
+the member without the settings; `preferred` ≠ `workerMember` is a preference that lost (its server busy until
+`queueMaxSec`, or down). No `ENUMS_V2` key and no list grows. With a preference E0b's `planned` (¤) may name the preferred
+member where 0.8.1 named another of the same cost (a fast member instead of `qwen-local`); E0b's arms and `triggered` are
+unchanged.
 
 § Optional, added with task-router's overseer (local mode L4, no `v` bump). The router spawns its own children (an
 overseer: `kind: "overseer"`; a fixer: `kind: "implement"`) with a ticket instead of a card: their `spawn` line has

@@ -58,6 +58,128 @@ programs.piTaskRouter.settings = {
 out) is read by the package's settings test and by the `module-eval` case
 `task-router-models`.
 
+## Preferred members and server pools (from 0.9.0)
+
+One local server can answer for two models, a deep one and a fast one. Two
+settings serve that: a card kind can prefer a member, and members on the same
+server share its slots (an example at the end of this section).
+
+**A kind's preferred member.** `profiles.<kind>.member` names the member that
+cards of that kind prefer; no built-in profile has one. It breaks ties, it pins
+nothing: planning sorts the members by cost, then the preferred member first
+among those of its cost, then `order` and name. The candidates at every level
+stay the same, and so do the context filter, t0 levelling, drafts,
+randomization, escalation (`attemptOf`) and `queueMaxSec`. A preferred member
+costlier than the cheapest one meeting the kind's floor is kept, but never comes
+first while a cheaper member is free (no problem is reported). A draft of the
+kind (one soft t0 miss) prefers it too; the plan's review leg keeps its own
+order. When a plan's worker-leg candidates include the preferred member and the
+spawn names no `model`, the plan gets the reason `member: kind <k> prefers <P>`
+and its `spawn` line `preferred: "<P>"` (`docs/outcome-log.md`); a forced
+spawn, a ticket and an explicit `model` carry neither. `preferred` other than
+`workerMember` marks a preference that lost (its server busy until
+`queueMaxSec`, or down). Cloud-first only: a local-first session drops the
+field before it plans (every plan of a spawn: as used, E0's cloud plan, the
+shadow), and its placement by kind and its packages keep
+`localFirst.startMember`. A bad field is reported and dropped; the rest of the
+profile stays:
+
+- `profiles.<k>.member: must be a member name; dropped` (not a string);
+- `profiles.<k>.member: no enabled member <m>; dropped`;
+- `profiles.<k>.member: <m> has no <a> ability; dropped` (`a`: the kind's
+  effective ability);
+- `profiles.<k>.member: <m> has <a> <l>, below the kind's floor <f>; dropped`
+  (`f`: the profile's pinned `level`, the top for `"top"`, else its `minLevel`,
+  else the ability's lowest level).
+
+**Server pools.** Enabled members whose `health` URLs name the same server form
+one pool: the key is the URL's origin and path without a trailing `/` (an
+unparsable URL as written, without a trailing `/`). A member without `health`,
+or a disabled one, is a pool of its own. The pool holds the smallest `slots` of
+its members (none set: unlimited). Members of one pool whose `slots` differ (an
+unset one counts as a value) are a kept problem, named after the pool's first
+member in (cost, `order`, name): `models.<first>.slots: members on the same
+server (<url>) differ (<a>=<n>, <b>=<n|unset>, …); the pool holds
+<cap|unlimited>`. A member is free while it is up, its probe not busy, and
+fewer children than the pool holds are on its pool. Every admission (a routed spawn, a failover move, a
+ticket's room) counts, once each:
+
+- the routed children on a pool member, listed `running` or reserved (as
+  before);
+- the router's ticket children (overseers, the fixer) on a pool member, listed
+  `running` or pending; a forced ticket holds the pool of the member whose model
+  it runs;
+- a child moved by `set_subagent_model` where it is listed running, by its
+  model; a listed model that is no enabled member's (the actor's placeholder
+  while a child spawns, a model outside the table) leaves the child counted
+  where its record says;
+- strays: agents listed `running` on a pool member's model that the router
+  neither routed nor ticketed (children restored after `/reload`, unrouted
+  ones). The main session is none.
+
+Up, busy, `blocks` and `dailyCap` stay per member, and the local queue is
+unchanged. Pools come from the settings' member table, never from E0's cloud
+view, so a cloud-only plan still sees the local children on a server. A ticket
+refused because a shared pool is full says `task-router: <m> has no free slot
+(<cap>, shared with <others> on <url>)` (`<others>` in cost, `order`, name); a
+one-member pool keeps `task-router: <m> has no free slot (<cap>)`. So a qwen
+review ticket (E17's local reviewer) is refused while a fast child holds the
+server's slot and takes the overseer's fallback; before 0.9.0 it ran beside
+it. A mechanical card whose preferred fast member shares the deep member's
+full slot waits up to `queueMaxSec`, then runs on the first free member
+(Haiku), its line saying `preferred: "qwen-fast"`.
+
+**What the pool guarantees, and what not.** The pool bounds placements, not
+requests: at each admission the router places a child on a pool member only
+while fewer visible children than the pool holds run or are reserved on that
+server. It does not see:
+
+- (a) an idle child woken by a message or a steer: it resumes without an
+  admission;
+- (b) a forced ticket's start: it starts without the pool's check (then it
+  holds the slot);
+- (c) two main sessions on one server: each counts only its own children;
+- (d) a stray once it is no longer listed `running`;
+- (e) the main session, never counted (it runs whenever it spawns, so counting
+  it would leave every member on its server never free): a main on the deep
+  model beside a fast child swaps models on the server, and the pool does not
+  prevent it.
+
+On a server that holds one model at a time (llama-server's router mode with
+`max_instances 1`), each of them costs a model swap: an unload, a load and a
+full re-prefill. Queueing the requests of a pool's members in cloud-first (the
+local queue's holds extended to the pool) would give one request per server at
+a time and cover (a) to (c); it is not in 0.9.0.
+
+Without a shared server, spawn routing in steady state is that of 0.8.1. A
+one-member pool, though, now also counts the children restored after `/reload`
+and still running on its model, forced tickets on its model and children moved
+onto it: after a `/reload`, a local member can be busy where 0.8.1 saw it free.
+
+**Local-first.** The preference does not apply there, and a fast member is an
+ordinary candidate: a spawn of a cloud-placed write-0 kind can spill over or
+fail over onto it when the deep member is not up (at its `dailyCap`, say). Not
+changed in 0.9.0.
+
+An example: the default `qwen-local` and a fast model on its server, the fast
+one preferred by mechanical cards. Without `profiles.mechanical.member` the fast
+member (equal cost, a higher `order`) would come after the deep one and run
+only what it cannot take (capped, blocked); with the pool it is never picked
+while a deep child holds the slot.
+
+```nix
+programs.piTaskRouter.settings = {
+  models.qwen-local = { model = "local/deep"; health = "http://localhost:11545"; };
+  models.qwen-fast = {
+    model = "local/fast"; tier = "qwen"; route = "local";
+    abilities = { write = 0; read = 0; }; efforts = [ "high" "xhigh" ];
+    contextWindow = 262144; cost = 0; order = 1; slots = 1;
+    health = "http://localhost:11545"; # the same server: one pool
+  };
+  profiles.mechanical.member = "qwen-fast";
+};
+```
+
 ## Routing profiles
 
 A session runs under one routing profile (local-first plan LF3; the design:
@@ -113,7 +235,12 @@ arm. Under local-first:
   changed lines per package), the tree caps (`localFirst.tree`) and the
   do-or-split rule. It names only the tools the session has: with `worktrees`
   off it has no tree sentences (no `start_branch`, no split: no node exists),
-  with `mergeGate` off no `request_merge` sentence.
+  with `mergeGate` off no `request_merge` sentence. From 0.9.0 it also states
+  that every `spawn_subagent` call needs a task card in `task` (the router
+  places it; no `model` or `thinkingLevel`), with the card's fields, their
+  types and an example card; with `worktrees` it adds that a package child's
+  card names `package: <node id>` (a started child of a split), and that a
+  package without a split sets `cwd` to the worktree `start_branch` returned.
 - *Tools and hooks.* The local components whose switch is `auto`
   (`worktrees`, `mergeGate`, `plans`, `hints`) are on:
   `start_branch`, `request_merge`, `split`, `plan_request` and `amend_plan` register at
@@ -998,7 +1125,12 @@ Opus last (`packages/task-router/core/local/merge.ts`):
    push <remote> <main>` (`origin`; a failed push is reported in the detail,
    the merge stands). Then the main tip is recorded (`task-router/main-ref`),
    the branch becomes `merged` and, with `worktrees.removeAfterMerge`, its
-   worktree and branch are removed. Git failures are `error` `git`.
+   worktree and branch are removed. From 0.9.0 the merged detail then ends
+   with `; removed worktree <path> and branch <branch> (nothing left to clean
+   up)`, so the coordinator does not clean up again; a failed cleanup ends it
+   with `; cleanup failed: <git's tail>` instead, and so does a partial one
+   (the worktree removed, `git branch -d` refused): it names only the failure.
+   Git failures are `error` `git`.
 
 The refusal codes are `main-branch`, `dirty`, `behind`, `fixer-running`,
 `abandoned`, `blocked`, `size`, `scope`, `check`, `main-dirty`,
