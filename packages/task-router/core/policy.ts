@@ -1,5 +1,5 @@
 // The spawn policy (spec §5.2): task card → verified → routed plan → concrete model and effort.
-import type { Caller, SpawnPolicy, SubagentsApiV1 } from "./api.ts";
+import type { AgentInfo, Caller, SpawnPolicy, SubagentsApiV1 } from "./api.ts";
 import type { AttemptState, Escalation } from "./attempts.ts";
 import { briefAppend } from "./brief.ts";
 import { forceRejection } from "./force.ts";
@@ -115,13 +115,14 @@ export const PENDING_MS = 60_000;
 
 /** A candidate's state at `now` (spec §4.5): up = its endpoint answers (no `health`: up), not blocked, under its daily cap;
  *  free = up, a slot left on its server (qf SP-2: running = the pool's children, listed `running` or reserved, below the pool's
- *  capacity) and the probe not busy. */
-export function memberState(d: PolicyDeps, m: Named, listed: Map<string, string>, now: number, h?: Health): MemberState {
+ *  capacity) and the probe not busy. `agents`: the listing `listed` was built from, in the caller's synchronous step (strays read
+ *  their models from it, rv-qf-t9 L3); absent = none. */
+export function memberState(d: PolicyDeps, m: Named, listed: Map<string, string>, now: number, h?: Health, agents: AgentInfo[] = []): MemberState {
   const blocked = (d.blocks.get(m.name) ?? 0) > now;
   const capped = m.dailyCap !== undefined && d.counter.today(m.name) >= m.dailyCap;
   const up = (m.health === undefined || h?.up === true) && !blocked && !capped;
   const pool = poolFor(d, m), cap = poolCapacity(pool);
-  const running = load(d, pool, listed, now);
+  const running = load(d, pool, listed, now, agents);
   return { name: m.name, cost: m.cost, up, free: up && (cap === undefined || running < cap) && !(h?.busy ?? false) };
 }
 /** The members on `m`'s server (qf SP-2), from the pool table (`poolModels`, else the settings'), a one-member pool too (rv-qf-t9
@@ -135,14 +136,14 @@ function poolFor(d: PolicyDeps, m: Named): Named[] {
  *  PENDING_MS ago; a forced one holds the pool of its model, qf SP-3 H1 c), and strays (qf SP-3, H1 b): agents the actor lists
  *  `running` on a pool member's model that the router neither routed nor ticketed (restored after `/reload`, unrouted); the
  *  actor lists the main session too, which is none. Read in the caller's synchronous step. `except`: the child being placed. */
-function load(d: PolicyDeps, pool: Named[], listed: Map<string, string>, now: number, except?: string): number {
+function load(d: PolicyDeps, pool: Named[], listed: Map<string, string>, now: number, agents: AgentInfo[], except?: string): number {
   const names = new Set(pool.map((m) => m.name)), models = new Set(pool.map((m) => m.model).filter((x) => x !== ""));
   const held = d.tickets?.held() ?? [];
   const routed = [...d.children].filter(([n, c]) => n !== except && names.has(c.member) && (listed.get(n) === "running" || c.reservedUntil > now)).length;
   const tickets = held.filter(([n, t]) => n !== except && (t.forced ? models.has(t.model) : names.has(t.member)) &&
     (listed.get(n) === "running" || (t.takenAt ?? -Infinity) + PENDING_MS > now)).length;
   const known = new Set([...d.children.keys(), ...held.map(([n]) => n)]);
-  const strays = (d.api?.()?.list() ?? []).filter((a) => a.name !== except && a.name !== "main" && !known.has(a.name) &&
+  const strays = agents.filter((a) => a.name !== except && a.name !== "main" && !known.has(a.name) &&
     a.state === "running" && models.has(a.model)).length;
   return routed + tickets + strays;
 }
@@ -160,8 +161,8 @@ async function ticketRoom(d: PolicyDeps, member: string, name: string): Promise<
   if (h?.busy) return `task-router: ${member} has no free slot (its server is busy)`;
   const pool = poolFor(d, { ...m, name: member }), cap = poolCapacity(pool);
   if (cap !== undefined) {
-    const now = d.now(), listed = new Map((d.api()?.list() ?? []).map((a) => [a.name, a.state]));
-    if (load(d, pool, listed, now, name) >= cap) {
+    const now = d.now(), agents = d.api()?.list() ?? [], listed = new Map(agents.map((a) => [a.name, a.state]));
+    if (load(d, pool, listed, now, agents, name) >= cap) {
       if (pool.length === 1) return `task-router: ${member} has no free slot (${cap})`;
       // qf SP-4: the server's other members and the server, so the refusal explains a slot taken by another member
       const others = pool.filter((p) => p.name !== member).map((p) => p.name).join(", ");
@@ -202,9 +203,9 @@ export async function resolveLeg(d: PolicyDeps, x: {
     const health = await Promise.all(x.cands.map((m) => (m.health ? d.probe(m.health) : Promise.resolve(undefined))));
     // ---- one synchronous step from here to the reservation: no await (AC3, RD5) ----
     const now = d.now(), api = d.api();
-    const listed = new Map((api?.list() ?? []).map((a) => [a.name, a.state]));
+    const agents = api?.list() ?? [], listed = new Map(agents.map((a) => [a.name, a.state]));
     if (api) for (const [n, c] of d.children) if (!listed.has(n) && c.reservedUntil <= now) d.children.delete(n);
-    const p = pickMember(x.cands.map((m, i) => memberState(d, m, listed, now, health[i])), now >= deadline);
+    const p = pickMember(x.cands.map((m, i) => memberState(d, m, listed, now, health[i], agents)), now >= deadline);
     if ("pick" in p) {
       const m = x.cands.find((c) => c.name === p.pick)!;
       const effort = x.pinned ? x.effort! : x.effort !== undefined && sameLadder(m, x.planned) ? x.effort : effortAt(m, x.step);

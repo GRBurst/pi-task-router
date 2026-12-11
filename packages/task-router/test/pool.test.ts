@@ -10,8 +10,8 @@ import { createTickets } from "../core/local/overseer.ts";
 import type { Ticket } from "../core/local/overseer.ts";
 import { enabled } from "../core/members.ts";
 import type { Named } from "../core/members.ts";
-import { createPolicy, memberState, PENDING_MS } from "../core/policy.ts";
-import type { Child, PolicyDeps } from "../core/policy.ts";
+import { createPolicy, memberState, PENDING_MS, resolveLeg } from "../core/policy.ts";
+import type { Child, ChildBase, PolicyDeps } from "../core/policy.ts";
 import { parseSettings } from "../core/settings.ts";
 import type { RouterSettings } from "../core/types.ts";
 
@@ -61,7 +61,7 @@ function rig(s: RouterSettings, st: State, over: Partial<PolicyDeps> = {}) {
     probe: async () => UP, now: () => NOW, sleep: async () => {}, attempts: new Map(), skills: () => undefined, rng: () => 0, home: "/",
     fs: {}, ...over,
   } as unknown as PolicyDeps;
-  return { d, listed, tickets };
+  return { d, listed, tickets, agents };
 }
 /** A ticket spawn of `member` through the policy (its `ticketRoom`): the refusal's text, or "ok". */
 async function ticketSpawn(d: PolicyDeps, member: string, model = d.settings.models[member].model): Promise<string> {
@@ -106,10 +106,10 @@ test("P-ID: one member per server, no stray, no forced ticket on a member's mode
     const ms = enabled(s.models), names = ms.map((m) => m.name);
     let n = 0;
     for (const st of states(names)) {
-      const { d, listed } = rig(s, st);
+      const { d, listed, agents } = rig(s, st);
       for (const m of ms) {
         const h = m.health ? UP : undefined;
-        assert.deepEqual(memberState(d, m, listed, NOW, h), state081(d, m, listed, NOW, h), `${fx} ${m.name} ${JSON.stringify(st)}`);
+        assert.deepEqual(memberState(d, m, listed, NOW, h, agents), state081(d, m, listed, NOW, h), `${fx} ${m.name} ${JSON.stringify(st)}`);
       }
       for (const m of ms) {
         const r = rig(s, st);
@@ -130,8 +130,8 @@ const FAST = { model: "local/fast", tier: "qwen", route: "local", abilities: { w
 const withFast = (fast: Record<string, unknown> = {}, models: Record<string, unknown> = {}): RouterSettings =>
   parseSettings({ ...raw("owner-0.8.json"), models: { ...raw("owner-0.8.json").models, "qwen-fast": { ...FAST, ...fast }, ...models } }).settings;
 const stateOf = (s: RouterSettings, st: State, member: string) => {
-  const { d, listed } = rig(s, st);
-  return memberState(d, { ...s.models[member], name: member }, listed, NOW, s.models[member].health ? UP : undefined);
+  const { d, listed, agents } = rig(s, st);
+  return memberState(d, { ...s.models[member], name: member }, listed, NOW, s.models[member].health ? UP : undefined, agents);
 };
 const ONE: Pick<State, "listed" | "reserved" | "ticket"> = { listed: "running", reserved: "past", ticket: "none" };
 
@@ -249,4 +249,23 @@ test("cloud view: a review ticket on a blanked one-member pool is refused while 
   assert.equal(await ticketSpawn(rig(owner, forcedTicket(ONE, "sonnet", "local/deep"), { cloudOnly }).d, "qwen-local", "local/deep"),
     "task-router: qwen-local has no free slot (1)");
   assert.equal(await ticketSpawn(rig(owner, { ...ONE, counts: {} }, { cloudOnly }).d, "qwen-local", "local/deep"), "ok");
+});
+
+// rv-qf-t9 L3: one listing per synchronous step: the selection and a ticket's room read `api.list()` once and count from that
+// snapshot (states, models, strays), never once more per candidate.
+test("one listing: resolveLeg and ticketRoom read api.list() once per step, whatever the number of candidates", async () => {
+  const s = withFast();
+  const counted = (d: PolicyDeps) => {
+    const api = d.api()!, n = { calls: 0 };
+    return { n, d: { ...d, api: () => ({ ...api, list: () => { n.calls++; return api.list(); } }) } as PolicyDeps };
+  };
+  const sel = counted(rig(s, { ...ONE, counts: { haiku: 1 } }).d);
+  const cands = enabled(s.models).filter((m) => m.abilities.write >= 0);
+  assert.ok(cands.length >= 4);
+  const r = await resolveLeg(sel.d, { name: "x", cands, planned: cands[0], step: 0, pinned: false, failover: [], entry: { parent: "p", parentSession: "s" } as ChildBase });
+  assert.ok(r.ok);
+  assert.equal(sel.n.calls, 1, "the selection's step");
+  const room = counted(rig(s, { ...ONE, counts: { "qwen-fast": 1 } }).d);
+  assert.notEqual(await ticketSpawn(room.d, "qwen-local"), "ok");
+  assert.equal(room.n.calls, 1, "the ticket's room");
 });

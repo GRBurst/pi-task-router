@@ -38,8 +38,8 @@ export function createFailover(d: PolicyDeps & {
     const health = await Promise.all(cands.map((m) => (m.health ? d.probe(m.health) : Promise.resolve(undefined))));
     // ---- synchronous: pick and rewrite the entry before any await (RD5) ----
     if (pending(c)) return;
-    const now = d.now(), listed = new Map(api.list().map((a) => [a.name, a.state]));
-    const t = cands.find((m, i) => memberState(d, m, listed, now, health[i]).free); // no wait
+    const now = d.now(), agents = api.list(), listed = new Map(agents.map((a) => [a.name, a.state]));
+    const t = cands.find((m, i) => memberState(d, m, listed, now, health[i], agents).free); // no wait
     if (!t) return;
     const prev = { member: c.member, route: c.route, model: c.model, effort: c.effort, reservedUntil: c.reservedUntil };
     const effort = effortAt(t, c.plan.worker.step);
