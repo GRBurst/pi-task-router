@@ -31,7 +31,7 @@ import type { Counterfactual, Forced, RefuseIn, RefuseReason } from "./outcome.t
 import { triggerOf } from "./e0.ts";
 import type { E0Mode, E0bLevel } from "./e0.ts";
 import type { ChainEntry } from "./chainstore.ts";
-import type { Card, Importance, Plan, Result, RouterSettings, Start, ThinkingLevel } from "./types.ts";
+import type { Card, Importance, Member, Plan, Result, RouterSettings, Start, ThinkingLevel } from "./types.ts";
 
 /** What the router remembers about a child it spawned (keyed by child name = task id). */
 /** `cwd` is the task's (card `cwd`, else the caller's); `unresolved`: relative card files missing under it; `esc`: a re-spawn's
@@ -85,6 +85,9 @@ export type PolicyDeps = {
   e0?: E0Port;
   /** Local-first (TREE-6, PRO-10 b): the session's tree and start member while its profile is local-first; undefined otherwise. */
   localFirst?: () => LocalFirstView | undefined;
+  /** qf SP-2 (L11): the table server pools are drawn from; absent = `settings.models`. E0's cloud view sets the base table, whose
+   *  local members it blanks: a blank member would split its server's pool. */
+  poolModels?: Record<string, Member>;
 };
 
 /** E0 v2's port (the shell implements it): `mode` fixed at session_start (D99, D108); `chain` a spawn's unit (`mainSid:root`, D94), root
@@ -121,22 +124,22 @@ export function memberState(d: PolicyDeps, m: Named, listed: Map<string, string>
   const running = load(d, pool, listed, now);
   return { name: m.name, cost: m.cost, up, free: up && (cap === undefined || running < cap) && !(h?.busy ?? false) };
 }
-/** The members on `m`'s server (qf SP-2), from the settings' table; `m` itself (its own slots) while it shares the server with
- *  no other enabled member, or the table lacks it. */
+/** The members on `m`'s server (qf SP-2), from the pool table (`poolModels`, else the settings'); `m` itself (its own slots)
+ *  while it shares the server with no other enabled member, or the table lacks it. */
 function poolFor(d: PolicyDeps, m: Named): Named[] {
-  const p = poolOf(d.settings?.models ?? {}, m.name);
+  const p = poolOf(d.poolModels ?? d.settings?.models ?? {}, m.name);
   return p.length > 1 ? p : [m];
 }
 /** The children holding a slot of the pool's server: routed ones on a pool member listed `running` or reserved, ticket
  *  children (an overseer, the fixer; L4 note, decided in L6) on a pool member listed `running` or pending (taken less than
- *  PENDING_MS ago; a forced one runs on another model and holds none), and strays (qf SP-3, H1 b): agents the actor lists
+ *  PENDING_MS ago; a forced one holds the pool of its model, qf SP-3 H1 c), and strays (qf SP-3, H1 b): agents the actor lists
  *  `running` on a pool member's model that the router neither routed nor ticketed (restored after `/reload`, unrouted); the
  *  actor lists the main session too, which is none. Read in the caller's synchronous step. `except`: the child being placed. */
 function load(d: PolicyDeps, pool: Named[], listed: Map<string, string>, now: number, except?: string): number {
   const names = new Set(pool.map((m) => m.name)), models = new Set(pool.map((m) => m.model).filter((x) => x !== ""));
   const held = d.tickets?.held() ?? [];
   const routed = [...d.children].filter(([n, c]) => n !== except && names.has(c.member) && (listed.get(n) === "running" || c.reservedUntil > now)).length;
-  const tickets = held.filter(([n, t]) => n !== except && names.has(t.member) && !t.forced &&
+  const tickets = held.filter(([n, t]) => n !== except && (t.forced ? models.has(t.model) : names.has(t.member)) &&
     (listed.get(n) === "running" || (t.takenAt ?? -Infinity) + PENDING_MS > now)).length;
   const known = new Set([...d.children.keys(), ...held.map(([n]) => n)]);
   const strays = (d.api?.()?.list() ?? []).filter((a) => a.name !== except && a.name !== "main" && !known.has(a.name) &&
@@ -226,7 +229,7 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
   // MEAS-2: in E0's cloud-only arm the `route: "local"` members do not exist (`model: ""`, like a blank member), for the
   // plan, the selection and the failover alike; a force still finds its member in the settings (a force is no routing).
   const models = Object.fromEntries(Object.entries(base.settings.models).map(([n, m]) => [n, m.route === "local" ? { ...m, model: "" } : m]));
-  const cloud: PolicyDeps = { ...base, settings: { ...base.settings, models } };
+  const cloud: PolicyDeps = { ...base, settings: { ...base.settings, models }, poolModels: base.settings.models };
   const reject = (errors: string[]) => ({ reject: errors.join("; ") });
   // R3A.T3: the attempt state of the logging plan in a cloud-only session (the as-used plan's own), never the router's
   const shadow: AttemptState = base.shadow ?? new Map();

@@ -195,3 +195,47 @@ test("stray: a ticket spawn on the server is refused while a stray runs there", 
   const st = { ...ONE, counts: {}, extra: [{ name: "r1", state: "running", model: "local/fast" } as Partial<AgentInfo>] };
   assert.equal(await ticketSpawn(rig(s, st).d, "qwen-local"), `task-router: qwen-local has no free slot (1, shared with qwen-fast on ${H})`);
 });
+
+// ---- forced tickets (SP-3, SP-6, H1 c): a forced ticket holds the pool of its model; its own admission is unchanged ----
+const forcedTicket = (st: Pick<State, "listed" | "reserved">, member: string, model: string): State =>
+  ({ ...st, counts: {}, ticket: "forced", ticketMember: member, ticketModel: model });
+test("forced ticket: a ticket forced onto a pool member's model holds the server; onto a non-member model nothing; its own spawn is admitted", async () => {
+  const s = withFast(), owner = parseSettings(raw("owner-0.8.json")).settings;
+  assert.equal(stateOf(s, forcedTicket(ONE, "sonnet", "local/fast"), "qwen-local").free, false, "forced onto fast: deep is not free");
+  assert.equal(stateOf(s, forcedTicket(ONE, "sonnet", "local/fast"), "qwen-fast").free, false);
+  assert.equal(stateOf(owner, forcedTicket(ONE, "sonnet", "local/deep"), "qwen-local").free, false, "a singleton pool too");
+  assert.equal(stateOf(s, forcedTicket(ONE, "qwen-local", "x/elsewhere"), "qwen-local").free, true, "forced off its member: holds nothing");
+  assert.equal(stateOf(s, forcedTicket(ONE, "sonnet", "anthropic/claude-sonnet-5-5"), "qwen-local").free, true);
+  // its own spawn: admitted at once (a force is the owner's intent), even while the server is full
+  const { d } = rig(s, { ...ONE, counts: { "qwen-local": 1 } });
+  const id = d.tickets!.issue({ role: "fixer", reviewId: "rv-3", member: "sonnet", model: "local/fast", effort: "high", cwd: "/", childTools: [],
+    forced: { source: "command", routedModel: "anthropic/claude-sonnet-5-5", routedEffort: "high" } } as Ticket);
+  const r = await createPolicy(d)({ name: "fixer-1", systemPrompt: "", message: "", task: { ticket: id } }, CALLER);
+  assert.ok(!("reject" in r), JSON.stringify(r));
+  assert.equal((r as { model: string }).model, "local/fast");
+});
+
+// ---- pools from the base table (SP-2, L11): E0's cloud view blanks the local members, which must not split their server ----
+test("cloud view: in an E0 cloud-only session a /force onto fast waits while a deep review ticket runs, and fails after queueMaxSec", async () => {
+  const s = withFast();
+  const spawnForced = async (ticket: boolean) => {
+    let t = NOW;
+    const st: State = ticket ? { ...ONE, listed: "running", counts: {}, ticket: "running", ticketMember: "qwen-local" } : { ...ONE, counts: {} };
+    const { d } = rig(s, st, {
+      cloudOnly: () => true, now: () => t, sleep: async (ms: number) => { t += ms; },
+      force: { active: () => ({ model: "local/fast", thinkingLevel: "high", source: "command" }), used() {} },
+      fs: { exists: (p: string) => p.startsWith("/work/src/"), size: () => 1000, isDir: (p: string) => p === "/work" || p.startsWith("/work/src") },
+      shadow: new Map(), attempts: new Map(),
+    } as Partial<PolicyDeps>);
+    const task = { kind: "implement", files: ["src/a.ts"], check: "npm test", acceptance: ["tests pass"],
+      t0: { bounded: true, specified: true, verifiable: true, lowRisk: true, small: true, linear: true }, t2: [] };
+    const r = await createPolicy(d)({ name: "c1", systemPrompt: "", message: "", task }, { ...CALLER, cwd: "/work" });
+    return { r, waited: t - NOW };
+  };
+  const free = await spawnForced(false);
+  assert.equal((free.r as { model?: string }).model, "local/fast", JSON.stringify(free.r));
+  assert.equal(free.waited, 0);
+  const held = await spawnForced(true);
+  assert.ok("reject" in held.r && /no free slot after 30 s/.test(held.r.reject), JSON.stringify(held.r));
+  assert.ok(held.waited >= 30_000, `waited ${held.waited} ms`);
+});
