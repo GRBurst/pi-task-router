@@ -172,3 +172,26 @@ test("ticketRoom text: a shared pool names its capacity, the others in (cost, or
   const owner = parseSettings(raw("owner-0.8.json")).settings;
   assert.equal(await ticketSpawn(rig(owner, { ...ONE, counts: { "qwen-local": 1 } }).d, "qwen-local"), "task-router: qwen-local has no free slot (1)");
 });
+
+// ---- strays (SP-3, H1 b): agents listed `running` that the router neither routed nor ticketed (restored after /reload,
+// unrouted), on a pool member's model; the main session is listed by the actor too and never counts ----
+test("stray: a running agent unknown to the router on a pool model holds the server; idle, cloud, main or known ones do not", () => {
+  const s = withFast(), owner = parseSettings(raw("owner-0.8.json")).settings;
+  const r1 = (state: string, model = "local/deep", name = "r1") => ({ ...ONE, counts: {}, extra: [{ name, state, model } as Partial<AgentInfo>] });
+  assert.equal(stateOf(s, r1("running"), "qwen-fast").free, false, "a restored deep child holds the shared server");
+  assert.equal(stateOf(owner, r1("running"), "qwen-local").free, false, "a singleton pool with slots counts it too");
+  assert.equal(stateOf(s, r1("idle"), "qwen-fast").free, true, "an idle stray holds nothing");
+  assert.equal(stateOf(s, r1("paused"), "qwen-local").free, true, "a paused stray holds nothing");
+  assert.equal(stateOf(s, r1("running", "anthropic/claude-sonnet-5-5"), "qwen-local").free, true, "a stray on a cloud model");
+  assert.equal(stateOf(owner, r1("running", "local/deep", "main"), "qwen-local").free, true, "the main session is no stray");
+  const two = withFast({ slots: 2 }, { "qwen-local": { model: "local/deep", health: H, slots: 2 } });
+  assert.equal(stateOf(two, { ...ONE, counts: { "qwen-local": 1 } }, "qwen-fast").free, true, "a known child counts once");
+  assert.equal(stateOf(two, { ...ONE, counts: {}, ticket: "running", ticketMember: "qwen-local" }, "qwen-fast").free, true, "a held ticket counts once");
+  assert.equal(stateOf(two, { ...r1("running"), counts: { "qwen-fast": 1 } }, "qwen-local").free, false, "a child and a stray fill two slots");
+});
+
+test("stray: a ticket spawn on the server is refused while a stray runs there", async () => {
+  const s = withFast();
+  const st = { ...ONE, counts: {}, extra: [{ name: "r1", state: "running", model: "local/fast" } as Partial<AgentInfo>] };
+  assert.equal(await ticketSpawn(rig(s, st).d, "qwen-local"), `task-router: qwen-local has no free slot (1, shared with qwen-fast on ${H})`);
+});

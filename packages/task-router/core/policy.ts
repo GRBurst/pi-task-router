@@ -127,15 +127,21 @@ function poolFor(d: PolicyDeps, m: Named): Named[] {
   const p = poolOf(d.settings?.models ?? {}, m.name);
   return p.length > 1 ? p : [m];
 }
-/** The children holding a slot of the pool's server: routed ones on a pool member listed `running` or reserved, and ticket
+/** The children holding a slot of the pool's server: routed ones on a pool member listed `running` or reserved, ticket
  *  children (an overseer, the fixer; L4 note, decided in L6) on a pool member listed `running` or pending (taken less than
- *  PENDING_MS ago); a forced one runs on another model and holds none. `except`: the child being placed. */
+ *  PENDING_MS ago; a forced one runs on another model and holds none), and strays (qf SP-3, H1 b): agents the actor lists
+ *  `running` on a pool member's model that the router neither routed nor ticketed (restored after `/reload`, unrouted); the
+ *  actor lists the main session too, which is none. Read in the caller's synchronous step. `except`: the child being placed. */
 function load(d: PolicyDeps, pool: Named[], listed: Map<string, string>, now: number, except?: string): number {
-  const names = new Set(pool.map((m) => m.name));
-  const routed = [...d.children].filter(([n, c]) => names.has(c.member) && (listed.get(n) === "running" || c.reservedUntil > now)).length;
-  const tickets = (d.tickets?.held() ?? []).filter(([n, t]) => n !== except && names.has(t.member) && !t.forced &&
+  const names = new Set(pool.map((m) => m.name)), models = new Set(pool.map((m) => m.model).filter((x) => x !== ""));
+  const held = d.tickets?.held() ?? [];
+  const routed = [...d.children].filter(([n, c]) => n !== except && names.has(c.member) && (listed.get(n) === "running" || c.reservedUntil > now)).length;
+  const tickets = held.filter(([n, t]) => n !== except && names.has(t.member) && !t.forced &&
     (listed.get(n) === "running" || (t.takenAt ?? -Infinity) + PENDING_MS > now)).length;
-  return routed + tickets;
+  const known = new Set([...d.children.keys(), ...held.map(([n]) => n)]);
+  const strays = (d.api?.()?.list() ?? []).filter((a) => a.name !== except && a.name !== "main" && !known.has(a.name) &&
+    a.state === "running" && models.has(a.model)).length;
+  return routed + tickets + strays;
 }
 /** Why the ticket child `name` may not start on its member, as `memberState` judges a routed one but at once (no queue): a
  *  provider limit blocks the member (L8), its dailyCap is reached (L4 note, decided in L6), its server is down or busy (its
