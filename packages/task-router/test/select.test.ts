@@ -151,9 +151,9 @@ test("memberState: `slots: 2`, nothing running, probe busy → up, not free; not
   const { memberState } = await import("../core/policy.ts");
   const m = { ...named(defaults().models, "qwen-local")!, slots: 2 };
   const d = { children: new Map(), blocks: new Map(), counter: { today: () => 0, bump() {} } } as any;
-  assert.deepEqual(memberState(d, m, new Map(), 0, { up: true, busy: true }), { name: "qwen-local", cost: m.cost, up: true, free: false });
-  assert.deepEqual(memberState(d, m, new Map(), 0, { up: true, busy: false }), { name: "qwen-local", cost: m.cost, up: true, free: true });
-  assert.deepEqual(memberState(d, m, new Map(), 0, { up: false, busy: false }), { name: "qwen-local", cost: m.cost, up: false, free: false });
+  assert.deepEqual(memberState(d, m, new Map(), 0, { up: true, busy: true }, []), { name: "qwen-local", cost: m.cost, up: true, free: false });
+  assert.deepEqual(memberState(d, m, new Map(), 0, { up: true, busy: false }, []), { name: "qwen-local", cost: m.cost, up: true, free: true });
+  assert.deepEqual(memberState(d, m, new Map(), 0, { up: false, busy: false }, []), { name: "qwen-local", cost: m.cost, up: false, free: false });
 });
 
 // qf MP-3, P-pref-set, P-pref-order: a kind's preferred member P is moved to the front of its cost group in every candidate list

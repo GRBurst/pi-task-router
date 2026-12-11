@@ -116,8 +116,8 @@ export const PENDING_MS = 60_000;
 /** A candidate's state at `now` (spec §4.5): up = its endpoint answers (no `health`: up), not blocked, under its daily cap;
  *  free = up, a slot left on its server (qf SP-2: running = the pool's children, listed `running` or reserved, below the pool's
  *  capacity) and the probe not busy. `agents`: the listing `listed` was built from, in the caller's synchronous step (strays read
- *  their models from it, rv-qf-t9 L3); absent = none. */
-export function memberState(d: PolicyDeps, m: Named, listed: Map<string, string>, now: number, h?: Health, agents: AgentInfo[] = []): MemberState {
+ *  their models from it, rv-qf-t9 L3), required (rv-qf-final N1: an omitted listing would count no stray and no moved child). */
+export function memberState(d: PolicyDeps, m: Named, listed: Map<string, string>, now: number, h: Health | undefined, agents: AgentInfo[]): MemberState {
   const blocked = (d.blocks.get(m.name) ?? 0) > now;
   const capped = m.dailyCap !== undefined && d.counter.today(m.name) >= m.dailyCap;
   const up = (m.health === undefined || h?.up === true) && !blocked && !capped;
@@ -190,7 +190,7 @@ async function ticketRoom(d: PolicyDeps, member: string, name: string): Promise<
 async function counterfactual(d: PolicyDeps, x: { planned: string; forced: boolean; explicit: boolean; cloudPlanOk: boolean }): Promise<Counterfactual> {
   const { planned } = x, m = named(d.settings.models, planned);
   if (m?.route !== "local") return { planned, triggered: false };
-  const up = memberState(d, m, new Map(), d.now(), m.health ? await d.probe(m.health) : undefined).up;
+  const up = memberState(d, m, new Map(), d.now(), m.health ? await d.probe(m.health) : undefined, []).up; // `up` reads no listing
   return { planned, localUp: up, triggered: triggerOf({ forced: x.forced, explicit: x.explicit, plannedLocal: true, localUp: up, cloudPlanOk: x.cloudPlanOk }) };
 }
 

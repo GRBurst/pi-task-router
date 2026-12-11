@@ -22,8 +22,9 @@ export type PlanDeps = { settings: RouterSettings; attempts: AttemptState; rng: 
 export function planSpawn(d: PlanDeps, i: SpawnIn): Result<SpawnPlan> {
   const s = capToTable(d.settings, i.profile); // the member cap is per table, for this plan only (review G2 M2 (b))
   // qf MP-3: the worker leg's view, the kind's preferred member first in its cost group (the same object without one); the
-  // requirement and the review leg keep the table's own order (rv-qf-t9 L4)
-  const w = preferring(s, i.profile.member);
+  // requirement and the review leg keep the table's own order (rv-qf-t9 L4). An explicit model plans on the table's order: its
+  // effort and the level it is checked against are 0.8.1's (rv-qf-final M1)
+  const w = i.model === undefined ? preferring(s, i.profile.member) : s;
   const req = requirementOf(i.card, i.verified, i.profile, s);
   const a = req.ability, need = i.verified.tokens ?? 0; // the files' tokens: the context filter's need (T3.1)
   const T = levels(s.models, a).at(-1); // a requirement above top(a) (a floor; spec "never a crash") is rejected (review G2 M1)

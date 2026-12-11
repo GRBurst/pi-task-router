@@ -155,14 +155,14 @@ test("slots: routed spawns count the ticket children on a member (memberState)",
   const m = { ...h.router.settings.models.opus!, name: "opus" } as never;
   const tickets = createTickets(() => "0".repeat(32));
   const d = { blocks: new Map(), counter: { today: () => 0 }, children: new Map(), tickets } as never;
-  assert.equal(memberState(d, m, new Map(), 1000).free, true);
+  assert.equal(memberState(d, m, new Map(), 1000, undefined, []).free, true);
   tickets.take(tickets.issue(ticketOf(h)), "ovs-merge-1", "s-main", 1000);
-  assert.equal(memberState(d, m, new Map(), 1000).free, false, "a pending ticket child");
-  assert.equal(memberState(d, m, new Map([["ovs-merge-1", "running"]]), 1000 + PENDING_MS + 1).free, false, "a running ticket child");
-  assert.equal(memberState(d, m, new Map([["ovs-merge-1", "idle"]]), 1000 + PENDING_MS + 1).free, true);
+  assert.equal(memberState(d, m, new Map(), 1000, undefined, []).free, false, "a pending ticket child");
+  assert.equal(memberState(d, m, new Map([["ovs-merge-1", "running"]]), 1000 + PENDING_MS + 1, undefined, []).free, false, "a running ticket child");
+  assert.equal(memberState(d, m, new Map([["ovs-merge-1", "idle"]]), 1000 + PENDING_MS + 1, undefined, []).free, true);
   tickets.take(tickets.issue(ticketOf(h, { member: "sonnet" })), "fixer-1", "s-main", 1000);
   tickets.forget("ovs-merge-1");
-  assert.equal(memberState(d, m, new Map(), 1000).free, true, "another member's ticket child");
+  assert.equal(memberState(d, m, new Map(), 1000, undefined, []).free, true, "another member's ticket child");
 });
 
 // ── L8 (open from the L6 fixes): ticket spawns respect health and provider blocks like routed spawns. A member whose server is

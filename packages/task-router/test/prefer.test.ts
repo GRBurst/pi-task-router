@@ -9,7 +9,7 @@ import { profileFor } from "../core/profile.ts";
 import { parseSettings } from "../core/settings.ts";
 import type { Card, Importance, Plan, RouterSettings, T0 } from "../core/types.ts";
 import { T0_ALL, accepted, card, harness } from "./harness.ts";
-import { OWNER_FAST, REASON } from "./fast.ts";
+import { FAST, OWNER_FAST, REASON } from "./fast.ts";
 
 function plan(s: RouterSettings, kind: string, o: { t0?: Partial<T0>; model?: string; imp?: Importance; attempts?: AttemptState; id?: string; attemptOf?: string } = {}) {
   const prof = profileFor(kind, s);
@@ -94,4 +94,22 @@ test("MP-3 queue: a deep child (or a deep review ticket) holds the server: mecha
     assert.ok(line.reasons.includes(REASON), JSON.stringify(line.reasons));
     assert.equal(line.workerMember, "haiku");
   }
+});
+
+test("MP-5 (rv-qf-final M1): an explicit model plans on the table's own order: its effort, the planned leg and the level check as without the preference", () => {
+  const s = parseSettings(OWNER_FAST).settings, none = parseSettings({ ...OWNER_FAST, profiles: {} }).settings;
+  for (const model of ["local/fast", "local/deep", "anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-5"]) {
+    const a = plan(s, "mechanical", { model }), b = plan(none, "mechanical", { model });
+    assert.deepEqual(a.start, b.start, model);
+    assert.deepEqual(a.plan.worker, b.plan.worker, model);
+    assert.deepEqual(a.plan.reasons, b.plan.reasons, model);
+    assert.equal(a.plan.preferred, undefined, model);
+  }
+  // a preferred member of the same cost above the first one's level: an explicit model at the first one's level stays accepted
+  const big = { ...OWNER_FAST, models: { ...OWNER_FAST.models, "qwen-big": { ...FAST, model: "local/big", abilities: { write: 2, read: 2 }, order: 2 } },
+    profiles: { mechanical: { member: "qwen-big" } } };
+  const p = parseSettings(big);
+  assert.deepEqual(p.problems.filter((x) => x.includes("member")), []);
+  assert.equal(plan(p.settings, "mechanical").plan.worker.member, "qwen-big", "the preference applies to a routed spawn");
+  assert.equal(plan(p.settings, "mechanical", { model: "local/deep" }).start.member, "qwen-local");
 });
