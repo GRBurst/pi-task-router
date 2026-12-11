@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { EFFORTS } from "../core/members.ts";
 import type { Card } from "../core/types.ts";
 import { accepted, card, harness } from "./harness.ts";
+import { OWNER_FAST, REASON } from "./fast.ts";
 
 /** A caller at xhigh (the fake caller is typed at its own "high"). */
 const XHIGH = { thinkingLevel: "xhigh" } as never;
@@ -45,5 +46,25 @@ test("local mode: for every caller effort the importance equals the importance w
     const base = await importance(task, { ...extra, thinkingLevel: undefined });
     assert.equal(base, want, JSON.stringify([task, extra]));
     for (const e of EFFORTS) assert.equal(await importance(task, { ...extra, thinkingLevel: e }), base, `${e} ${JSON.stringify([task.importance, task.files, extra])}`);
+  }
+});
+
+// qf MP-4, P-lf (router 0.9.0): a local-first session ignores `profiles.<kind>.member`: a locally placed kind runs on the start member
+// and a cloud-placed one is planned without the preference (no `preferred`, the fast member not first, no reason); both equal the
+// same spawn without the setting.
+test("P-lf: a local-first session plans, places and logs a mechanical card the same with and without profiles.mechanical.member", async () => {
+  for (const placement of ["local", "cloud"] as const) {
+    const run = async (member: boolean) => {
+      const settings = { ...OWNER_FAST, mode: "local", profiles: { mechanical: { ...(member && { member: "qwen-fast" }), localFirst: { placement } } } };
+      const h = harness({ settings: settings as never });
+      assert.equal(h.router.settings.profiles.mechanical?.member, member ? "qwen-fast" : undefined, "the setting is valid");
+      const r = accepted(await h.a.spawn({ name: "c1", task: card({ kind: "mechanical" }) }, XHIGH)) as any;
+      return { model: r.model, effort: r.thinkingLevel, line: spawnLine(h, "c1") };
+    };
+    const on = await run(true), off = await run(false);
+    assert.ok(!on.line.reasons.includes(REASON), `${placement}: ${JSON.stringify(on.line.reasons)}`);
+    assert.ok(!("preferred" in on.line), placement);
+    assert.deepEqual(on, off, placement);
+    assert.equal(on.model, "local/deep", placement); // the start member, or deep first among the cost-0 members
   }
 });

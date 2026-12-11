@@ -14,6 +14,7 @@ import { createPolicy, memberState, PENDING_MS, resolveLeg } from "../core/polic
 import type { Child, ChildBase, PolicyDeps } from "../core/policy.ts";
 import { parseSettings } from "../core/settings.ts";
 import type { RouterSettings } from "../core/types.ts";
+import { FAST, H } from "./fast.ts";
 
 const raw = (f: string) => JSON.parse(readFileSync(new URL(`./fixtures/${f}`, import.meta.url), "utf8"));
 /** router-golden's EMPTY_SLOT (checks/router-golden/generate.ts), copied: importing the generator would run it. */
@@ -123,9 +124,6 @@ test("P-ID: one member per server, no stray, no forced ticket on a member's mode
 });
 
 // ---- the pool (SP-2, SP-3, P-pool) ----
-const H = "http://e.invalid:11545";
-const FAST = { model: "local/fast", tier: "qwen", route: "local", abilities: { write: 0, read: 0 }, efforts: ["high", "xhigh"],
-  contextWindow: 262144, cost: 0, order: 1, slots: 1, health: H };
 /** The owner fixture plus a fast member; `fast` overrides its fields (another URL, no health), `models` adds more. */
 const withFast = (fast: Record<string, unknown> = {}, models: Record<string, unknown> = {}): RouterSettings =>
   parseSettings({ ...raw("owner-0.8.json"), models: { ...raw("owner-0.8.json").models, "qwen-fast": { ...FAST, ...fast }, ...models } }).settings;

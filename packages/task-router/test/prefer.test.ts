@@ -9,16 +9,7 @@ import { profileFor } from "../core/profile.ts";
 import { parseSettings } from "../core/settings.ts";
 import type { Card, Importance, Plan, RouterSettings, T0 } from "../core/types.ts";
 import { T0_ALL, accepted, card, harness } from "./harness.ts";
-
-const H = "http://e.invalid:11545";
-export const FAST = { model: "local/fast", tier: "qwen", route: "local", abilities: { write: 0, read: 0 }, efforts: ["high", "xhigh"],
-  contextWindow: 262144, cost: 0, order: 1, slots: 1, health: H };
-/** The owner's 0.8 settings (neutral host) with a fast member on deep's server, mechanical preferring it. */
-export const OWNER_FAST = {
-  models: { "qwen-local": { model: "local/deep", health: H }, "qwen-cloud": { model: "" }, "qwen-fast": FAST },
-  queueMaxSec: 30, profiles: { mechanical: { member: "qwen-fast" } },
-};
-const REASON = "member: kind mechanical prefers qwen-fast";
+import { OWNER_FAST, REASON } from "./fast.ts";
 
 function plan(s: RouterSettings, kind: string, o: { t0?: Partial<T0>; model?: string; imp?: Importance; attempts?: AttemptState; id?: string; attemptOf?: string } = {}) {
   const prof = profileFor(kind, s);

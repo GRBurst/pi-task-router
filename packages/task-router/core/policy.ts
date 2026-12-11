@@ -260,10 +260,13 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     const card = parsed.value;
     const prof = profileFor(card.kind, s);
     if (!prof.ok) return reject(prof.errors);
+    // qf MP-4: a kind's preferred member applies in cloud-first only. A local session (its profile, RET-1 f) plans every spawn (as used,
+    // the cloud and shadow plans, the placement) without it: a fast child would push the local main out of its server.
+    const pv = d.local?.on?.() === true && prof.value.member !== undefined ? { ...prof.value, member: undefined } : prof.value;
     // Local-first (TREE-6, PRO-10 b): the tree places a package card, its kind a card without one; undefined = today's planning.
     // In E0's cloud-only arm there is no start member: a package keeps its worktree and contract on today's planning.
     const lf = d.localFirst?.(), view = lf && cloudOnly ? { ...lf, startMember: undefined } : lf;
-    const pl = view ? placement(card, prof.value, view) : undefined;
+    const pl = view ? placement(card, pv, view) : undefined;
     if (pl && !pl.ok) return reject(pl.errors);
     const place = pl?.value;
     // LD2: in a local session (its profile, RET-1 f) a card without `cwd` gets the active worktree, and the child session starts in
@@ -281,10 +284,10 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     // Only an E0 v1 cloud-only session refuses it: an E0 v2 session runs an explicit model as asked, never triggered (D96, MEAS-10, owner Q6).
     if (cloudOnly && !f && args.model !== undefined && byModel(base.settings.models, args.model)?.route === "local")
       return reject([`model ${args.model} is not available: ${E0_OFF}`]);
-    const spIn: SpawnIn = { taskId: args.name, card, verified: v, profile: prof.value, importance, model: f ? undefined : args.model, effort: f ? undefined : args.thinkingLevel };
+    const spIn: SpawnIn = { taskId: args.name, card, verified: v, profile: pv, importance, model: f ? undefined : args.model, effort: f ? undefined : args.thinkingLevel };
     // Its "blank or missing in the router settings" is untrue on a cloud table: the blank members are E0's (E0b's).
     const offErrors = (errors: string[], why: string) => errors.map((e) => (e.startsWith(NO_MEMBER) ? `${e.split(" (")[0]} (${why})` : e));
-    const names = skillNames(prof.value, card);
+    const names = skillNames(pv, card);
     const skilled = () => (names.length ? skillBlocks(names, d.skills() ?? { find: () => undefined, read: () => "" }) : { ok: true as const, value: "" });
     // E0 v2 (D94, D107, D109, D111): every routed spawn of an E0 v2 session has a task chain (its entry keeps the chain's root and level);
     // an unchosen one whose profile is cloud-first (`drawn`) has the level its unit hashes to, which applies when the spawn is triggered
@@ -297,7 +300,7 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     // D106: the refusal of a spawn whose level applied (its kind, importance and ability are the card's and the profile's: arm-invariant)
     const estTokens = Math.round(v.tokens ?? 0); // D103: a pre-treatment covariate, the same in both arms
     const refuse = (cf: Counterfactual, level: E0bLevel, reason: RefuseReason) => e0!.refuse({ taskId: args.name, card, importance,
-      ability: prof.value.ability ?? "write", reason, cf, estTokens }, level);
+      ability: pv.ability ?? "write", reason, cf, estTokens }, level);
     let sp: Result<SpawnPlan>, cfIn: Promise<Counterfactual> | undefined, onCf: ((cf: Counterfactual, c?: ChildBase) => void) | undefined;
     let e0Arm: E0bLevel | undefined; // the level applied before the selection (path C): the entry's arm
     let blocks: ReturnType<typeof skilled>;
@@ -350,7 +353,7 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
       ownKey(shadow, dry.attempts); // D111: the own key only (behaviour-preserving: a dry plan writes no other key)
       const asUsed = cloudOnly ? dry.plan : sp, cloudPlanOk = cloudOnly || dry.plan.ok;
       // R3A review M1: the placement's start member as the as-used arm has it (a cloud-only session's `view` has none)
-      const planned = cloudOnly && lf ? placement(card, prof.value, lf) : pl, plannedPlace = planned?.ok ? planned.value.member : undefined;
+      const planned = cloudOnly && lf ? placement(card, pv, lf) : pl, plannedPlace = planned?.ok ? planned.value.member : undefined;
       // an as-used plan that fails (a cloud-only session only: the real plan succeeded) picked nothing: untriggered, no `planned`.
       // The probe is started here and awaited after the child's entry is written (and a `next:N` force consumed): no await between reading
       // a force and using it (R3A review L1); the spawn line is written later, on the actor's spawn event.
@@ -371,7 +374,7 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     // its plan gets the selection's reason after.
     const st = sp.value.start, leg = sp.value.cands.map((n) => named(s.models, n)!), M = named(s.models, st.member)!;
     const plan: Plan = { ...sp.value.plan, reasons: [...sp.value.plan.reasons] }, a = plan.ability, need = v.tokens ?? 0;
-    const capped = capToTable(s, prof.value).models, cappedLvl = (m: Named) => lvl(named(capped, m.name)!, a);
+    const capped = capToTable(s, pv).models, cappedLvl = (m: Named) => lvl(named(capped, m.name)!, a);
     const failover = (st.pinned ? leg.filter((m) => cappedLvl(m) >= cappedLvl(M)) : leg).map((m) => m.name);
     const cfP: Promise<Counterfactual> = cfIn!;
     void cfP.catch(() => undefined); // a spawn refused before the await below leaves the probe unobserved
@@ -405,8 +408,8 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
     const leaned = <T extends { tools?: string[] }>(t: T) => ({ ...t, ...(place?.lean && { ...place.lean, ...(t.tools && { tools: place.lean.tools.filter((x) => t.tools!.includes(x)) }) }) });
     const result = (model: string, thinkingLevel: ThinkingLevel) => ({
       model, thinkingLevel,
-      briefAppend: [briefAppend(card, plan, v.t0.specified, prof.value, blocks.value, s.delegation.nudge !== "off"), place?.brief].filter(Boolean).join("\n\n"),
-      ...leaned(guarded(toolsFor(prof.value, card, cwd, own))), ...((local || place?.cwd) && cwd !== caller.cwd ? { cwd } : {}),
+      briefAppend: [briefAppend(card, plan, v.t0.specified, pv, blocks.value, s.delegation.nudge !== "off"), place?.brief].filter(Boolean).join("\n\n"),
+      ...leaned(guarded(toolsFor(pv, card, cwd, own))), ...((local || place?.cwd) && cwd !== caller.cwd ? { cwd } : {}),
       ...(place?.childTools && { childTools: place.childTools }), meta: { taskId: args.name, importance, ...place?.meta },
     });
     if (f) {
