@@ -31,3 +31,28 @@ export function stepOf(m: Member, e: ThinkingLevel): number {
 export const byModel = (ms: Models, model: string): Named | undefined => enabled(ms).find((m) => m.model === model);
 export const providerOf = (m: Member): string => m.provider ?? m.model.split("/")[0];
 export const sameLadder = (x: Member, y: Member): boolean => x.efforts.join() === y.efforts.join();
+
+// Server pools (qf SP-1, SP-2): members on one server share its slots. The key is the member's `health` URL (the router
+// already keys probes and server facts by it), normalised to origin + path without a trailing `/`; without one, the member alone.
+const norm = (u: string): string => {
+  try {
+    const x = new URL(u);
+    return x.origin + x.pathname.replace(/\/+$/, "");
+  } catch {
+    return u.replace(/\/+$/, "");
+  }
+};
+export const poolKey = (m: Named): string => (typeof m.health === "string" ? `health:${norm(m.health)}` : `member:${m.name}`);
+/** The enabled members sharing `name`'s key, in (cost, order, name) order; a disabled member keeps itself alone (L2); unknown → []. */
+export const poolOf = (ms: Models, name: string): Named[] => {
+  const me = named(ms, name);
+  if (!me) return [];
+  const k = poolKey(me);
+  const p = enabled(ms).filter((m) => poolKey(m) === k);
+  return p.some((m) => m.name === name) ? p : [me];
+};
+/** The pool's slots: the smallest defined `slots`, undefined (unlimited) if none is defined. */
+export const poolCapacity = (p: Named[]): number | undefined => {
+  const xs = p.map((m) => m.slots).filter((x): x is number => x !== undefined);
+  return xs.length ? Math.min(...xs) : undefined;
+};

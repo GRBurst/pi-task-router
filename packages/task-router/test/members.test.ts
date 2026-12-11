@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { EFFORTS, bottom, byModel, effortAt, effortRank, enabled, levels, lvl, meeting, named, next, providerOf, sameLadder, stepOf, top } from "../core/members.ts";
+import { EFFORTS, bottom, byModel, effortAt, effortRank, enabled, levels, lvl, meeting, named, next, poolCapacity, poolKey, poolOf, providerOf, sameLadder, stepOf, top } from "../core/members.ts";
 import type { Member } from "../core/types.ts";
 
 const M = (o: Partial<Member> = {}): Member => ({
@@ -81,4 +81,40 @@ test("P-empty (static): an empty member is in no enabled, meeting or byModel res
     assert.deepEqual(levels(ms, "write"), [1]);
     assert.equal(top(ms, "write"), 1);
   }
+});
+
+// qf SP-1: a member's server pool key is its normalised `health` URL, else its own name.
+test("poolKey: a trailing slash is the same server; no health → the member's own key; two URLs differ", () => {
+  const k = (name: string, o: Partial<Member>) => poolKey({ ...M(o), name });
+  assert.equal(k("a", { health: "http://e.invalid:11545" }), "health:http://e.invalid:11545");
+  assert.equal(k("b", { health: "http://e.invalid:11545/" }), "health:http://e.invalid:11545");
+  assert.equal(k("c", { health: "http://e.invalid:11545/v1/" }), k("d", { health: "http://e.invalid:11545/v1" }));
+  assert.equal(k("a", {}), "member:a");
+  assert.notEqual(k("a", {}), k("b", {}));
+  assert.notEqual(k("a", { health: "http://e.invalid:11545" }), k("b", { health: "http://e.invalid:11546" }));
+  assert.notEqual(k("a", { health: "http://e.invalid:11545" }), k("b", { health: "http://f.invalid:11545" }));
+  assert.equal(k("a", { health: "not a url/" }), "health:not a url");
+});
+
+// qf SP-2: the enabled members sharing the key; a disabled member keeps itself alone (L2); capacity = min of defined slots.
+test("poolOf/poolCapacity: shared health pools enabled members; disabled excluded; disabled me → [me]; min; undefined", () => {
+  const h = "http://e.invalid:11545";
+  const ms = {
+    deep: M({ model: "l/deep", health: h, slots: 2, cost: 0, order: 0 }),
+    fast: M({ model: "l/fast", health: `${h}/`, slots: 1, cost: 0, order: 1 }),
+    off: M({ model: "", health: h, slots: 1 }),
+    other: M({ model: "l/other", health: "http://f.invalid:11545", slots: 3 }),
+    cloud: M({ model: "a/cloud", cost: 3 }),
+  };
+  assert.deepEqual(poolOf(ms, "deep").map((m) => m.name), ["deep", "fast"]);
+  assert.deepEqual(poolOf(ms, "fast").map((m) => m.name), ["deep", "fast"]);
+  assert.deepEqual(poolOf(ms, "off").map((m) => m.name), ["off"]);
+  assert.deepEqual(poolOf(ms, "other").map((m) => m.name), ["other"]);
+  assert.deepEqual(poolOf(ms, "cloud").map((m) => m.name), ["cloud"]);
+  assert.deepEqual(poolOf(ms, "nobody"), []);
+  assert.equal(poolCapacity(poolOf(ms, "deep")), 1);
+  assert.equal(poolCapacity(poolOf(ms, "other")), 3);
+  assert.equal(poolCapacity(poolOf(ms, "cloud")), undefined);
+  assert.equal(poolCapacity([{ ...M({ slots: 2 }), name: "x" }, { ...M(), name: "y" }]), 2);
+  assert.equal(poolCapacity([]), undefined);
 });
