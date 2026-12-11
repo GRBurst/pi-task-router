@@ -152,3 +152,23 @@ test("P-pool: deep and fast on one server (slots 1): a child on either makes bot
   assert.equal(stateOf(two, { ...ONE, counts: { "qwen-fast": 1 } }, "qwen-local").free, true, "slots 2: one of two taken");
   assert.equal(stateOf(two, { ...ONE, counts: { "qwen-fast": 1, "qwen-local": 1 } }, "qwen-fast").free, false, "both taken");
 });
+
+// ---- ticketRoom by pool (SP-3, SP-4) ----
+test("ticket: a qwen review ticket on deep is refused while a fast child (or ticket) holds the shared server; free again when it ends", async () => {
+  const s = withFast();
+  assert.notEqual(await ticketSpawn(rig(s, { ...ONE, counts: { "qwen-fast": 1 } }).d, "qwen-local"), "ok");
+  assert.notEqual(await ticketSpawn(rig(s, { ...ONE, counts: {}, ticket: "pending", ticketMember: "qwen-fast" }).d, "qwen-local"), "ok");
+  assert.equal(await ticketSpawn(rig(s, { ...ONE, listed: "idle", counts: { "qwen-fast": 1 } }).d, "qwen-local"), "ok");
+  assert.equal(await ticketSpawn(rig(withFast({ health: "http://f.invalid:11545" }), { ...ONE, counts: { "qwen-fast": 1 } }).d, "qwen-local"), "ok");
+});
+
+test("ticketRoom text: a shared pool names its capacity, the others in (cost, order, name) and the server; a singleton keeps 0.8.1's text", async () => {
+  const s = withFast();
+  assert.equal(await ticketSpawn(rig(s, { ...ONE, counts: { "qwen-fast": 1 } }).d, "qwen-local"),
+    `task-router: qwen-local has no free slot (1, shared with qwen-fast on ${H})`);
+  const three = withFast({}, { "qwen-mid": { ...FAST, model: "local/mid", order: 2, slots: 3, health: `${H}/` } });
+  assert.equal(await ticketSpawn(rig(three, { ...ONE, counts: { "qwen-local": 1 } }).d, "qwen-mid"),
+    `task-router: qwen-mid has no free slot (1, shared with qwen-local, qwen-fast on ${H})`);
+  const owner = parseSettings(raw("owner-0.8.json")).settings;
+  assert.equal(await ticketSpawn(rig(owner, { ...ONE, counts: { "qwen-local": 1 } }).d, "qwen-local"), "task-router: qwen-local has no free slot (1)");
+});

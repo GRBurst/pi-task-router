@@ -5,7 +5,7 @@ import { briefAppend } from "./brief.ts";
 import { forceRejection } from "./force.ts";
 import { parseCard } from "./card.ts";
 import type { ForcePort } from "./forceinstall.ts";
-import { byModel, effortAt, lvl, named, poolCapacity, poolOf, sameLadder } from "./members.ts";
+import { byModel, effortAt, lvl, named, poolCapacity, poolKey, poolOf, sameLadder } from "./members.ts";
 import type { Named } from "./members.ts";
 import type { MemberCounter } from "./counter.ts";
 import type { Health } from "./health.ts";
@@ -149,9 +149,15 @@ async function ticketRoom(d: PolicyDeps, member: string, name: string): Promise<
   const h = m.health ? await d.probe(m.health) : undefined;
   if (h && !h.up) return `task-router: ${member} is down (its health check fails)`;
   if (h?.busy) return `task-router: ${member} has no free slot (its server is busy)`;
-  if (m.slots !== undefined) {
+  const pool = poolFor(d, { ...m, name: member }), cap = poolCapacity(pool);
+  if (cap !== undefined) {
     const now = d.now(), listed = new Map((d.api()?.list() ?? []).map((a) => [a.name, a.state]));
-    if (load(d, [{ ...m, name: member }], listed, now, name) >= m.slots) return `task-router: ${member} has no free slot (${m.slots})`;
+    if (load(d, pool, listed, now, name) >= cap) {
+      if (pool.length === 1) return `task-router: ${member} has no free slot (${cap})`;
+      // qf SP-4: the server's other members and the server, so the refusal explains a slot taken by another member
+      const others = pool.filter((p) => p.name !== member).map((p) => p.name).join(", ");
+      return `task-router: ${member} has no free slot (${cap}, shared with ${others} on ${poolKey(pool[0]).slice("health:".length)})`;
+    }
   }
   return undefined;
 }
