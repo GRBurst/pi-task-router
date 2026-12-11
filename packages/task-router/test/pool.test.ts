@@ -239,3 +239,14 @@ test("cloud view: in an E0 cloud-only session a /force onto fast waits while a d
   assert.ok("reject" in held.r && /no free slot after 30 s/.test(held.r.reject), JSON.stringify(held.r));
   assert.ok(held.waited >= 30_000, `waited ${held.waited} ms`);
 });
+
+// rv-qf-t9 L1: a one-member pool in E0's cloud view is drawn from the base table too: its blanked member keeps its model there,
+// so strays and forced tickets on that model still hold the server.
+test("cloud view: a review ticket on a blanked one-member pool is refused while a stray or a forced ticket runs on its model", async () => {
+  const owner = parseSettings(raw("owner-0.8.json")).settings, cloudOnly = () => true;
+  const stray = { ...ONE, counts: {}, extra: [{ name: "r1", state: "running", model: "local/deep" } as Partial<AgentInfo>] };
+  assert.equal(await ticketSpawn(rig(owner, stray, { cloudOnly }).d, "qwen-local", "local/deep"), "task-router: qwen-local has no free slot (1)");
+  assert.equal(await ticketSpawn(rig(owner, forcedTicket(ONE, "sonnet", "local/deep"), { cloudOnly }).d, "qwen-local", "local/deep"),
+    "task-router: qwen-local has no free slot (1)");
+  assert.equal(await ticketSpawn(rig(owner, { ...ONE, counts: {} }, { cloudOnly }).d, "qwen-local", "local/deep"), "ok");
+});

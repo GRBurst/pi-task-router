@@ -124,11 +124,11 @@ export function memberState(d: PolicyDeps, m: Named, listed: Map<string, string>
   const running = load(d, pool, listed, now);
   return { name: m.name, cost: m.cost, up, free: up && (cap === undefined || running < cap) && !(h?.busy ?? false) };
 }
-/** The members on `m`'s server (qf SP-2), from the pool table (`poolModels`, else the settings'); `m` itself (its own slots)
- *  while it shares the server with no other enabled member, or the table lacks it. */
+/** The members on `m`'s server (qf SP-2), from the pool table (`poolModels`, else the settings'), a one-member pool too (rv-qf-t9
+ *  L1: E0's cloud view blanks the member, the base table keeps its model); `m` itself when the table lacks it. */
 function poolFor(d: PolicyDeps, m: Named): Named[] {
   const p = poolOf(d.poolModels ?? d.settings?.models ?? {}, m.name);
-  return p.length > 1 ? p : [m];
+  return p.length ? p : [m];
 }
 /** The children holding a slot of the pool's server: routed ones on a pool member listed `running` or reserved, ticket
  *  children (an overseer, the fixer; L4 note, decided in L6) on a pool member listed `running` or pending (taken less than
