@@ -121,3 +121,34 @@ test("P-ID: one member per server, no stray, no forced ticket on a member's mode
     assert.ok(n > 1000, `${fx}: ${n} states`);
   }
 });
+
+// ---- the pool (SP-2, SP-3, P-pool) ----
+const H = "http://e.invalid:11545";
+const FAST = { model: "local/fast", tier: "qwen", route: "local", abilities: { write: 0, read: 0 }, efforts: ["high", "xhigh"],
+  contextWindow: 262144, cost: 0, order: 1, slots: 1, health: H };
+/** The owner fixture plus a fast member; `fast` overrides its fields (another URL, no health), `models` adds more. */
+const withFast = (fast: Record<string, unknown> = {}, models: Record<string, unknown> = {}): RouterSettings =>
+  parseSettings({ ...raw("owner-0.8.json"), models: { ...raw("owner-0.8.json").models, "qwen-fast": { ...FAST, ...fast }, ...models } }).settings;
+const stateOf = (s: RouterSettings, st: State, member: string) => {
+  const { d, listed } = rig(s, st);
+  return memberState(d, { ...s.models[member], name: member }, listed, NOW, s.models[member].health ? UP : undefined);
+};
+const ONE: Pick<State, "listed" | "reserved" | "ticket"> = { listed: "running", reserved: "past", ticket: "none" };
+
+test("P-pool: deep and fast on one server (slots 1): a child on either makes both not free; another URL or no health → per member", () => {
+  const s = withFast();
+  assert.equal(stateOf(s, { ...ONE, counts: {} }, "qwen-local").free, true);
+  assert.equal(stateOf(s, { ...ONE, counts: { "qwen-fast": 1 } }, "qwen-local").free, false, "a fast child holds the server");
+  assert.equal(stateOf(s, { ...ONE, counts: { "qwen-local": 1 } }, "qwen-fast").free, false, "a deep child holds the server");
+  assert.equal(stateOf(s, { ...ONE, listed: "idle", counts: { "qwen-fast": 1 } }, "qwen-local").free, true, "an idle, unreserved child holds none");
+  assert.equal(stateOf(s, { ...ONE, listed: "idle", reserved: "future", counts: { "qwen-fast": 1 } }, "qwen-local").free, false, "a reservation holds it");
+  const other = withFast({ health: "http://f.invalid:11545" });
+  assert.equal(stateOf(other, { ...ONE, counts: { "qwen-fast": 1 } }, "qwen-local").free, true, "another server");
+  const bare = withFast({ health: undefined }, { "qwen-cloud": { model: "cloud/q" } });
+  assert.equal(stateOf(bare, { ...ONE, counts: { "qwen-fast": 1 } }, "qwen-cloud").free, true, "no health: the member alone");
+  assert.equal(stateOf(bare, { ...ONE, counts: { "qwen-cloud": 2 } }, "qwen-fast").free, true);
+  assert.equal(stateOf(bare, { ...ONE, counts: { "qwen-cloud": 2 } }, "qwen-cloud").free, false);
+  const two = withFast({ slots: 2 }, { "qwen-local": { model: "local/deep", health: `${H}/`, slots: 2 } });
+  assert.equal(stateOf(two, { ...ONE, counts: { "qwen-fast": 1 } }, "qwen-local").free, true, "slots 2: one of two taken");
+  assert.equal(stateOf(two, { ...ONE, counts: { "qwen-fast": 1, "qwen-local": 1 } }, "qwen-fast").free, false, "both taken");
+});

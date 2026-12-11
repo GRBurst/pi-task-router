@@ -5,7 +5,7 @@ import { briefAppend } from "./brief.ts";
 import { forceRejection } from "./force.ts";
 import { parseCard } from "./card.ts";
 import type { ForcePort } from "./forceinstall.ts";
-import { byModel, effortAt, lvl, named, sameLadder } from "./members.ts";
+import { byModel, effortAt, lvl, named, poolCapacity, poolOf, sameLadder } from "./members.ts";
 import type { Named } from "./members.ts";
 import type { MemberCounter } from "./counter.ts";
 import type { Health } from "./health.ts";
@@ -111,20 +111,29 @@ const POLL_MS = 2000;
 export const PENDING_MS = 60_000;
 
 /** A candidate's state at `now` (spec §4.5): up = its endpoint answers (no `health`: up), not blocked, under its daily cap;
- *  free = up, a slot left (running = listed `running` or reserved) and the probe not busy. */
+ *  free = up, a slot left on its server (qf SP-2: running = the pool's children, listed `running` or reserved, below the pool's
+ *  capacity) and the probe not busy. */
 export function memberState(d: PolicyDeps, m: Named, listed: Map<string, string>, now: number, h?: Health): MemberState {
   const blocked = (d.blocks.get(m.name) ?? 0) > now;
   const capped = m.dailyCap !== undefined && d.counter.today(m.name) >= m.dailyCap;
   const up = (m.health === undefined || h?.up === true) && !blocked && !capped;
-  const running = load(d, m.name, listed, now);
-  return { name: m.name, cost: m.cost, up, free: up && (m.slots === undefined || running < m.slots) && !(h?.busy ?? false) };
+  const pool = poolFor(d, m), cap = poolCapacity(pool);
+  const running = load(d, pool, listed, now);
+  return { name: m.name, cost: m.cost, up, free: up && (cap === undefined || running < cap) && !(h?.busy ?? false) };
 }
-/** The children holding a slot of `member`: routed ones listed `running` or reserved, and ticket children (an overseer, the
- *  fixer; L4 note, decided in L6) listed `running` or pending (taken less than PENDING_MS ago); a forced one runs on another
- *  model and holds none. `except`: the child being placed. */
-function load(d: PolicyDeps, member: string, listed: Map<string, string>, now: number, except?: string): number {
-  const routed = [...d.children].filter(([n, c]) => c.member === member && (listed.get(n) === "running" || c.reservedUntil > now)).length;
-  const tickets = (d.tickets?.held() ?? []).filter(([n, t]) => n !== except && t.member === member && !t.forced &&
+/** The members on `m`'s server (qf SP-2), from the settings' table; `m` itself (its own slots) while it shares the server with
+ *  no other enabled member, or the table lacks it. */
+function poolFor(d: PolicyDeps, m: Named): Named[] {
+  const p = poolOf(d.settings?.models ?? {}, m.name);
+  return p.length > 1 ? p : [m];
+}
+/** The children holding a slot of the pool's server: routed ones on a pool member listed `running` or reserved, and ticket
+ *  children (an overseer, the fixer; L4 note, decided in L6) on a pool member listed `running` or pending (taken less than
+ *  PENDING_MS ago); a forced one runs on another model and holds none. `except`: the child being placed. */
+function load(d: PolicyDeps, pool: Named[], listed: Map<string, string>, now: number, except?: string): number {
+  const names = new Set(pool.map((m) => m.name));
+  const routed = [...d.children].filter(([n, c]) => names.has(c.member) && (listed.get(n) === "running" || c.reservedUntil > now)).length;
+  const tickets = (d.tickets?.held() ?? []).filter(([n, t]) => n !== except && names.has(t.member) && !t.forced &&
     (listed.get(n) === "running" || (t.takenAt ?? -Infinity) + PENDING_MS > now)).length;
   return routed + tickets;
 }
@@ -142,7 +151,7 @@ async function ticketRoom(d: PolicyDeps, member: string, name: string): Promise<
   if (h?.busy) return `task-router: ${member} has no free slot (its server is busy)`;
   if (m.slots !== undefined) {
     const now = d.now(), listed = new Map((d.api()?.list() ?? []).map((a) => [a.name, a.state]));
-    if (load(d, member, listed, now, name) >= m.slots) return `task-router: ${member} has no free slot (${m.slots})`;
+    if (load(d, [{ ...m, name: member }], listed, now, name) >= m.slots) return `task-router: ${member} has no free slot (${m.slots})`;
   }
   return undefined;
 }
