@@ -890,7 +890,9 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     p.branches.put(merged);
     if (s.worktrees.removeAfterMerge) {
       const why = await cleanupBranch({ git, store: p.branches, settings: s }, merged, target.name);
-      if (why) detail += `; ${why}`;
+      // LT-3 (router 0.9.0, qf): say what the cleanup removed, so the coordinator does not clean up again; a failed or partial
+      // cleanup (the worktree gone, `branch -d` refused) reports only its failure (L5)
+      detail += why ? `; ${why}` : `; removed worktree ${merged.worktree} and branch ${merged.branch} (nothing left to clean up)`;
     }
   }
   return { status: "merged", detail, commit, reviewId, ...(pushed !== undefined && { pushed }) };
