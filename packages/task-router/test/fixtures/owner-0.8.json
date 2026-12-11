@@ -1,0 +1,7 @@
+{
+  "models": {
+    "qwen-local": { "model": "local/deep", "health": "http://e.invalid:11545" },
+    "qwen-cloud": { "model": "" }
+  },
+  "queueMaxSec": 30
+}

@@ -1,0 +1,123 @@
+// qf (router 0.9.0): one slot pool per server (spec SP-1..SP-7). Members with the same `health` URL share one count of
+// slots (the smallest `slots` among them); `memberState` and `ticketRoom` judge a member by its pool. P-ID: without a shared
+// server, a stray or a forced ticket on a member's model, both give exactly 0.8.1's answers.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import type { AgentInfo, Caller } from "../core/api.ts";
+import type { Health } from "../core/health.ts";
+import { createTickets } from "../core/local/overseer.ts";
+import type { Ticket } from "../core/local/overseer.ts";
+import { enabled } from "../core/members.ts";
+import type { Named } from "../core/members.ts";
+import { createPolicy, memberState, PENDING_MS } from "../core/policy.ts";
+import type { Child, PolicyDeps } from "../core/policy.ts";
+import { parseSettings } from "../core/settings.ts";
+import type { RouterSettings } from "../core/types.ts";
+
+const raw = (f: string) => JSON.parse(readFileSync(new URL(`./fixtures/${f}`, import.meta.url), "utf8"));
+/** router-golden's EMPTY_SLOT (checks/router-golden/generate.ts), copied: importing the generator would run it. */
+const EMPTY_SLOT = {
+  models: {
+    "qwen-local": { model: "local/qwen", health: "http://local.invalid:11545" },
+    "qwen-cloud": { model: "" },
+    haiku: { model: "api/haiku" },
+    sonnet: { model: "api/sonnet" },
+    opus: { model: "api/opus" },
+  },
+};
+/** The owner's 0.8.1 settings (neutral host) and router-golden's three (L1). */
+const SETTINGS: [string, RouterSettings][] = ([["owner", raw("owner-0.8.json")], ["defaults", {}], ["empty-slot", EMPTY_SLOT], ["today", raw("today-config.json")]] as [string, unknown][])
+  .map(([n, r]) => [n, parseSettings(structuredClone(r)).settings]);
+
+const NOW = 1_000_000;
+const UP: Health = { up: true, busy: false };
+const CALLER: Caller = { name: "main", sessionId: "s-main", model: "x/main", thinkingLevel: "high", cwd: "/" };
+const hex = () => { let n = 0; return () => (n++).toString(16).padStart(32, "0"); };
+
+/** A rig: routed children, at most one held ticket, an API listing exactly those (no strays) unless `extra` adds agents. */
+type TicketState = "none" | "pending" | "running" | "forced";
+type State = { counts: Record<string, number>; listed: "running" | "idle"; reserved: "past" | "future"; ticket: TicketState; ticketMember?: string;
+  ticketModel?: string; extra?: Partial<AgentInfo>[] };
+function rig(s: RouterSettings, st: State, over: Partial<PolicyDeps> = {}) {
+  const children = new Map<string, Child>(), listed = new Map<string, string>(), agents: AgentInfo[] = [];
+  const list = (name: string, state: string, model: string) => { listed.set(name, state); agents.push({ name, state, model } as AgentInfo); };
+  for (const [member, n] of Object.entries(st.counts)) for (let i = 0; i < n; i++) {
+    const name = `${member}#${i}`, model = s.models[member].model;
+    children.set(name, { member, model, reservedUntil: st.reserved === "future" ? NOW + PENDING_MS : NOW - 1 } as Child);
+    list(name, st.listed, model);
+  }
+  const tickets = createTickets(hex());
+  if (st.ticket !== "none") {
+    const tm = st.ticketMember!, forced = st.ticket === "forced", model = st.ticketModel ?? (forced ? "x/elsewhere" : s.models[tm].model);
+    const t = { role: "merge", reviewId: "rv-1", member: tm, model, effort: "high", cwd: "/", childTools: [],
+      ...(forced && { forced: { source: "command", routedModel: s.models[tm].model, routedEffort: "high" } }) } as Ticket;
+    tickets.take(tickets.issue(t), "held-1", "s-main", st.ticket === "running" ? NOW - 2 * PENDING_MS : NOW);
+    list("held-1", st.ticket === "running" ? "running" : "idle", model);
+  }
+  for (const a of st.extra ?? []) list(a.name!, a.state!, a.model!);
+  const d = {
+    settings: s, api: () => ({ list: () => agents }), children, tickets, blocks: new Map(), counter: { today: () => 0, bump() {} },
+    probe: async () => UP, now: () => NOW, sleep: async () => {}, attempts: new Map(), skills: () => undefined, rng: () => 0, home: "/",
+    fs: {}, ...over,
+  } as unknown as PolicyDeps;
+  return { d, listed, tickets };
+}
+/** A ticket spawn of `member` through the policy (its `ticketRoom`): the refusal's text, or "ok". */
+async function ticketSpawn(d: PolicyDeps, member: string, model = d.settings.models[member].model): Promise<string> {
+  const id = d.tickets!.issue({ role: "merge", reviewId: "rv-2", member, model, effort: "high", cwd: "/", childTools: [] } as Ticket);
+  const r = await createPolicy(d)({ name: "probe-1", systemPrompt: "", message: "", task: { ticket: id } }, CALLER);
+  return "reject" in r ? r.reject : "ok";
+}
+
+// ---- 0.8.1 rule (policy.ts `load`, `memberState`, `ticketRoom` at d6cc0e5), copied as the P-ID reference ----
+function load081(d: PolicyDeps, member: string, listed: Map<string, string>, now: number, except?: string): number {
+  const routed = [...d.children].filter(([n, c]) => c.member === member && (listed.get(n) === "running" || c.reservedUntil > now)).length;
+  const tickets = (d.tickets?.held() ?? []).filter(([n, t]) => n !== except && t.member === member && !t.forced &&
+    (listed.get(n) === "running" || (t.takenAt ?? -Infinity) + PENDING_MS > now)).length;
+  return routed + tickets;
+}
+function state081(d: PolicyDeps, m: Named, listed: Map<string, string>, now: number, h?: Health) {
+  const blocked = (d.blocks.get(m.name) ?? 0) > now;
+  const capped = m.dailyCap !== undefined && d.counter.today(m.name) >= m.dailyCap;
+  const up = (m.health === undefined || h?.up === true) && !blocked && !capped;
+  const running = load081(d, m.name, listed, now);
+  return { name: m.name, cost: m.cost, up, free: up && (m.slots === undefined || running < m.slots) && !(h?.busy ?? false) };
+}
+function room081(d: PolicyDeps, member: string, name: string, listed: Map<string, string>): string {
+  const m = d.settings.models[member];
+  return m.slots !== undefined && load081(d, member, listed, NOW, name) >= m.slots ? `task-router: ${member} has no free slot (${m.slots})` : "ok";
+}
+
+/** Every distribution of 0..2 children over the members. */
+function* counts(names: string[], i = 0, acc: Record<string, number> = {}): Generator<Record<string, number>> {
+  if (i === names.length) { yield { ...acc }; return; }
+  for (const n of [0, 1, 2]) yield* counts(names, i + 1, { ...acc, [names[i]]: n });
+}
+function* states(names: string[]): Generator<State> {
+  for (const c of counts(names)) for (const listed of ["running", "idle"] as const) for (const reserved of ["past", "future"] as const) {
+    yield { counts: c, listed, reserved, ticket: "none" };
+    for (const ticket of ["pending", "running", "forced"] as const) for (const tm of names) yield { counts: c, listed, reserved, ticket, ticketMember: tm };
+  }
+}
+
+test("P-ID: one member per server, no stray, no forced ticket on a member's model → memberState and ticketRoom as in 0.8.1", async () => {
+  for (const [fx, s] of SETTINGS) {
+    const ms = enabled(s.models), names = ms.map((m) => m.name);
+    let n = 0;
+    for (const st of states(names)) {
+      const { d, listed } = rig(s, st);
+      for (const m of ms) {
+        const h = m.health ? UP : undefined;
+        assert.deepEqual(memberState(d, m, listed, NOW, h), state081(d, m, listed, NOW, h), `${fx} ${m.name} ${JSON.stringify(st)}`);
+      }
+      for (const m of ms) {
+        const r = rig(s, st);
+        const want = room081(r.d, m.name, "probe-1", r.listed);
+        assert.equal(await ticketSpawn(r.d, m.name), want, `${fx} ticket on ${m.name} ${JSON.stringify(st)}`);
+      }
+      n++;
+    }
+    assert.ok(n > 1000, `${fx}: ${n} states`);
+  }
+});
