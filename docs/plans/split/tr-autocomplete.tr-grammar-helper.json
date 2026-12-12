@@ -1,0 +1,45 @@
+{
+  "children": [
+    {
+      "check": "cd packages/task-router && node --test --experimental-strip-types test/completions.test.ts",
+      "estimate": {
+        "kind": "inert",
+        "lines": 0
+      },
+      "files": [
+        "packages/task-router/core/completions.ts",
+        "packages/task-router/test/completions.test.ts"
+      ],
+      "forbidden": [
+        "packages/task-router/core/forceinstall.ts",
+        "packages/task-router/core/shell.ts",
+        "packages/task-router/core/profile.ts",
+        "packages/task-router/core/outcome.ts"
+      ],
+      "goal": "The helper is already committed (b0a9c62 on lm/tr-autocomplete.tr-grammar-helper) and green. Change nothing. Run the check, check that nothing else names a test file that no longer exists (package.nix and package.json run test/*.test.ts), and report the check output.",
+      "slug": "grammar-commit"
+    },
+    {
+      "check": "cd packages/task-router && node --test --experimental-strip-types test/completions.test.ts",
+      "estimate": {
+        "kind": "code",
+        "lines": 12
+      },
+      "files": [
+        "packages/task-router/core/completions.ts",
+        "packages/task-router/test/completions.test.ts"
+      ],
+      "forbidden": [
+        "packages/task-router/core/forceinstall.ts",
+        "packages/task-router/core/shell.ts",
+        "packages/task-router/core/profile.ts",
+        "packages/task-router/core/outcome.ts"
+      ],
+      "goal": "Add only the §7.4 case missing from test/completions.test.ts: at the first slot the committed prefix is empty, so item.value equals the option value and item.label is option.label ?? option.value (an enum entry {value:'beta',label:'Beta'} is enough). A non-empty committedPrefix cannot happen without sequence/repeat: leave it to tr-grammar-sequence and say so in the report.",
+      "slug": "grammar-prefix-test"
+    }
+  ],
+  "node": "tr-autocomplete.tr-grammar-helper",
+  "summary": "The helper is finished and green (7/7): core/completions.ts (literal|enum|oneOf, tokenize, safe options, prefix|contains, dedupe, null never []) with tests for §7.1, 2, 3, 8 and §4.5. The parent ran out of turns before committing it, so I committed it as b0a9c62 here. Only the §7.4 case is missing. Sequence and command grammars belong to the siblings.",
+  "v": 1
+}
