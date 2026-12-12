@@ -1,0 +1,39 @@
+{
+  "node": "tr-grammar-helper",
+  "parent": "tr-autocomplete#tr-grammar-helper",
+  "summary": "core/completions.ts (literal|enum|oneOf) was finished in the parent worktree but left uncommitted; the parent's turn budget ran out before committing. Split so the work is committed and reviewed without redoing it: the code and the core tests as they are (already green, 7/7), then only the §7.4 whole-prefix test missing from the package. The sequence steps and the command grammars belong to siblings tr-grammar-sequence and tr-command-grammars.",
+  "children": [
+    {
+      "slug": "grammar-commit",
+      "goal": "Commit the finished helper as is. packages/task-router/core/completions.ts and test/completions-core.test.ts (moved from completions.test.ts so the sibling's completions.test.ts is free) already implement spec §3-§4 for literal|enum|oneOf and pass. No edits to either; git add, run the check, commit.",
+      "files": [
+        "packages/task-router/core/completions.ts",
+        "packages/task-router/test/completions-core.test.ts"
+      ],
+      "forbidden": [
+        "packages/task-router/core/forceinstall.ts",
+        "packages/task-router/core/shell.ts",
+        "packages/task-router/core/profile.ts",
+        "packages/task-router/core/outcome.ts"
+      ],
+      "estimate": { "lines": 0, "kind": "inert" },
+      "check": "cd packages/task-router && node --test --experimental-strip-types test/completions-core.test.ts"
+    },
+    {
+      "slug": "grammar-prefix-test",
+      "goal": "Add only the missing §7.4 case to test/completions-core.test.ts: a oneOf (literal + enum) with a committed token is impossible, so instead assert on a grammar that can carry committed text is out of scope; cover §7.4's value/label split where this helper reaches it (enum entry with label, and committedPrefix empty: value == option value, label == option.label ?? value). Test first (red), then the minimum code. Spec: /home/pallon/projects/nix/.sdd/per_repo_slash_command_autocompletion_specification.md §4.5, §7.4.",
+      "files": [
+        "packages/task-router/core/completions.ts",
+        "packages/task-router/test/completions-core.test.ts"
+      ],
+      "forbidden": [
+        "packages/task-router/core/forceinstall.ts",
+        "packages/task-router/core/shell.ts",
+        "packages/task-router/core/profile.ts",
+        "packages/task-router/core/outcome.ts"
+      ],
+      "estimate": { "lines": 12, "kind": "code" },
+      "check": "cd packages/task-router && node --test --experimental-strip-types test/completions-core.test.ts"
+    }
+  ]
+}
