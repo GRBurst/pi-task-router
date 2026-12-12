@@ -1,13 +1,17 @@
 // Force override, the pi side (design §3.6, plan S6): the `/force` command, its session entries (design §3.0.2), the settings
 // force resolved at session_start, and the port the spawn policy reads. The policy has no ctx, so this owns the state (plan D7).
+import { createArgumentCompleter } from "./completions.ts";
+import type { AutocompleteItem, GrammarNode } from "./completions.ts";
 import { FORCE_TYPE, consume, describeForce, effective, parseForce, rebuild, resolveRef } from "./force.ts";
 import type { ActiveForce, ForceEntry } from "./force.ts";
 import type { createOutcomeLog } from "./log.ts";
+import { EFFORTS } from "./members.ts";
 import type { RouterSettings } from "./types.ts";
 
 /** What this file needs of pi's ExtensionAPI; both optional, so a host without them still loads the router. */
 export type ForcePi = {
-  registerCommand?(name: string, c: { description?: string; handler(args: string, ctx: any): unknown }): void;
+  registerCommand?(name: string, c: { description?: string; handler(args: string, ctx: any): unknown;
+    getArgumentCompletions?(argumentPrefix: string): AutocompleteItem[] | null }): void;
   appendEntry?(customType: string, data: unknown): void;
 };
 /** `active`: the force a routed spawn runs under now; `used`: a spawn ran under it (a `next:N` command force counts down);
@@ -23,13 +27,42 @@ const notify = (ctx: any, text: string, level: "info" | "warning" | "error"): vo
 const finder = (ctx: any) => (p: string, id: string): unknown => {
   try { return ctx?.modelRegistry?.find?.(p, id); } catch { return undefined; }
 };
-/** The first models the registry offers, `provider/id` (plan X11: `getAvailable` is optional; anything else lists none). */
-function available(ctx: any): string[] {
+/** A registry entry as `provider/id`; a string entry stands for itself. An entry missing either half is no model, so it is
+ *  dropped instead of being listed (or offered by the picker) as "undefined/undefined". */
+function ref(m: unknown): string | undefined {
+  if (typeof m === "string") return m === "" ? undefined : m;
+  const e = m as { provider?: unknown; id?: unknown } | null | undefined;
+  const p = e?.provider, i = e?.id;
+  return typeof p === "string" && p !== "" && typeof i === "string" && i !== "" ? `${p}/${i}` : undefined;
+}
+
+/** The registry's models as `provider/id` (plan X11: `getAvailable` is optional; anything else lists none), at most
+ *  `limit` of them. Malformed entries are dropped *before* the cap, so one dropped entry cannot shorten the list. The
+ *  picker passes `Infinity`: an error message names the first few, the picker must offer every well-formed entry. */
+function available(ctx: any, limit: number = AVAILABLE): string[] {
   let xs: unknown;
   try { xs = ctx?.modelRegistry?.getAvailable?.(); } catch { xs = undefined; }
   if (!Array.isArray(xs)) return [];
-  return xs.slice(0, AVAILABLE).map((m) => (typeof m === "string" ? m : `${m?.provider}/${m?.id}`));
+  return xs.map(ref).filter((m): m is string => m !== undefined).slice(0, limit);
 }
+
+/** The `/force` grammar (spec §6) over the models of §5: `off`, or a model — the slot takes the ref it is given, since a
+ *  settings alias is no registry entry, but not the literal `off`, which is the other branch and takes no effort — then an
+ *  optional effort and an optional `next[:N]`/`session` tail. */
+const forceGrammar = (models: () => readonly string[]): GrammarNode => ({
+  kind: "oneOf",
+  branches: [
+    { kind: "literal", value: "off", description: "clear the force" },
+    { kind: "sequence", steps: [
+      { node: { kind: "enum", values: models, matchMode: "contains", accepts: (t: string) => t.toLowerCase() !== "off" } },
+      { node: { kind: "enum", values: EFFORTS }, optional: true },
+      { node: { kind: "oneOf", branches: [
+        { kind: "literal", value: "next", accepts: (t: string) => /^next(:\d+)?$/i.test(t) },
+        { kind: "literal", value: "session" },
+      ] }, optional: true },
+    ] },
+  ],
+});
 
 /** `onChange(ctx)`: the force changed; the shell re-renders the status line (with this ctx's UI when given). */
 export function installForce(pi: ForcePi, d: {
@@ -38,6 +71,9 @@ export function installForce(pi: ForcePi, d: {
   let cmd: ForceEntry | undefined;
   let fromSettings: ActiveForce | undefined;
   let resolved = false;
+  /** §5: the picker's models, every well-formed registry entry of the last `start`, uncapped — `[]` until then, so before
+   *  the first `start` only the `off` literal completes. */
+  let models: readonly string[] = [];
   const active = (): ActiveForce | undefined => effective(cmd, fromSettings);
   const store = (e: ForceEntry): void => {
     cmd = e;
@@ -76,7 +112,8 @@ export function installForce(pi: ForcePi, d: {
     notify(ctx, `task-router: ${what} for ${scope}; ${NOT_FORCED}${routingNote()}`, "info");
   };
   // Plan D6: registered at install, inside the guarded body, with or without the actor's API.
-  pi.registerCommand?.("force", { description: "Force the model (and effort) of routed spawns: /force <model> [effort] [next[:N] | session], /force off, /force", handler });
+  pi.registerCommand?.("force", { description: "Force the model (and effort) of routed spawns: /force <model> [effort] [next[:N] | session], /force off, /force", handler,
+    getArgumentCompletions: createArgumentCompleter(forceGrammar(() => models)) });
 
   const used = (): void => {
     const f = active();
@@ -95,6 +132,7 @@ export function installForce(pi: ForcePi, d: {
     /** In the shell's session_start handler, before the problems notification (plan D8): rebuild the command force from the
      *  branch; once per process resolve the settings force (unresolvable → a problem and a rejected line, inactive). */
     start(ctx: any, problems: string[]): void {
+      models = available(ctx, Number.POSITIVE_INFINITY);
       let branch: unknown[] = [];
       try { branch = ctx?.sessionManager?.getBranch?.() ?? []; } catch { branch = []; }
       cmd = rebuild(Array.isArray(branch) ? branch : []);

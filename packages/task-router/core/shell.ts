@@ -55,7 +55,8 @@ import { createRoutingProfile, profileCommand, startModel, userChoseModel } from
 import type { SessionProfile, SkillPort, StartModel } from "./profile.ts";
 import type { ThinkingLevel } from "./types.ts";
 import type { FsPort } from "./verify.ts";
-import { outcomeFile, profileEvent, serializeEvent, sessionEvent } from "./outcome.ts";
+import { ROUTING_PROFILES, outcomeFile, profileEvent, serializeEvent, sessionEvent } from "./outcome.ts";
+import { createArgumentCompleter } from "./completions.ts";
 import { createQuota, quotaProvider, quotaWaitNotice } from "./quota.ts";
 import type { OutcomeEvent } from "./outcome.ts";
 import { UNROUTED_CARD, unroutedPlan } from "./unrouted.ts";
@@ -476,6 +477,7 @@ export function install(pi: PiLike, deps: Deps) {
   pi.on("session_start", (e, ctx) => { pending = undefined; begin(e, ctx); return pending; });
   // `/profile` (PRO-2, S34): one entry (the store), one `profile` line, the status line.
   pi.registerCommand?.("profile", { description: "Show or switch the routing profile: /profile [cloud-first | local-first]",
+    getArgumentCompletions: createArgumentCompleter({ kind: "enum", values: ROUTING_PROFILES }),
     handler: profileCommand(profile, { gate: () => {
       const x = requireApi3("local-first", settings, api3Of(api()).level);
       return x.profile === "local-first" ? undefined : x.notice;
