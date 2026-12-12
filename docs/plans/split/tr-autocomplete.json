@@ -1,0 +1,41 @@
+{
+  "children": [
+    {
+      "check": "cd packages/task-router && node --test --experimental-strip-types test/completions.test.ts",
+      "estimate": {
+        "kind": "code",
+        "lines": 150
+      },
+      "files": [
+        "packages/task-router/core/completions.ts",
+        "packages/task-router/test/completions.test.ts"
+      ],
+      "forbidden": [
+        "packages/task-router/core/forceinstall.ts",
+        "packages/task-router/core/shell.ts",
+        "packages/task-router/core/profile.ts",
+        "packages/task-router/core/outcome.ts"
+      ],
+      "goal": "Add the local grammar completion helper for pi-task-router per .sdd/per_repo_slash_command_autocompletion_specification.md §3–§4: the GrammarNode types and createArgumentCompleter implementing only the primitives this repo needs (literal, enum, oneOf, sequence with optional steps; repeat only if a command needs it), plus its unit tests covering the §7 list. No registerCommand wiring.",
+      "slug": "tr-grammar-helper"
+    },
+    {
+      "check": "cd packages/task-router && node --test --experimental-strip-types test/*.test.ts",
+      "estimate": {
+        "kind": "code",
+        "lines": 150
+      },
+      "files": [
+        "packages/task-router/core/forceinstall.ts",
+        "packages/task-router/core/shell.ts",
+        "packages/task-router/test/force-completions.test.ts",
+        "packages/task-router/test/profile-completions.test.ts"
+      ],
+      "goal": "Wire getArgumentCompletions onto /force and /profile in pi-task-router with the grammar helper: import existing constants (ROUTING_PROFILES in core/outcome.ts) instead of duplicating literals, capture the ctx-scoped available models at session_start per spec §5, keep it synchronous, return null (never []). Tests for both commands via the repo's fake-pi.",
+      "slug": "tr-command-grammars"
+    }
+  ],
+  "node": "tr-autocomplete",
+  "summary": "pi-task-router slash-command autocompletion per .sdd spec: a local grammar helper, then the /force and /profile grammars wired into registerCommand with the session_start capture of ctx-scoped models. Targeted: autocompletion only; unrelated defects are reported, not fixed.",
+  "v": 1
+}
