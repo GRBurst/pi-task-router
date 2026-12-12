@@ -20,21 +20,24 @@ const force = (modelAccepts?: (token: string) => boolean) => createArgumentCompl
   ],
 });
 const f = force(() => true);
+/** §4.4: behind the model the optional effort is offered, and so is the slot behind it (the effort may be skipped). */
+const SLOTS = [...EFFORTS, "next", "session"];
+const after = (head: string) => SLOTS.map((s) => `${head} ${s}`);
 /** The inserted values of a result, `null` kept as `null` (§4.5). */
 const values = (items: { value: string }[] | null): string[] | null => items?.map((i) => i.value) ?? null;
 
 test("§7.4: an option behind a committed token carries the tokens in its value and stays concise in its label", () => {
   const items = f("anthropic/claude-sonnet-5-5 ") ?? [];
-  assert.deepEqual(items.map((i) => i.value), EFFORTS.map((e) => `anthropic/claude-sonnet-5-5 ${e}`),
+  assert.deepEqual(items.map((i) => i.value), after("anthropic/claude-sonnet-5-5"),
     "pi-task-router: the value keeps the committed model in front of the effort");
-  assert.deepEqual(items.map((i) => i.label), [...EFFORTS],
+  assert.deepEqual(items.map((i) => i.label), SLOTS,
     "pi-task-router: the label is the one option, not the whole line");
 });
 
 test("§7.5: a trailing space moves the cursor from the model slot to the effort slot", () => {
   assert.deepEqual(values(f("anthropic/claude-sonnet-5-5")), ["anthropic/claude-sonnet-5-5"],
     "pi-task-router: without the space the model slot is still the one at hand");
-  assert.deepEqual(values(f("anthropic/claude-sonnet-5-5 ")), EFFORTS.map((e) => `anthropic/claude-sonnet-5-5 ${e}`));
+  assert.deepEqual(values(f("anthropic/claude-sonnet-5-5 ")), after("anthropic/claude-sonnet-5-5"));
 });
 
 test("§7.6: the optional effort slot is skipped, so a partial tail reaches the slot behind it", () => {
@@ -42,21 +45,21 @@ test("§7.6: the optional effort slot is skipped, so a partial tail reaches the 
     "pi-task-router: no effort starts with s, so only the tail's session is offered");
 });
 
-test("§6: an empty prefix offers off, the models and the options of every optional slot, deduplicated", () => {
-  assert.deepEqual(values(f("")), ["off", ...MODELS, ...EFFORTS.slice(1), "next", "session"],
-    "pi-task-router: §4.4 collects every optional slot for an empty partial, and §4.5 folds the second off into the literal");
+test("§6: an empty prefix offers off and the models, the one non-optional slot", () => {
+  assert.deepEqual(values(f("")), ["off", ...MODELS],
+    "pi-task-router: the model slot is required, so the optional slots behind it are not reachable from an empty prefix");
 });
 
 test("§6: off is a leaf, and a committed prefix that exhausts the grammar offers nothing", () => {
   assert.deepEqual(f("off"), [{ value: "off", label: "off" }]);
-  for (const p of ["off x", "off session ", "anthropic/claude-sonnet-5-5 high session ", "zzz"]) {
+  for (const p of ["off zzz", "off session ", "anthropic/claude-sonnet-5-5 high session ", "zzz"]) {
     assert.equal(f(p), null, `pi-task-router: "${p}" leaves no slot to fill, so null rather than an empty list`);
   }
 });
 
 test("§4.4: accepts replaces the default, so a token no option holds still fills the slot", () => {
-  assert.deepEqual(values(f("zzz ")), EFFORTS.map((e) => `zzz ${e}`));
-  assert.deepEqual(values(force()("anthropic/claude-haiku-5-5 ")), EFFORTS.map((e) => `anthropic/claude-haiku-5-5 ${e}`),
+  assert.deepEqual(values(f("zzz ")), after("zzz"));
+  assert.deepEqual(values(force()("anthropic/claude-haiku-5-5 ")), after("anthropic/claude-haiku-5-5"),
     "pi-task-router: the default accepts a token equal to a resolved option");
   assert.equal(force()("zzz "), null, "pi-task-router: without accepts the default rejects a token no resolved option holds");
 });

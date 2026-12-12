@@ -5,10 +5,11 @@ export type MatchMode = "prefix" | "contains";
 export type CompletionOption = { value: string; label?: string; description?: string };
 /** A node's list, or a provider read per completion (spec §5): a snapshot captured at `session_start`, `[]` before it. */
 export type OptionSource = readonly (string | CompletionOption)[] | (() => readonly (string | CompletionOption)[]);
-/** §3, the kinds evaluated here. `sequence`, `repeat` and `accepts` arrive with the first command grammar. */
+/** §3, the kinds evaluated here. `repeat` arrives with the first command grammar that needs it. */
 export type GrammarNode =
-  | { kind: "literal"; value: string; description?: string; matchMode?: MatchMode }
-  | { kind: "enum"; values: OptionSource; matchMode?: MatchMode }
+  | { kind: "literal"; value: string; description?: string; matchMode?: MatchMode; accepts?: (token: string) => boolean }
+  | { kind: "enum"; values: OptionSource; matchMode?: MatchMode; accepts?: (token: string) => boolean }
+  | { kind: "sequence"; steps: readonly { node: GrammarNode; optional?: boolean }[] }
   | { kind: "oneOf"; branches: readonly GrammarNode[] };
 /** pi's `AutocompleteItem` (pi 1.8.0 does not export it from its package root), declared here so nothing imports it. */
 export type AutocompleteItem = { value: string; label: string; description?: string };
@@ -41,10 +42,33 @@ const matches = (value: string, partial: string, mode: MatchMode | undefined): b
   return mode === "contains" ? option.includes(typed) : option.startsWith(typed);
 };
 
+/** §4.4: does a step's node take this committed token? `accepts` replaces the default (a literal's value, a resolved
+ *  option, case-insensitive); only a `literal` or an `enum` consumes a token, and `oneOf` takes what a branch takes. */
+function accepts(node: GrammarNode, token: string): boolean {
+  const same = (value: string) => value.toLowerCase() === token.toLowerCase();
+  switch (node.kind) {
+    case "literal": return node.accepts ? node.accepts(token) : same(node.value);
+    case "enum": return node.accepts ? node.accepts(token) : options(node.values).some((o) => same(o.value));
+    case "oneOf": return node.branches.some((branch) => accepts(branch, token));
+    case "sequence": return false;
+  }
+}
+
 /** §4.4: the candidates of a node at the cursor. A `literal` or an `enum` fills the one token at hand, so a committed
- *  token leaves them nothing; `oneOf` offers the union of its branches, each at the same cursor. */
+ *  token leaves them nothing; `oneOf` offers the union of its branches, each at the same cursor; a `sequence` walks
+ *  its steps over the committed tokens and backtracks over the optional ones. */
 function candidates(node: GrammarNode, committed: string[], partial: string): CompletionOption[] {
   switch (node.kind) {
+    case "sequence": {
+      const walk = (i: number, remaining: string[]): CompletionOption[] => {
+        const step = node.steps[i];
+        if (step === undefined) return [];
+        const skipped = step.optional === true ? walk(i + 1, remaining) : [];
+        if (remaining.length === 0) return [...candidates(step.node, [], partial), ...skipped];
+        return [...(accepts(step.node, remaining[0]) ? walk(i + 1, remaining.slice(1)) : []), ...skipped];
+      };
+      return walk(0, committed);
+    }
     case "oneOf":
       return node.branches.flatMap((branch) => candidates(branch, committed, partial));
     case "literal":
