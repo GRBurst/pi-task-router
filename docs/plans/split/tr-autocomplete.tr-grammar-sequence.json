@@ -1,0 +1,45 @@
+{
+  "children": [
+    {
+      "check": "cd packages/task-router && node --test --experimental-strip-types test/completions.test.ts test/completions-sequence.test.ts",
+      "estimate": {
+        "kind": "code",
+        "lines": 45
+      },
+      "files": [
+        "packages/task-router/core/completions.ts",
+        "packages/task-router/test/completions-sequence.test.ts"
+      ],
+      "forbidden": [
+        "packages/task-router/core/forceinstall.ts",
+        "packages/task-router/core/shell.ts",
+        "packages/task-router/core/profile.ts",
+        "packages/task-router/core/outcome.ts"
+      ],
+      "goal": "Read docs/plans/split/tr-grammar-sequence.md first (read-only handover: state, the §4.4 walk, the accepts rules, constraints). Implement `sequence` and `accepts` in core/completions.ts only (~45 lines) so test/completions-sequence.test.ts (committed red, 7c30d29) passes; keep test/completions.test.ts green; commit. No wiring, no other file.",
+      "slug": "seq-impl"
+    },
+    {
+      "check": "cd packages/task-router && node --test --experimental-strip-types test/*.test.ts",
+      "estimate": {
+        "kind": "inert",
+        "lines": 0
+      },
+      "files": [
+        "packages/task-router/core/completions.ts",
+        "packages/task-router/test/completions-sequence.test.ts"
+      ],
+      "forbidden": [
+        "packages/task-router/core/forceinstall.ts",
+        "packages/task-router/core/shell.ts",
+        "packages/task-router/core/profile.ts",
+        "packages/task-router/core/outcome.ts"
+      ],
+      "goal": "Change nothing. Run the check, then the whole package suite (node --test --experimental-strip-types test/*.test.ts, ~95 s; baseline 1655 tests, and before seq-impl the only failures were the 7 new ones). Confirm the node's diff touches only core/completions.ts and its test. Report; do not fix.",
+      "slug": "seq-verify"
+    }
+  ],
+  "node": "tr-autocomplete.tr-grammar-sequence",
+  "summary": "Tests committed red (7c30d29); docs/plans/split/tr-grammar-sequence.md (read-only) spells out the §4.4 walk, the accepts rules and the constraints. Full-suite baseline 1655 tests, 7 fail — all 7 new. Children: implement sequence+accepts in core/completions.ts to green (~45 lines), then a no-edit verify pass over the whole suite. `repeat` and the /force, /profile wiring stay in siblings.",
+  "v": 1
+}
