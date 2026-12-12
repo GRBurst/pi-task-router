@@ -58,6 +58,82 @@ programs.piTaskRouter.settings = {
 out) is read by the package's settings test and by the `module-eval` case
 `task-router-models`.
 
+## Task cards
+
+Every child spawn carries a task card in its `task` argument; the router picks
+the model and the effort from the card, and the orchestrator sets neither. A
+card that is missing or malformed is refused, and the refusal repeats the
+schema; the session's prompt shows the same one. The fields:
+
+| Field | Meaning |
+|---|---|
+| `kind` | the profile the card plans on: `scout`, `mechanical`, `implement`, `debug-design`, `review`, `plan`, `lookup`, plus every `profiles.<kind>` you define |
+| `files` | the files the task touches; their size estimates feed the context filter |
+| `check` | a command that proves the work (optional) |
+| `acceptance` | what must hold afterwards |
+| `t0` | six booleans, the cheap-tier claims (below) |
+| `t2` | the top-tier triggers (below); `[]` when none applies |
+| `importance` | `high` or `critical`, optional; raises the importance (default `normal`) |
+| `attemptOf` | the name of a failed child: the re-spawn escalates one level above the model it ran on (optional) |
+| `skills` | extra skill names, inlined into the child's brief (optional) |
+| `cwd` | the directory `files` and `check` resolve against (optional) |
+| `reviewOf` | the task id a spot-check review card reviews (optional) |
+| `package` | the package node a local-first child works on (optional) |
+
+**t0 — the cheap-tier claims.** The orchestrator claims the card is simple
+enough for the lowest tier; a key is true only if it is sure. The router
+verifies the claims and can only lower them: `bounded` when a file's directory
+does not exist, `small` against `t0Limits` (default 10 files, 150000 tokens),
+`verifiable` without a check, `specified` without acceptance criteria,
+`lowRisk` against `riskGlobs` and `riskKeywords`. `linear` stays a claim.
+
+- `bounded`: the task stays in one area and cannot grow mid-task
+- `specified`: goal, files and acceptance are fixed; nothing is left to decide
+- `verifiable`: the `check` command proves the work without judgement
+- `lowRisk`: no credentials, secrets, migrations, deletes or production
+- `small`: within `t0Limits`
+- `linear`: one straight sequence of steps, no back-and-forth
+
+**t2 — the top-tier triggers.** Any trigger sends the card to the top level of
+its ability: `open-design`, `interface-change`, `security`, `concurrency`,
+`migration-destructive`, `repo-wide`, `unknown-root-cause`. Substrings of
+`t2Keywords` in the file names, the check and the acceptance text force the
+same escalation (and lower `lowRisk`).
+
+**Levels.** A level is a number on the card's ability's scale; a member meets
+it when its `abilities.<ability>` is at least the level. Under the defaults
+the write scale runs 0 = `qwen-local` (and `haiku`), 1 = `sonnet`, 2 = `opus`;
+the read scale 0 = `qwen-local`, 1 = `haiku`, 2 = `sonnet`, 3 = `opus`. The
+scales follow the members: they move when `models` changes.
+
+**From card to plan.**
+
+1. The `kind` gives the profile: its ability (`write` or `read`), importance
+   table, tools, skills and placement.
+2. The level: a `t2` trigger gives the top; else a write card starts at 0 when
+   all t0 hold, at 0 as a *draft* when exactly one soft key (`bounded`,
+   `small`) misses, and at 1 on any other miss; a read card ignores t0 and
+   starts at its scale's bottom. `minLevel` raises the level and clears a
+   draft; a pinned `level` (the `plan` profile) ignores all of it.
+3. The importance — the max of the card's, the parent session's, the
+   `pathRules` matches and, cloud-first only, the main's effort (`xhigh` gives
+   `high`, `max` gives `critical`) — picks the cell in the table's row for the
+   level.
+4. The cell gives the worker leg (a level and an effort step) and, where it
+   has one, a review leg. A draft adds a review at the next level up; a
+   read-only profile at `critical` raises the worker's effort step instead of
+   adding a review (`readOnlyReview`).
+5. Each leg runs on the cheapest free member meeting its level — cost first,
+   then the kind's `profiles.<kind>.member` preference, then `order` and name
+   — at the leg's step on that member's effort ladder.
+
+The plan is what routing decided; what runs depends on the members: the pick
+waits for the cheapest up pool up to `queueMaxSec`, then moves to the next
+member. Three things sit on top of the table: a `profiles.<kind>` override
+(tools, skills, report, `level`, `minLevel`, `member`, `localFirst.placement`);
+an explicit `model` on the spawn (accepted only at or above the routed level);
+and `/force` or the settings' `force` (it wins over everything).
+
 ## Preferred members and server pools (from 0.9.0)
 
 One local server can answer for two models, a deep one and a fast one. Two
@@ -1845,3 +1921,37 @@ Checks of the router's behaviour: `task-router` (the package's tests),
 pi-economics: `log-contract` (its `iface-experiments-task-router` read the
 router's `ExperimentsApi`, which outcome log v2 removed; it leaves with
 pi-economics' v2 contract).
+
+## Legend
+
+The vocabulary of this document and the code, then the codes the comments
+carry.
+
+| Term | Meaning |
+|---|---|
+| ability | what a card does: `write` (changes files) or `read` (answers); members rate both |
+| level | a number on an ability's scale; a member meets it at `abilities.<ability>` ≥ it |
+| tier | a member's label (`qwen`, `haiku`, `T1`, `T2`); the log records it, routing works on levels |
+| member | a named entry of `models`: model string, tier, route, abilities, effort ladder, cost, slots, health |
+| pool | the members sharing one `health` URL; they share the server's `slots` |
+| leg | one routed step: a worker leg and, where the cell has one, a review leg |
+| cell | one table entry (level row × importance): the worker leg and the review leg |
+| draft | a write-0 card with one soft t0 miss; it gains a review at the next level up |
+| pin | a profile's `level`: the card ignores t0, t2 and `minLevel` |
+| floor | a profile's `minLevel`: the lowest level the kind plans on |
+| kind | the card's profile name (the built-ins plus your `profiles.<kind>`) |
+| profile | two things: the routing profile (`profile`: `cloud-first` or `local-first`) and a card-kind profile (`profiles.<kind>`) |
+| t0, t2 | the card's cheap-tier claims and top-tier triggers (Task cards, above) |
+| importance | `normal`, `high` or `critical`; the table's second axis |
+| force | `/force` or the settings' `force`: the model for the next spawns, over the table |
+| outcome log | `<agentDir>/task-router/outcomes/YYYY-MM.jsonl`: spawns, moves, verdicts (`docs/outcome-log.md`) |
+
+**Provenance codes.** Comments and documents carry codes of the design records
+written while the router lived in pi-economics and in the author's system
+configuration: `spec §n` (a design record's section), `D…` a decision, `OD…`
+or `OQ…` an open decision or question, `T…`, `M…`, `L…` milestone-plan tasks
+and milestones, `E0`, `E17` experiment arms (Experiments, above), `PRO-`,
+`REV-`, `CON-`, `LOC-` local-first feature ids, and bare ids like `mi8` or
+`qf MP-2` naming items and review batches of those records. They are
+provenance, not required reading; this repository holds no plans except the
+two historical ones under `docs/local-mode/` (root `AGENTS.md`).

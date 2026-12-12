@@ -12,6 +12,7 @@
   expect = import ./expect.nix {inherit lib;};
   caseFiles = [
     ./cases/task-router.nix
+    ./cases/docs.nix
     ./cases/readme.nix
     ./cases/readme-package.nix
     ./cases/task-router-profile.nix
