@@ -42,11 +42,14 @@ Facts, verified against the source: `split` validates `summary` and a child's `g
 storage. `start_branch`'s `goal` and `check` cap at 300 (`branchtool.ts:24-25`). Two frictions
 remain:
 
-1. **The response echo clips without saying so.** A child `goal` well under 400 came back in the
-   split response ending in an ellipsis, indistinguishable from storage truncation — and because
-   the sibling call that failed had committed nothing, there was nothing to compare against at the
-   time. The clipping is in the echo's rendering. Suggestion: mark the clipping in the echo (e.g.
-   `[echo clipped]`), or echo the stored value verbatim.
+1. **The argument echo clips without saying so.** A child `goal` came back ending in an ellipsis,
+   indistinguishable from storage truncation — and because the call that failed had committed
+   nothing, there was nothing to compare against. The clipping is not the router's: its own
+   refusal reads "must be 1 to 400 characters" and its success reply carries no child goals
+   (`splittool.ts:270-271` replies with `{node, commit, file, children, review}`). The clipped echo
+   is pi's argument and schema validation error (`expected at most 400 characters`, followed by the
+   "Received arguments" echo). Suggestion, for pi's validation: mark the clipping in the echo (e.g.
+   `[echo clipped]`), or echo the value verbatim.
 2. **The limits differ between the two tools that compose the same brief.** A child's `goal` is
    1–400 characters at split time and 300 at start time. An operator who composes the brief to
    the 400 limit and later passes it to `start_branch` meets a ceiling nobody mentioned.
@@ -56,14 +59,17 @@ remain:
 
 The successful split (committed `docs/plans/split/local-main-qwen4.json`) returned
 `"review":{"verdict":"invalid","reasons":[]}`. The source shows what that actually is: `splitNode`
-waits for the review before replying (`splittool.ts:73`, `const { review, ...v } = r.value,
+waits for the review before replying (`splittool.ts:73`: `const { pending, ...v } = r.value,
 { review, amended } = await pending();`), the review's `finally` block records the plan-review
 contact (`planreview.ts:117-119`), and that contact clears `pendingPlanReview` (`tree.ts:85`,
 `const { pendingPlanReview: _, ...rest } = n;` — "the plan review's contact is its verdict
 (CON-12): the children may start"); `tree.ts:80` sets the gate only when the split op carries
-`review === true`. So a reply carrying `review` means: the review finished, the gate is cleared,
-the plan stands, and children may start — and `verdict: "invalid"` means the verdict was still
-invalid after the one re-ask (`planreview.ts:27`, `:65`).
+`review === true`. So a reply carrying `review` normally means: the review finished, the gate is
+cleared, the plan stands, and children may start — and `verdict: "invalid"` means the verdict was
+still invalid after the one re-ask (`planreview.ts:27`, `:65`). Two exceptions leave
+`pendingPlanReview` set although the reply carries `review`: the contact op is refused for a node
+whose ladder has stopped (`tree.ts:84`, before the gate is cleared at `:85`), and a contact the
+store refuses on a stale instance is dropped silently (`planreview.ts:122`, the empty `catch`).
 
 The complaint narrows to: none of this is in the reply. An operator holding
 `{"verdict":"invalid","reasons":[]}` cannot tell whether it is a cleared or a pending state, what
