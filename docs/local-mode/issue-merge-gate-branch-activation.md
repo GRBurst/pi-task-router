@@ -194,3 +194,31 @@ still cost, in order:
    merge could have carried that file, and its contract forbade it, so the fix had to be a node
    commit made after the children were in. A node has no merge route of its own while it still has
    unmerged children.
+## 9. A check that can never pass looks exactly like a fix that did not work
+
+Eleven repositories needed one tracked ignore rule each, `.worktrees/`. For the last one the check
+was written as
+
+```sh
+grep -qx '/result*' .gitignore && grep -qx '.worktrees/' .gitignore
+```
+
+`grep -x` is a basic regular expression, so `*` is a quantifier on the preceding `t`: the pattern
+matches the line `/result` and not the line `/result*`, which is what the file contains. The check
+exited 1 in the branch as well as at the base.
+
+The gate cannot tell that apart from a fix that did not land. It reported `refused (check)` and
+spawned a corrective agent, which — doing exactly what a corrective agent is for — edited the file
+to make the broken check pass, splitting the operator's single `/result*` rule into `/result` and
+`/result-*`. The diagnosis was right and the change was wrong: the code was never broken, the test
+was. Nothing in the refusal said which of the two it was.
+
+Three things follow:
+
+1. **Write pattern checks with `-F`.** `grep -qxF '/result*' .gitignore` is the version that means
+   what it says. The same trap catches `?`, `[`, `+` and `\`.
+2. **Run the check in the branch before registering it.** One `sh -c` in the worktree would have
+   shown the exit 1 immediately, and a check that is green at the base is worthless anyway (§2.3).
+3. **A corrective agent needs the check's own verdict, not just its exit code.** When a check fails
+   in both the base and the branch, that is evidence about the check. Telling the agent so would
+   have kept it out of the file.
