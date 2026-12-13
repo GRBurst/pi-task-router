@@ -1,10 +1,13 @@
-# Issue: entering a split tree — circular budget-gate advice, unverifiable goal truncation, an opaque review verdict
+# Issue: entering a split tree — circular budget-gate advice, mismatched text limits, an opaque review verdict
 
 Status: open. Met 2026-12-13 opening the split for the local-main qwen4 change (request node
 `local-main-qwen4`, four children). Quotes are from the tool responses and from
 `packages/task-router/core/local/`. Companions: `issue-merge-gate-branch-activation.md` (landing
 the tree) and `issue-worktree-root-default.md` (the sibling worktree default — still observed:
-this node's worktree landed in `../pi-task-router.worktrees/` again).
+this node's worktree landed in `../pi-task-router.worktrees/` again). The first version of this
+doc carried two wrong claims (goal clipped in storage; child starts gated pending review); the
+merge-gate review traced the source and corrected both — fixed in place, per the companion doc's
+convention.
 
 ## 1. The package-budget gate and `split` give circular advice
 
@@ -19,55 +22,65 @@ But `split` without an active node refuses with:
 
 > no active node: start the request node with start_branch, or give node
 
-Neither message mentions the way through: start the request node with an estimate inside the
-budget (e.g. `{lines: 0, kind: "inert"}`), then split, then start the children. The first refusal's
-advice ("call split") is impossible until the second refusal's advice ("start_branch") has been
-carried out in a form the first refusal never sanctioned — the operator has to guess that the
-request node itself is not what the budget governs. The worked path (inert request node → split →
-children) is nowhere in the error texts.
+Neither message mentions the way through: start the request node with an in-budget estimate, then
+split, then start the children. The SIZE-4 comment in `branchtool.ts` exempts estimates of kind
+`plan` and `inert` from the budget. Of the two, `plan` is the right one for a request node that
+will be split: `startNode` classifies `estimate.kind === "plan"` as node kind `plan`, and the node
+kind is an input to `strategy.points` (the plan-review due). `{lines: 0, kind: "inert"}` also
+passes the gate — this session used it — but classifies the node as kind `leaf` with tier `inert`,
+a misclassification for a node that is about to become a tree.
 
-Suggestion: the budget refusal should name the escape ("start the request node with an in-budget
-estimate, e.g. kind inert, then call split"), or `split` should accept a not-yet-started node when
-given the repo/node context.
+Suggestion: the budget refusal should name the escape ("start the request node with a plan
+estimate, then call split"), or `split` should accept a not-yet-started node when given the repo
+and node context.
 
-## 2. `split` field limits are validated inconsistently; a long `goal` comes back unverifiable
+## 2. Text limits differ between tools; echo clipping is indistinguishable from storage truncation
 
-A `split` call whose `summary` exceeds 400 characters fails validation (`expected at most 400
-characters`) and nothing is committed. A child `goal` of similar over-length produced no error:
-the validation echo came back with goals ending mid-token (one with a trailing ellipsis, at around
-300 characters), and from the response alone it is indistinguishable whether the stored goal was
-truncated or only the echo was clipped — the failed call committed nothing to check against. A
-truncated goal silently loses the file scope and command text a child is supposed to honour, on a
-field that is the child's whole brief.
+Facts, verified against the source: `split` validates `summary` and a child's `goal` at the same
+400-character limit (`splittool.ts:33,39`; `split.ts:13` `MAX_TEXT = 400`, applied at `:40` and
+`:57`), and `normalizeSplit` copies `goal` unchanged (`split.ts:89`) — nothing is clipped in
+storage. `start_branch`'s `goal` and `check` cap at 300 (`branchtool.ts:24-25`). Two frictions
+remain:
 
-Suggestion: validate `goal` like `summary` (hard error above its limit), or document the limit in
-the tool schema so callers compose within it; never clip a contract field without saying so.
+1. **The response echo clips without saying so.** A child `goal` well under 400 came back in the
+   split response ending in an ellipsis, indistinguishable from storage truncation — and because
+   the sibling call that failed had committed nothing, there was nothing to compare against at the
+   time. The clipping is in the echo's rendering. Suggestion: mark the clipping in the echo (e.g.
+   `[echo clipped]`), or echo the stored value verbatim.
+2. **The limits differ between the two tools that compose the same brief.** A child's `goal` is
+   1–400 characters at split time and 300 at start time. An operator who composes the brief to
+   the 400 limit and later passes it to `start_branch` meets a ceiling nobody mentioned.
+   Suggestion: align the limits, or document both.
 
-## 3. The successful `split` response carries an unexplained review verdict
+## 3. The split response's review verdict says nothing about what it means
 
-The split that committed (`docs/plans/split/local-main-qwen4.json`) returned
-`"review":{"verdict":"invalid","reasons":[]}`. Nothing in the response says what that verdict
-refers to, whether child starts are gated, or what would clear it. The source shows the machinery:
-`tree.ts:80` sets `pendingPlanReview` only when the split op carries `review: true`; `tree.ts:148`
-then refuses child starts with "the plan review of <node> is pending: start its children after the
-verdict"; `tree.ts:85` clears it on a contact of kind `plan-review`, issued through the overseer
-(`planreview.ts:107`, verdict `submit_plan_review`, `planreview.ts:65`; an invalid verdict is
-re-asked once, `planreview.ts:27`). An operator reading only the response cannot tell whether the
-gate is set, which of these paths applies, or that a refusal would only surface at the first child
-start.
+The successful split (committed `docs/plans/split/local-main-qwen4.json`) returned
+`"review":{"verdict":"invalid","reasons":[]}`. The source shows what that actually is: `splitNode`
+waits for the review before replying (`splittool.ts:73`, `const { review, ...v } = r.value,
+{ review, amended } = await pending();`), the review's `finally` block records the plan-review
+contact (`planreview.ts:117-119`), and that contact clears `pendingPlanReview` (`tree.ts:85`,
+`const { pendingPlanReview: _, ...rest } = n;` — "the plan review's contact is its verdict
+(CON-12): the children may start"); `tree.ts:80` sets the gate only when the split op carries
+`review === true`. So a reply carrying `review` means: the review finished, the gate is cleared,
+the plan stands, and children may start — and `verdict: "invalid"` means the verdict was still
+invalid after the one re-ask (`planreview.ts:27`, `:65`).
 
-Suggestion: the split response should carry the gate state and the clearing path (e.g.
-`planReview: "pending" | "not required"` and, when pending, how a verdict reaches the node).
+The complaint narrows to: none of this is in the reply. An operator holding
+`{"verdict":"invalid","reasons":[]}` cannot tell whether it is a cleared or a pending state, what
+`invalid` means, or whether child starts are gated — and the answers are the opposite of what the
+words suggest, findable only in the source. Suggestion: the reply should carry the gate state and
+the verdict's meaning (e.g. `planReview: {state: "cleared", verdict: "invalid after re-ask",
+childrenMayStart: true}`).
 
 ## 4. What worked, for the record
 
-- `start_branch` with `{lines: 0, kind: "inert"}` created the request node (branch
-  `lm/local-main-qwen4`, worktree in the sibling `pi-task-router.worktrees/`), and `split` then
-  committed the plan and listed the four children.
-- A bash command that would have committed the same doc straight onto `main` was refused whole,
+- The route `start_branch` (request node) → `split` → children worked end to end. The escape used
+  was `{lines: 0, kind: "inert"}`; per §1 a `plan` estimate is the right one for a node that will
+  be split — inert classified this request node as kind `leaf` with tier `inert`.
+- A bash command that would have committed a docs file straight onto `main` was refused whole,
   pre-execution, with "merging into main goes through request_merge" — correct as a gate, but the
   refusal names neither the branch nor the way out (a docs branch plus the gate), so the operator
   learns it one failed command at a time.
-- The tool's own guidance (`start_branch({parent, child})` for split children) matches
-  §2.2's corrected form of the companion issue: `start_branch({parent: <node>, slug: <child>,
-  repo, goal, check})` starts or re-activates a child.
+- The tool's own guidance (`start_branch({parent, child})` for split children) matches the
+  companion issue §2.2's corrected form: `start_branch({parent: <node>, slug: <child>, repo, goal,
+  check})` starts or re-activates a child.
