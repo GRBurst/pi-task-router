@@ -8,6 +8,8 @@ import type { CompletionOption } from "../core/completions.ts";
 const MODELS = ["anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"];
 /** §7.8: a provider handing back whatever it likes; only the entries of §4.2 survive. */
 const source = (xs: unknown) => (() => xs) as () => readonly (string | CompletionOption)[];
+/** A completer answers null rather than an empty list (§2.3.4), so reading its values needs an unwrap. */
+const values = (items: readonly { value: string }[] | null): string[] => (items ?? []).map((i) => i.value);
 const MESSY: unknown[] = [7, null, { value: "  " }, { label: "no value" }, "alpha", { value: "beta", label: "Beta" }, "gamma"];
 const one = createArgumentCompleter({
   kind: "oneOf", branches: [{ kind: "literal", value: "cancel", description: "Cancel the wait" }, { kind: "enum", values: ["alpha"] }],
@@ -21,10 +23,10 @@ test("§7.1: an empty and a whitespace-only prefix offer every option of the nod
 
 test("§7.2: the partial matches case-insensitively, by prefix unless the node says contains", () => {
   const prefix = createArgumentCompleter({ kind: "enum", values: MODELS });
-  assert.deepEqual(prefix("ANTHROPI").map((i) => i.value), MODELS);
+  assert.deepEqual(values(prefix("ANTHROPI")), MODELS);
   assert.equal(prefix("sonnet"), null, "pi-task-router: prefix mode does not match a model name from its middle");
   const contains = createArgumentCompleter({ kind: "enum", values: MODELS, matchMode: "contains" });
-  assert.deepEqual(contains("Sonnet").map((i) => i.value), [MODELS[0]]);
+  assert.deepEqual(values(contains("Sonnet")), [MODELS[0]]);
   const literal = createArgumentCompleter({ kind: "literal", value: "cancel", matchMode: "contains" });
   assert.deepEqual(literal("ANC"), [{ value: "cancel", label: "cancel" }]);
   assert.equal(literal("off"), null);
@@ -32,8 +34,8 @@ test("§7.2: the partial matches case-insensitively, by prefix unless the node s
 
 test("§7.2: the provider's order is kept, never alphabetical", () => {
   const c = createArgumentCompleter({ kind: "enum", values: ["amber", "zeta", "alpha"] });
-  assert.deepEqual(c("").map((i) => i.value), ["amber", "zeta", "alpha"]);
-  assert.deepEqual(c("a").map((i) => i.value), ["amber", "alpha"]);
+  assert.deepEqual(values(c("")), ["amber", "zeta", "alpha"]);
+  assert.deepEqual(values(c("a")), ["amber", "alpha"]);
 });
 
 test("§7.3: nothing matching gives null, never an empty list, and a filled slot gives nothing", () => {
