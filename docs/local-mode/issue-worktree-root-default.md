@@ -49,3 +49,31 @@ one.
    (`core/local/git.ts:141-150`) — but a moved-by-hand worktree is broken for everything else.
 4. **Note the interaction with `removeAfterMerge: true`.** Merged children are deleted, so only
    unmerged worktrees need moving; moving a tree whose branch is mid-merge is the risky case.
+## 4. What the operator chose, and the precondition it creates
+
+`worktrees.root` is now set to `.worktrees`, so worktrees land in `<repo>/.worktrees/<branch>` and
+costs 1-4 above stop applying. That choice creates a precondition the sibling layout never had:
+
+> **Every repository the router branches in must carry `.worktrees/` in its *tracked* `.gitignore`.**
+
+A nested worktree directory is untracked, so it makes `git status --porcelain` non-empty in the main
+checkout, and the gate refuses any merge while that checkout is dirty (`dirty()` at
+`core/local/git.ts:236-238`; refusals at `merge.ts:429`, `merge.ts:566`, `planflow.ts:120`,
+`planflow.ts:387`). The failure surfaces as a merge refusal with no hint that a directory the
+repository never mentions is the cause.
+
+Two things worth recording about meeting it:
+
+1. **A global ignore file is not a substitute.** `core.excludesFile` is a per-machine setting; an
+   operator who already keeps hand-written rules in `~/.config/git/ignore` cannot have that file
+   managed for them, and a rule in `.git/info/exclude` is invisible to a clone, to CI and to anyone
+   else who checks the repository out. The rule belongs in the tracked `.gitignore`.
+2. **`git check-ignore` is the wrong probe where an exclude rule already exists.** Where
+   `.git/info/exclude` covers `.worktrees`, a `git check-ignore -q .worktrees/probe` check passes at
+   the base as well as at the tip, so it cannot show red and the change looks vacuous. Grep the
+   tracked file instead: `grep -qx '.worktrees/' .gitignore`.
+
+Coverage at the time of writing: `.worktrees/` tracked in agent-skills, ai-sandbox, ai-usage,
+nix-terminal, pi-economics, pi-private, pi-quota-wait, pi-setup, pi-task-router and
+pi-terminal-status; outstanding in oci-nix, whose main checkout carries an unrelated uncommitted
+edit and therefore cannot take a merge until it is committed or stashed.
