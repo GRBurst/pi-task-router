@@ -76,3 +76,24 @@ test("§4.4: a literal's accepts takes next:3, which the default equality would 
   assert.deepEqual(values(tail(true)("next:3 ")), EFFORTS.map((e) => `next:3 ${e}`));
   assert.equal(tail(false)("next:3 "), null, "pi-task-router: a step that rejects the committed token blocks the slots behind it");
 });
+
+// The review F3 gap: §6 puts every optional step last, so two paths of the §4.4 walk are invisible there — skipping an
+// optional step over a committed token, and a oneOf step's own acceptance. Both need a slot behind them to show.
+test("§4.4: an optional step is skipped over a committed token, and a oneOf step accepts what a branch accepts", () => {
+  const skip = createArgumentCompleter({ kind: "sequence", steps: [
+    { node: { kind: "literal", value: "x" }, optional: true },
+    { node: { kind: "enum", values: EFFORTS } },
+    { node: { kind: "enum", values: MODELS } },
+  ] });
+  assert.deepEqual(values(skip("high ")), MODELS.map((m) => `high ${m}`),
+    "pi-task-router: no effort is x, so the optional step is skipped and the effort slot takes the committed token");
+
+  const tail = createArgumentCompleter({ kind: "sequence", steps: [
+    { node: { kind: "enum", values: EFFORTS } },
+    { node: { kind: "oneOf", branches: [{ kind: "literal", value: "next", accepts: (t: string) => /^next(:\d+)?$/i.test(t) }, { kind: "literal", value: "session" }] } },
+    { node: { kind: "enum", values: MODELS } },
+  ] });
+  assert.deepEqual(values(tail("high next:3 ")), MODELS.map((m) => `high next:3 ${m}`),
+    "pi-task-router: the oneOf step takes next:3 through its branch's accepts, leaving the slot behind it");
+  assert.equal(tail("high zzz "), null, "pi-task-router: a token no branch accepts blocks the slot behind it");
+});
