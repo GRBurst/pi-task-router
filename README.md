@@ -123,6 +123,12 @@ pi install git:github.com/GRBurst/pi-task-router@v0.10.0
 Its settings are `~/.pi/agent/task-router/settings.json` (keys and defaults:
 `packages/task-router/core/settings.ts`); without the file the defaults hold.
 
+Card kinds name skills this package does not ship (`code-reviewer`,
+`tdd-implementation-planner`, `systematic-debugging`, `spec-creator`): the
+router inlines the skill into the child's brief and refuses the spawn with
+`unknown skill "<name>"` until pi finds it. A card's own `skills` field is
+resolved the same way.
+
 ### Prerequisites
 
 | Package | Used by | Without it |

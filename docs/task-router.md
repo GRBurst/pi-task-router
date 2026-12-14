@@ -67,7 +67,7 @@ schema; the session's prompt shows the same one. The fields:
 
 | Field | Meaning |
 |---|---|
-| `kind` | the profile the card plans on: `scout`, `mechanical`, `implement`, `debug-design`, `review`, `plan`, `lookup`, plus every `profiles.<kind>` you define |
+| `kind` | the profile the card plans on: `scout`, `mechanical`, `implement`, `debug-design`, `review`, `plan`, `spec`, `lookup`, plus every `profiles.<kind>` you define |
 | `files` | the files the task touches; their size estimates feed the context filter |
 | `check` | a command that proves the work (optional) |
 | `acceptance` | what must hold afterwards |
@@ -79,6 +79,11 @@ schema; the session's prompt shows the same one. The fields:
 | `cwd` | the directory `files` and `check` resolve against (optional) |
 | `reviewOf` | the task id a spot-check review card reviews (optional) |
 | `package` | the package node a local-first child works on (optional) |
+
+Two kinds write a document and are pinned to the top of the write scale: `plan`
+writes a TDD implementation plan with the `tdd-implementation-planner` skill,
+`spec` a design record with `spec-creator`. Both write only the files the card
+names, and both run in the cloud in a local-first session.
 
 **t0 — the cheap-tier claims.** The orchestrator claims the card is simple
 enough for the lowest tier; a key is true only if it is sure. The router
@@ -114,7 +119,7 @@ scales follow the members: they move when `models` changes.
    all t0 hold, at 0 as a *draft* when exactly one soft key (`bounded`,
    `small`) misses, and at 1 on any other miss; a read card ignores t0 and
    starts at its scale's bottom. `minLevel` raises the level and clears a
-   draft; a pinned `level` (the `plan` profile) ignores all of it.
+   draft; a pinned `level` (the `plan` and `spec` profiles) ignores all of it.
 3. The importance — the max of the card's, the parent session's, the
    `pathRules` matches and, cloud-first only, the main's effort (`xhigh` gives
    `high`, `max` gives `critical`) — picks the cell in the table's row for the
@@ -285,7 +290,7 @@ local-first; card-kind profiles go under profiles.<kind>`) and dropped. A
 card kind's place in a local-first session is
 `profiles.<kind>.localFirst = {placement: "local" | "cloud"}`: the built-in
 `scout`, `lookup`, `mechanical`, `implement` and `debug-design` are `local`,
-`review` and `plan` `cloud`; another value is reported
+`review`, `plan` and `spec` `cloud`; another value is reported
 (`profiles.<kind>.localFirst: must be {placement: "local" | "cloud"};
 dropped`). Cloud-first ignores it.
 

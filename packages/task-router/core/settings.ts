@@ -24,6 +24,8 @@ export const BUILTIN_PROFILES: Record<string, Profile> = {
   "debug-design": { minLevel: 1, tools: "all", skills: ["systematic-debugging"], report: "default", localFirst: LOCAL },
   review: { ability: "read", table: "review", minLevel: 2, tools: "read-only", skills: ["code-reviewer"], report: "review", localFirst: CLOUD },
   plan: { level: "top", tools: "read-only+files", skills: ["tdd-implementation-planner"], report: "plan", localFirst: CLOUD },
+  // A design record, not an implementation plan: `plan`'s shape, its own skill and report (docs/task-router.md, "Task cards").
+  spec: { level: "top", tools: "read-only+files", skills: ["spec-creator"], report: "spec", localFirst: CLOUD },
   // D13 (OD15, T5.8): the narrow scout; read 2 like `scout` until the scout gate (D16): H6.4 decides, T6.1 alone lowers minLevel.
   lookup: { ability: "read", minLevel: 2, tools: "read-only", skills: [], report: "answer", localFirst: LOCAL },
 };

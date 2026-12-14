@@ -7,6 +7,7 @@ const REPORT = {
   default: undefined,
   answer: "Report: the answer first, then the supporting file paths with line numbers.",
   plan: "Report: the plan file path, the open questions, and a summary of ≤ 300 words.",
+  spec: "Report: the spec file path, the open questions, and a summary of ≤ 300 words.",
   review: "Report: findings by severity, each with file path and line, then a verdict: accept or reject.",
 };
 

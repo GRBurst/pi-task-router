@@ -3,7 +3,7 @@ import type { RoutingProfile } from "./strategy/types.ts";
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export type Result<T> = { ok: true; value: T } | { ok: false; errors: string[] };
 
-export type Kind = string; // a profile name; built-ins: scout mechanical implement debug-design review plan lookup
+export type Kind = string; // a profile name; built-ins: scout mechanical implement debug-design review plan spec lookup
 export type Importance = "normal" | "high" | "critical";
 
 /** A profile's requirement (spec §4.3): `ability` (default write), `table` (default the ability's), a pin `level` or a floor `minLevel`. */
@@ -14,7 +14,7 @@ export type Profile = {
   minLevel?: number;
   tools: "all" | "read-only" | "read-only+files";
   skills: string[];
-  report: "default" | "answer" | "plan" | "review";
+  report: "default" | "answer" | "plan" | "spec" | "review";
   /** Where a card of this kind runs in a local-first session (PRO-10, S34b); read only there (LF4.T12). */
   localFirst?: { placement: "local" | "cloud" };
   /** qf MP-1: the member this kind prefers in cloud-first: first among the candidates of its cost, never ahead of a cheaper one;
