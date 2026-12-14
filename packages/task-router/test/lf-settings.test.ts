@@ -224,15 +224,16 @@ test("PRO-10", () => {
     assert.deepEqual(r.problems, ['profiles.scout.localFirst: must be {placement: "local" | "cloud"}; dropped'], JSON.stringify(bad));
     assert.deepEqual(r.settings.profiles.scout, { report: "default" }, JSON.stringify(bad));
   }
-  // the built-ins (S34b): executors local, review and plan cloud (the reviewer table and E16 decide those)
-  const want: Record<string, string> = { scout: "local", lookup: "local", mechanical: "local", implement: "local", "debug-design": "local", review: "cloud", plan: "cloud" };
+  // the built-ins (S34b): executors local, review, plan and spec cloud (the reviewer table and E16 decide those)
+  const want: Record<string, string> = { scout: "local", lookup: "local", mechanical: "local", implement: "local", "debug-design": "local", review: "cloud", plan: "cloud", spec: "cloud" };
   assert.deepEqual(Object.fromEntries(Object.entries(BUILTIN_PROFILES).map(([k, p]) => [k, p.localFirst])),
     Object.fromEntries(Object.entries(want).map(([k, v]) => [k, { placement: v }])));
   // property: profileFor minus localFirst = before the task (test/fixtures/profile-for-before.json, recorded at its RED from the
-  // code before it: every built-in kind and a custom one, seeded random overrides without localFirst, through parseSettings)
+  // code before it: every built-in kind and a custom one, seeded random overrides without localFirst, through parseSettings;
+  // `spec` postdates that: its 21 rows reuse `plan`'s overrides and record the code that introduced it)
   const before: { kind: string; over: Record<string, unknown> | null; profile: Record<string, unknown> }[] =
     JSON.parse(readFileSync(new URL("./fixtures/profile-for-before.json", import.meta.url), "utf8"));
-  assert.equal(before.length, 168);
+  assert.equal(before.length, 189);
   for (const b of before) {
     const r = profileFor(b.kind, parseSettings(b.over === null ? {} : { profiles: { [b.kind]: b.over } }, PREVIEW).settings);
     assert.ok(r.ok, b.kind);

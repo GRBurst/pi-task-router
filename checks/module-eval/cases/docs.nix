@@ -18,7 +18,7 @@
     "repo-wide"
     "unknown-root-cause"
   ];
-  kinds = ["scout" "mechanical" "implement" "debug-design" "review" "plan" "lookup"];
+  kinds = ["scout" "mechanical" "implement" "debug-design" "review" "plan" "spec" "lookup"];
   problems = text: let
     ls = lib.splitString "\n" text;
     bullet = k: lib.any (l: lib.hasPrefix "- `${k}`" l) ls;

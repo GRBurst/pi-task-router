@@ -81,6 +81,7 @@ test("profileFor: built-ins", () => {
   assert.deepEqual(p("debug-design"), { minLevel: 1, tools: "all", skills: ["systematic-debugging"], report: "default", localFirst: LOCAL });
   assert.deepEqual(p("review"), { ability: "read", table: "review", minLevel: 2, tools: "read-only", skills: ["code-reviewer"], report: "review", localFirst: CLOUD });
   assert.deepEqual(p("plan"), { level: "top", tools: "read-only+files", skills: ["tdd-implementation-planner"], report: "plan", localFirst: CLOUD });
+  assert.deepEqual(p("spec"), { level: "top", tools: "read-only+files", skills: ["spec-creator"], report: "spec", localFirst: CLOUD });
   // T5.8 (D13, OD15): the narrow scout; routes like `scout` until the scout gate (M6) sets its level
   assert.deepEqual(p("lookup"), { ability: "read", minLevel: 2, tools: "read-only", skills: [], report: "answer", localFirst: LOCAL });
 });
@@ -103,7 +104,7 @@ test("profileFor: unknown kind → error listing the known kinds", () => {
   const r = profileFor("nope", defaults());
   assert.equal(r.ok, false);
   const msg = r.ok ? "" : r.errors.join("\n");
-  for (const k of ["nope", "scout", "mechanical", "implement", "debug-design", "review", "plan", "lookup"]) assert.ok(msg.includes(k), k);
+  for (const k of ["nope", "scout", "mechanical", "implement", "debug-design", "review", "plan", "spec", "lookup"]) assert.ok(msg.includes(k), k);
 });
 
 const port: SkillPort = {

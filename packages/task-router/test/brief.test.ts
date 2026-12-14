@@ -34,7 +34,7 @@ test("incomplete card: the backbrief is not waived", () => {
 });
 
 test("report limit is in every brief", () => {
-  for (const k of ["scout", "implement", "review", "plan", "debug-design"]) {
+  for (const k of ["scout", "implement", "review", "plan", "spec", "debug-design"]) {
     for (const complete of [true, false]) assert.ok(briefAppend(card({ kind: k }), plan("T1", "normal", k), complete, prof(k)).includes(LIMIT), k);
   }
 });
@@ -57,6 +57,12 @@ test("plan template: read-only except card.files, report pinned", () => {
   const b = briefAppend(card({ kind: "plan" }), plan("T2", "normal", "plan"), true, prof("plan"));
   assert.ok(b.includes("Read-only task except these files, which you may write: a.ts, b.md."));
   assert.ok(b.includes("Report: the plan file path, the open questions, and a summary of ≤ 300 words."));
+});
+
+test("spec template: read-only except card.files, the spec report pinned", () => {
+  const b = briefAppend(card({ kind: "spec" }), plan("T2", "normal", "spec"), true, prof("spec"));
+  assert.ok(b.includes("Read-only task except these files, which you may write: a.ts, b.md."));
+  assert.ok(b.includes("Report: the spec file path, the open questions, and a summary of ≤ 300 words."));
 });
 
 test("review template: findings with file and line", () => {
