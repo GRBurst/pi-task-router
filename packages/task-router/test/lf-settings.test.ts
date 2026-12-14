@@ -229,8 +229,10 @@ test("PRO-10", () => {
   assert.deepEqual(Object.fromEntries(Object.entries(BUILTIN_PROFILES).map(([k, p]) => [k, p.localFirst])),
     Object.fromEntries(Object.entries(want).map(([k, v]) => [k, { placement: v }])));
   // property: profileFor minus localFirst = before the task (test/fixtures/profile-for-before.json, recorded at its RED from the
-  // code before it: every built-in kind and a custom one, seeded random overrides without localFirst, through parseSettings;
-  // `spec` postdates that: its 21 rows reuse `plan`'s overrides and record the code that introduced it)
+  // code before it: every built-in kind and a custom one, seeded random overrides without localFirst, through parseSettings).
+  // `spec` postdates that fixture, so its 21 rows are not an oracle for it: they reuse `plan`'s overrides and were recorded from
+  // the code that introduced `spec`, so they cannot fail for what `spec` itself left out. They still guard the property for that
+  // kind against later changes (review F3).
   const before: { kind: string; over: Record<string, unknown> | null; profile: Record<string, unknown> }[] =
     JSON.parse(readFileSync(new URL("./fixtures/profile-for-before.json", import.meta.url), "utf8"));
   assert.equal(before.length, 189);

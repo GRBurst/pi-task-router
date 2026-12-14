@@ -6,11 +6,12 @@ import type { RouterSettings } from "./types.ts";
 
 export const CARD_FIELDS = ["kind", "files", "check", "acceptance", "t0", "t2", "importance", "attemptOf", "skills", "cwd", "reviewOf"];
 
-/** Compact card schema: kinds (built-in and settings profiles; `lookup` glossed, spec §4.3, D13), fields, t0 keys, t2 values.
+/** Compact card schema: kinds (built-in and settings profiles; `lookup` glossed, spec §4.3, D13, and `spec` glossed too — review F5:
+ *  it sits next to `plan` and an orchestrator has to tell a design record from an implementation plan), fields, t0 keys, t2 values.
  *  qf LT-1: each field states its type (the local-first trial: a card without types was rejected, "acceptance: expected string[]"). */
 export function cardSchema(s: RouterSettings): string {
   const kinds = [...new Set([...Object.keys(BUILTIN_PROFILES), ...Object.keys(s.profiles)])].join(", ");
-  return `- kind: ${kinds}; lookup: the narrow scout, a question with a short, checkable answer
+  return `- kind: ${kinds}; lookup: the narrow scout, a question with a short, checkable answer; spec: a design record, what to build and why, not an implementation plan
 - files: string[], the files the task touches; check: string, a command that proves it; acceptance: string[], what must hold afterwards
 - t0: an object of booleans, keys ${T0_KEYS.join(", ")}; each true only if you are sure; code verifies and can only lower them
 - t2: string[], triggers that force the top level: ${T2_VALUES.join(", ")}; [] if none

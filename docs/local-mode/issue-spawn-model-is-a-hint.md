@@ -53,7 +53,10 @@ reviewers: { haiku: "haiku", sonnet: "sonnet", opus: "opus", local: "qwen-local"
    accepted with `model: "llama/qwen4-fast"`, `thinkingLevel: "xhigh"`, and the
    child came up on `llama/qwen4-deep@xhigh` — the member `qwen-local`, not
    `qwen-fast`, and not the model the card named. The thinking level stuck; the
-   model did not.
+   model did not. The prompt promises the opposite of what happened here
+   (`core/prompt.ts:47`, to the orchestrator: "an explicit model waits for its
+   own slot and is never replaced by another"); §5 asks which of the two is
+   meant.
 5. **The member spelling and the profile pin do not help either.** A `mechanical`
    card with `model: "qwen-fast"` (the member name) also came up on
    `llama/qwen4-deep@xhigh`, and so did one with no `model` at all — even though
@@ -111,12 +114,16 @@ reviewer key — so settings are the only lever.
 
 ## 4. What is not established
 
-- **Which code places the child.** The harness tools (`start_branch`,
-  `request_merge`, `spawn_subagent`, `set_subagent_model`) are not literals in
-  this repository's source, in the pi package, or in the installed pi-web; the
-  gate's placement may be the harness's own, reading the same settings file or
-  its own copy. `core/local/overseer.ts` is the documented policy, not a proven
-  import.
+- **Which path placed the child.** The tools and the policy are this
+  repository's: `start_branch` (`core/local/branchtool.ts:151`),
+  `request_merge` (`core/local/merge.ts:976`), and the spawn policy that places
+  a child and records the member and model it chose (`core/policy.ts:222`) and
+  rejects an explicit model that has no candidate (`:232`); the explicit model's
+  floor is `core/explicit.ts:19`. `spawn_subagent` and `set_subagent_model` are
+  the actor's, and the router's slot accounting knows about a child the latter
+  moved (`core/policy.ts:138`). What is not established is which path chose the
+  member in observations 4 and 5: the card named a model, the spawn was
+  accepted, and the child ran elsewhere.
 - **Why `qwen-fast` is never chosen.** Observation 5 kept the requested
   provider (`llama`) and the requested thinking level, so this is member
   selection, not a discard. The obvious candidate is ability: `qwen-fast` is
@@ -124,7 +131,8 @@ reviewer key — so settings are the only lever.
   carries `tools: "all"` (`core/settings.ts:22`), so the member may fail the
   card's ability and lose the candidate list (`contextFit`, D6). `qwen-local`
   declares no abilities at all and inherits the default member's. Nothing here
-  proves it; the placement code is not in this repository.
+  proves it; the candidate list is built in `core/policy.ts`, and no record says
+  which rule dropped `qwen-fast`.
 
 ## 4a. Where `qwen4-deep` comes from, and the lever
 
@@ -167,14 +175,16 @@ in the system configuration too.
 
 ## 5. What would settle it
 
-1. The same spawn with `model` naming a member (`qwen-fast`) instead of a
-   provider model (`llama/qwen4-fast`): if the router resolves members, that is
-   the spelling it wants.
+1. What `core/prompt.ts:47` promises — "an explicit model waits for its own
+   slot and is never replaced by another" — against observation 4, where an
+   explicit model was replaced by another. Either the sentence is about the slot
+   reservation only, or the placement drops the card's model; the code that
+   decides is `core/policy.ts`'s.
 2. The operator's `localFirst.reviewers` pointing at a local member
    (`local: "qwen-fast"`, and the class keys they want local), which is the
-   documented lever and needs no harness behaviour.
+   documented lever and needs no change in behaviour.
 
-Until 1 is answered, the working recipe for an operator who wants a specific
+Until 1 is settled, the working recipe for an operator who wants a specific
 model on a specific child is: spawn without a model, then `set_subagent_model`
 immediately, and read the child's session file to confirm — the retune lands on
 the child's next request, not the one in flight. For the merge gate's reviewer,
