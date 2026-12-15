@@ -268,6 +268,10 @@ test("a contract entry that names a directory holds its subtree at validation (d
   const one = dirs({ files: ["src/*/x/"] });
   assert.deepEqual(within(["src/a/x/b.ts"], one), []);
   assert.equal(within(["src/a/b.ts"], one).length, 1);
+  // a child's own directory entry is probed as the subtree it denotes, not as the literal directory: it reaches deeper than
+  // `src/form/*`, so it is outside (the gate would refuse the files below it anyway; validation must not accept it)
+  assert.equal(within(["src/form/"], dirs({ files: ["src/form/*"] })).length, 1);
+  assert.deepEqual(within(["src/form/a.ts"], dirs({ files: ["src/form/*"] })), []);
 });
 
 test("a forbidden directory entry forbids its subtree (design-split-dir-globs 5)", () => {

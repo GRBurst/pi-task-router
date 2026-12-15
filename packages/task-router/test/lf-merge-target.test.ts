@@ -259,6 +259,9 @@ test("TREE-14 a contract entry that names a directory holds its subtree (design-
   // a bare name is a literal path, not a guess: a file below it stays outside the contract
   const no = await kid("bare", ["src/bare/a.ts"]);
   assert.deepEqual([no.status, no.reason, no.detail.endsWith(": src/bare/a.ts")], ["refused", "scope", true], no.detail);
+  // after the merges, not only before them: the read normalizes a copy, the tree keeps the record as it was written
+  assert.deepEqual(x.tree.tree().nodes.auth!.split!.children.map((c) => c.files), [["src/dir/"], ["src/keep/**"], ["src/bare"]],
+    "the tree keeps the record verbatim after contractOf read it");
 });
 
 // LF6.T12 (REV-8, D59): local-first refuses a dirty target checkout (main's, a parent node's worktree) before any contact; the

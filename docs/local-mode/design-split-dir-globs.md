@@ -36,8 +36,9 @@ strings, so the same record passes at split time and detonates at merge time
 
 ## Constraints
 
-- `globMatch` compiles `**/`→`(?:.*/)?`, `**`→`.*`, `*/`→`(?:.*/)?`, `*`→`[^/]*`; `dir/**` therefore
-  compiles to `^dir/.*$`, which is the subtree.
+- `globMatch` compiles `**/`→`(?:.*/)?`, `**`→`.*`, `*`→`[^/]*`, `?`→`[^/]`; `dir/**` therefore
+  compiles to `^dir/.*$`, which is the subtree. (An earlier revision of this line listed a `*/`→`(?:.*/)?`
+  rule that `core/glob.ts` does not have.)
 - The tree is a pure fold of tree ops (`core/local/tree.ts` header) and the `docs/plans/split/*.json`
   files are exports of it: a fix in a recorded JSON does not reach the gate (verified in the issue).
   The fix therefore lives in the code path — the write of a record and the read of one.
@@ -73,7 +74,11 @@ targeted fix for a change of semantics in five unrelated matchers.
    the ladder and the corrective checks.
 4. **Validation** — `insideGlobs` maps the contract's entries through it before probing, so a child entry
    `checks/module-eval/x.ts` is inside a parent contract of `checks/module-eval/`, and a child that names
-   the directory itself is inside a parent contract of `checks/module-eval/**`.
+   the directory itself is inside a parent contract of `checks/module-eval/**`. The entry probed is mapped
+   too, as the review of the first commit found: a child naming `src/form/` against a contract of
+   `src/form/*` was accepted as the literal directory (where `[^/]*` matches empty) and refused as the
+   subtree it denotes. Both sides now read the same way, so validation cannot accept a child that reaches
+   deeper than its parent's contract.
 5. **A forbidden directory forbids the subtree**: `dir/` in `forbidden` currently forbids nothing and
    after the change forbids everything below it, which is what the entry reads as.
 

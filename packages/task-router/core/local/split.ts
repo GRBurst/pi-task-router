@@ -22,10 +22,11 @@ const relativePath = (f: unknown): boolean => typeof f === "string" && f !== "" 
  *  so only a wildcard of the contract matches it) each match one of them. Conservative where it matters: a glob that may reach beyond
  *  is outside. A heuristic, not a proof: two probes cannot show containment in a union of globs (a contract of one-segment and
  *  two-segment globs under `src` passes `src/**`, which reaches deeper), and TREE-14 at the merge stays the backstop. A plain
- *  path is its own probe. design-split-dir-globs: the contract's entries are read the way the merge gate matches them, so a
- *  `dir/` entry holds its subtree here too (validation agrees with the gate instead of comparing entry strings). */
+ *  path is its own probe. design-split-dir-globs: both sides are read the way the merge gate matches them, so a `dir/` entry
+ *  holds its subtree here too — the contract's entries and the entry probed — and validation agrees with the gate instead of
+ *  comparing entry strings or accepting a directory that reaches deeper than the contract." */
 export function insideGlobs(f: string, globs: readonly string[]): boolean {
-  const z = "\u0001", fill = (wide: boolean) => f.replace(/\*\*\/|\*\*|\*|\?/g, (w) => (w === "**/" ? (wide ? `${z}/${z}/` : "") : w === "**" ? (wide ? `${z}/${z}` : z) : w === "*" ? (wide ? z + z : z) : z));
+  const z = "\u0001", p0 = subtreeGlob(f), fill = (wide: boolean) => p0.replace(/\*\*\/|\*\*|\*|\?/g, (w) => (w === "**/" ? (wide ? `${z}/${z}/` : "") : w === "**" ? (wide ? `${z}/${z}` : z) : w === "*" ? (wide ? z + z : z) : z));
   const gs = globs.map(subtreeGlob);
   return [false, true].every((wide) => { const p = fill(wide); return gs.some((g) => g === f || globMatch(g, p)); });
 }
