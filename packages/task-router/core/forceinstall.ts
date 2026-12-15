@@ -20,9 +20,13 @@ export type ForcePi = {
  *  override is a separate record (Q3): `reviewer`: the override a review runs under, undefined when there is none; `reviewerUsed`:
  *  one review ran under it, so a `next:N` override counts runs and not attempts (Q5). Both optional, so a fake port still works. */
 export type ForcePort = { active(): ActiveForce | undefined; used(taskId: string): void; underneath?(): ActiveForce | undefined;
-  reviewer?(): ActiveReviewer | undefined; reviewerUsed?(): void };
+  reviewer?(): ActiveReviewer | undefined; /** `pinned`: the override the run read before its ladder (N7). */
+  reviewerUsed?(pinned: ActiveReviewer): void };
 
-const USAGE = "usage: /force <model> [effort] [next[:N] | session] | /force off | /force";
+/** The usage of both records (N5): a force for spawns and the reviewer override, so the subcommand is discoverable from
+ *  `/force` alone. */
+const USAGE = "usage: /force <model> [effort] [next[:N] | session] | /force off | /force"
+  + " | /force reviewer <member> [effort] [next[:N] | session] | /force reviewer off";
 /** A force for spawns says what it does not reach: an overseer review runs under `overseer.*` or under `/force reviewer`
  *  (Q3), which is a second record and not this one. */
 const NOT_FORCED = "overseer reviews are not forced (they use overseer.*, or /force reviewer)";
@@ -155,7 +159,8 @@ export function installForce(pi: ForcePi, d: {
     notify(ctx, `task-router: ${what} for ${scope}; ${NOT_FORCED}${routingNote()}`, "info");
   };
   // Plan D6: registered at install, inside the guarded body, with or without the actor's API.
-  pi.registerCommand?.("force", { description: "Force the model (and effort) of routed spawns: /force <model> [effort] [next[:N] | session], /force off, /force", handler,
+  pi.registerCommand?.("force", { description: "Force the model (and effort) of routed spawns: /force <model> [effort] [next[:N] | session], /force off, /force"
+    + "; the reviewer override: /force reviewer <member> [effort] [next[:N] | session], /force reviewer off", handler,
     getArgumentCompletions: createArgumentCompleter(forceGrammar(() => models)) });
 
   const used = (): void => {
@@ -171,11 +176,13 @@ export function installForce(pi: ForcePi, d: {
   };
 
   /** Q5: one review used the override; a `next:N` one counts runs, so a second attempt of the same run never straddles the
-   *  override and the default. Called once per run, at its first started attempt. */
-  const reviewerUsed = (): void => {
+   *  override and the default. Called once per run, at its first started attempt, with the override the run pinned before its
+   *  ladder: a review that changed the override meanwhile still ran under the pinned one (its `used` line names that member),
+   *  and the record live by then — another override, or none — keeps its own countdown. */
+  const reviewerUsed = (pinned: ActiveReviewer): void => {
+    d.log.force({ action: "used", source: "command", target: "reviewer", model: modelOf(pinned.member), member: pinned.member, effort: pinned.thinkingLevel });
     const r = reviewer;
-    if (r === undefined) return;
-    d.log.force({ action: "used", source: "command", target: "reviewer", model: modelOf(r.member), member: r.member, effort: r.thinkingLevel });
+    if (r === undefined || r.member !== pinned.member || r.thinkingLevel !== pinned.thinkingLevel) return;
     const x = consume(rev);
     if (x.next === rev || x.next === undefined) return;
     rev = x.next;

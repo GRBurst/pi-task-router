@@ -8,7 +8,6 @@ import { dirname, join } from "node:path";
 import { nodeRig } from "./node-rig.ts";
 import { REVISE } from "./merge-rig.ts";
 import { forcePort, rig as overseerRig, reviewer, VALID } from "./overseer-rig.ts";
-import type { ActiveReviewer } from "../core/force.ts";
 import { isTransient, PROMPT, verdictSubmit } from "../core/local/overseer.ts";
 import { parseSettings } from "../core/settings.ts";
 import { accepted, card, harness } from "./harness.ts";
@@ -640,6 +639,101 @@ test("/force reviewer (local-first gate): above the reviewers map, REV-6 and the
   assert.ok((await w.run({ choice, line })).ok, msg);
   assert.deepEqual(asks, [[false, [OPUS_MODEL]]], `${msg}: no tier to drop to`);
   assert.deepEqual([w.spawned()[1], w.h.lines().find((c) => c.event === "review")!.reviewer], [OPUS_MODEL, "opus"], msg);
+});
+
+/** A rig that runs `choice` with `retryTransient`, on `line`: the backoffs it slept, its review lines and a way to end the
+ *  i-th spawn (1-based) with `reason`. */
+function retryOf(choice: ReviewerChoice, line?: ReviewFields) {
+  const o = overseerRig();
+  const sleeps: number[] = [], poll = o.d.sleep;
+  o.d.sleep = async (ms) => { if (ms !== 2000) sleeps.push(ms); await poll(ms); };
+  const reviews = () => o.h.lines().filter((l) => l.event === "review")
+    .map((l) => [l.attempt, l.member, l.outcome, l.fallback ?? null, l.forced === true]);
+  const fail = (reason: string) => (i: number) => o.h.a.emit({ type: "error", name: `ovs-merge-${i}`, reason, ts: 0 });
+  return { ...o, sleeps, reviews, fail, run: () => o.run({ choice, line, retryTransient: true }) };
+}
+
+// review lf56 m3 under the override: the override's member is what every attempt of the run asks for, so its transient retries
+// end the run at the last retry (`fallback: transient`) instead of running a fourth attempt on the same member (Q1) — and
+// REV-6's "no retry on a failed local server" does not break them, since the override's member is what was asked for.
+test("/force reviewer: REV-9 retries under the override end the run at its last retry, and the qwen break does not apply", async () => {
+  const msg = "pi-task-router: the override's retries end the run, never a fourth attempt";
+  const qwen: ReviewerChoice = { reviewer: "qwen", binding: true, fresh: true, orthogonal: false, stratum: "small" };
+  const line: ReviewFields = { class: "standard", classBy: [], tier: "small", actualTier: "small", reviewer: "qwen", binding: true };
+  // three transient errors on a qwen class under a `qwen-local` override: three attempts on it, the last `transient`, the run `error`
+  const x = retryOf(qwen, line);
+  x.d.force = forcePort(reviewer("qwen-local")).port;
+  const seen = new Set<number>();
+  x.on.each = async () => { const n = x.h.a.apiSpawns.length; if (!seen.has(n)) { seen.add(n); x.fail("429 rate limit")(n); } };
+  assert.deepEqual(await x.run(), { ok: false, outcome: "error" }, msg);
+  assert.deepEqual(x.sleeps, [5000, 20000], `${msg}: both backoffs, the retries ran`);
+  assert.deepEqual(x.reviews(), [
+    [1, "qwen-local", "error", null, true], [2, "qwen-local", "error", null, true], [3, "qwen-local", "error", "transient", true],
+  ], `${msg}: the last retry ends the run`);
+  // negative: the same class without the override gets no retry at all — REV-6 reroutes it to the stratum's cloud reviewer
+  const y = retryOf(qwen, line);
+  let first = true;
+  y.on.each = async () => {
+    const n = y.h.a.apiSpawns.length;
+    if (n === 1 && first) { first = false; y.fail("429 rate limit")(n); }
+    if (n === 2) await y.tool().execute(VALID);
+  };
+  assert.ok((await y.run()).ok, msg);
+  assert.deepEqual(y.sleeps, [], `${msg}: no retry on a failed local server`);
+  assert.deepEqual(y.reviews(), [
+    [1, "qwen-local", "error", null, false], [2, "sonnet", "approve", "local-unavailable", false],
+  ], `${msg}: REV-6 reroutes instead`);
+});
+
+// Q1: the quota fallback still runs under the override, on the override's ask (its provider and model, no tier to drop to).
+// A queue for a slot or a wait for the reset holds the attempt and then goes; a deny or an Esc ends it with its review line,
+// and that line still names the override and the routed pick it replaced.
+test("/force reviewer under the quota gate: its ask is the override's, a waited-out queue goes, a deny keeps `forced` on its line", async () => {
+  const msg = "pi-task-router: the quota gate still runs under the override, on its ask";
+  const HAIKU_MODEL = "anthropic/claude-haiku-5-5", SONNET_MODEL = "anthropic/claude-sonnet-5-5";
+  const choice: ReviewerChoice = { reviewer: "opus", binding: true, fresh: true, orthogonal: false };
+  const line: ReviewFields = { class: "standard", classBy: [], tier: "standard", actualTier: "large", reviewer: "opus", binding: true };
+  /** An overseer on an Opus class (the map says Sonnet) under a Haiku override, with a gate that answers `decision` and
+   *  records its ask; `wait` ms pass inside it, as a queue for a slot or a wait for the reset would. */
+  const gated = (decision: "go" | "deny" | "aborted", wait = 0, member?: string) => {
+    const o = overseerRig();
+    o.h.router.settings.localFirst.reviewers.opus = "sonnet";
+    o.d.force = forcePort(member === undefined ? undefined : reviewer(member)).port;
+    o.on.each = async () => { await o.tool().execute(VALID); };
+    const asks: unknown[][] = [];
+    o.d.gate = { enter: async (g) => {
+      asks.push([g.provider, g.hold, g.canDrop, (g.ask as { models?: string[] }).models]);
+      o.h.clock.t += wait;
+      return { decision, leave() {} };
+    }, inFlight: () => 0 };
+    const reviews = () => o.h.lines().filter((l) => l.event === "review")
+      .map((l) => [l.outcome, l.member, l.forced === true, l.forceSource ?? null, l.routedModel ?? null, l.routedEffort ?? null]);
+    return { o, asks, reviews, run: () => o.run({ choice, line }) };
+  };
+  // a queue for a slot and a wait for the reset: the attempt is held, then goes — the review runs on the override's member
+  const g = gated("go", 120_000, "haiku");
+  assert.ok((await g.run()).ok, msg);
+  assert.deepEqual(g.asks, [["anthropic", true, false, [HAIKU_MODEL]]], `${msg}: the override's provider and model, no tier to drop`);
+  assert.deepEqual(g.reviews(), [["approve", "haiku", true, "command", SONNET_MODEL, "xhigh"]], `${msg}: the wait did not stop it`);
+  // a deny: no spawn, and the attempt's line still carries the override and the pick the class had made
+  const d = gated("deny", 0, "haiku");
+  assert.deepEqual(await d.run(), { ok: false, outcome: "error", why: "the quota fallback denied the contact" }, msg);
+  assert.equal(d.o.h.a.apiSpawns.length, 0, msg);
+  assert.deepEqual(d.reviews(), [
+    ["error", "haiku", true, "command", SONNET_MODEL, "xhigh"], ["error", "haiku", true, "command", SONNET_MODEL, "xhigh"],
+  ], `${msg}: both denied attempts keep their line's force`);
+  // an Esc at the gate: the same line, and the run is aborted
+  const a = gated("aborted", 0, "haiku");
+  assert.deepEqual(await a.run(), { ok: false, outcome: "aborted" }, msg);
+  assert.deepEqual(a.reviews(), [["error", "haiku", true, "command", SONNET_MODEL, "xhigh"]], msg);
+  // negative: the same class without the override is asked for the map's member and may drop a tier; nothing is forced
+  const n = gated("deny", 0);
+  assert.ok(!(await n.run()).ok, msg);
+  assert.deepEqual([n.asks[0]![0], n.asks[0]![2], (n.asks[0]![3] as string[])[0]], ["anthropic", true, SONNET_MODEL], `${msg}: the class's own ask`);
+  assert.ok((n.asks[0]![3] as string[]).length > 1, `${msg}: a tier below it to drop to`);
+  assert.deepEqual(n.reviews(), [
+    ["error", "sonnet", false, null, null, null], ["error", "sonnet", false, null, null, null],
+  ], `${msg}: no force on its line`);
 });
 
 test("REV-6 qwen's server is down or has no free slot → the stratum's cloud reviewer (small: Sonnet, binding)", async () => {

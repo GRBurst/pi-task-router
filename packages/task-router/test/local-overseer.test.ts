@@ -3,7 +3,7 @@
 // and retries once on the fallback member. Driven by a scripted poll: each `sleep` runs the next scripted child action.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PROMPT, verdictSubmit } from "../core/local/overseer.ts";
+import { PROMPT, ROLES, verdictSubmit, type RunRole } from "../core/local/overseer.ts";
 import { fakeApi } from "./fake-api.ts";
 import { finding, forcePort, OPUS, reviewer, rig, VALID, type Ok } from "./overseer-rig.ts";
 
@@ -416,6 +416,42 @@ test("/force reviewer (legacy gate): both attempts on the override, above the bu
   assert.deepEqual(off.d.budget, { opusUsed: 1, steerUsed: 0 }, `${msg}: the default charge`);
   const bare = reviewLine(off);
   for (const k of ["forced", "forceSource", "routedModel", "routedEffort"]) assert.ok(!(k in bare), `${msg}: ${k} without an override`);
+});
+
+// Q1 (owner, 2026-12-15): the override governs the roles that submit a verdict and no other. Every `RunRole` is walked with an
+// override live, so a role added to (or dropped from) `REVIEW_ROLES` without a decision fails here.
+test("/force reviewer: every RunRole with an override live — the five review roles run on it, the other four keep their own pick", async () => {
+  const msg = "pi-task-router: the override reaches the five review roles and no other";
+  const GOVERNED = ["merge", "delta", "plan-review", "spot", "integration"] as const;
+  const governs = (role: RunRole): boolean => (GOVERNED as readonly string[]).includes(role);
+  for (const role of ROLES) {
+    const r = rig();
+    const f = forcePort(reviewer("haiku"));
+    r.d.force = f.port;
+    r.on.each = async () => { await r.tool().execute(VALID); };
+    assert.ok((await r.run({ role })).ok, `${msg}: ${role}`);
+    const l = reviewLine(r);
+    if (governs(role)) {
+      assert.deepEqual(r.spawned(), [`ovs-${role}-1`, HAIKU, "high"], `${msg}: ${role} runs on the override's member`);
+      assert.deepEqual([l.member, l.model, l.forced, l.forceSource, l.routedModel, l.routedEffort],
+        ["haiku", HAIKU, true, "command", OPUS, "high"], `${msg}: ${role}, forced on its line`);
+      assert.equal(f.uses(), 1, `${msg}: ${role}, one use`);
+      assert.deepEqual(f.pins(), [reviewer("haiku")], `${msg}: ${role}, the run spends the override it pinned`);
+    } else {
+      assert.deepEqual(r.spawned(), [`ovs-${role}-1`, OPUS, "high"], `${msg}: ${role} keeps the member it has`);
+      for (const k of ["forced", "forceSource", "routedModel", "routedEffort"]) assert.ok(!(k in l), `${msg}: ${role}, no ${k}`);
+      assert.equal(f.uses(), 0, `${msg}: ${role}, no use`);
+      assert.equal(f.reads(), 0, `${msg}: ${role}, the override is never read`);
+    }
+  }
+  // negative: with no override the same five review roles run on the ladder and log nothing forced
+  for (const role of GOVERNED) {
+    const r = rig();
+    r.d.force = forcePort(undefined).port;
+    r.on.each = async () => { await r.tool().execute(VALID); };
+    assert.ok((await r.run({ role })).ok, `${msg}: ${role}, unforced`);
+    assert.deepEqual(reviewLine(r).member, "opus", `${msg}: ${role}, the ladder's pick`);
+  }
 });
 
 // Q5: the override's countdown counts *runs*, not attempts. It is consumed once, at the run's first started attempt, so a

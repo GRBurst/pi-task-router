@@ -16,7 +16,8 @@ type H = ReturnType<typeof harness>;
 const SONNET = "anthropic/claude-sonnet-5-5";
 const KNOWN = ["anthropic/claude-haiku-5-5", SONNET, "anthropic/claude-opus-5-5", "llama/qwen3.8", "other/model",
   ...Array.from({ length: 12 }, (_, i) => `extra/m${i}`)];
-const USAGE = "usage: /force <model> [effort] [next[:N] | session] | /force off | /force";
+const USAGE = "usage: /force <model> [effort] [next[:N] | session] | /force off | /force"
+  + " | /force reviewer <member> [effort] [next[:N] | session] | /force reviewer off";
 const NOT_FORCED = "overseer reviews are not forced (they use overseer.*, or /force reviewer)";
 const HAIKU = "anthropic/claude-haiku-5-5";
 /** A main ctx: a model registry over KNOWN, notify/status spies, the branch = the fake pi's appended entries. */
@@ -310,14 +311,14 @@ test("reviewerUsed: a spent use is stored on the branch, so a restart rebuilds w
   // next:2, one review: the entry on the branch counts down, and a restart shows the review it has left
   const two = install("reviewer haiku next:2");
   assert.deepEqual(two.f.port.reviewer?.(), { member: "haiku", source: "command", remaining: 2 }, msg);
-  two.f.port.reviewerUsed?.();
+  two.f.port.reviewerUsed?.(two.f.port.reviewer?.()!);
   assert.deepEqual(two.entries.at(-1), { type: REVIEWER_TYPE, data: { member: "haiku", scope: "next", remaining: 1, source: "command" } }, msg);
   assert.deepEqual(restarted(two.entries), { reviewer: { member: "haiku", source: "command", remaining: 1 }, problems: [] }, msg);
   assert.deepEqual(lines, [["set", "reviewer"], ["used", "reviewer"]], `${msg}: nothing expires yet`);
 
   // next:1, one review: the entry is cleared on the branch, and a restart has no override to bring back
   const one = install("reviewer haiku next");
-  one.f.port.reviewerUsed?.();
+  one.f.port.reviewerUsed?.(one.f.port.reviewer?.()!);
   assert.deepEqual(one.entries.at(-1), { type: REVIEWER_TYPE, data: { cleared: true } }, msg);
   assert.deepEqual(restarted(one.entries), { reviewer: undefined, problems: [] }, `${msg}: the spent override does not come back`);
   assert.deepEqual(lines, [["set", "reviewer"], ["used", "reviewer"], ["expired", "reviewer"]], msg);
@@ -325,10 +326,60 @@ test("reviewerUsed: a spent use is stored on the branch, so a restart rebuilds w
 
   // negative: a session override has no countdown, so a use stores nothing and the override stays
   const ses = install("reviewer haiku");
-  ses.f.port.reviewerUsed?.();
+  ses.f.port.reviewerUsed?.(ses.f.port.reviewer?.()!);
   assert.deepEqual(ses.entries, [{ type: REVIEWER_TYPE, data: { member: "haiku", scope: "session", source: "command" } }], `${msg}: a session override is not rewritten`);
   assert.deepEqual(ses.f.port.reviewer?.(), { member: "haiku", source: "command" }, msg);
   assert.deepEqual(lines, [["set", "reviewer"], ["used", "reviewer"]], msg);
+});
+
+// N5: the usage and the command description name the reviewer override, so `/force` alone leads to it.
+test("the /force usage and its command description name the reviewer subcommand", async () => {
+  const msg = "pi-task-router: /force usage names the reviewer subcommand";
+  const { h, c } = start();
+  assert.ok(USAGE.includes("/force reviewer <member> [effort] [next[:N] | session]"), msg);
+  assert.ok(USAGE.includes("/force reviewer off"), msg);
+  const description = h.f.commands.get("force")!.description!;
+  assert.ok(description.includes("/force reviewer <member> [effort] [next[:N] | session]"), `${msg}: the description`);
+  assert.ok(description.includes("/force reviewer off"), `${msg}: the description's off`);
+  // negative: the reviewer's slot is a member, never a model, and the usage for spawns alone is no longer what is printed
+  assert.ok(!USAGE.includes("/force reviewer <model>"), `${msg}: the slot is a member`);
+  assert.notEqual(USAGE, "usage: /force <model> [effort] [next[:N] | session] | /force off | /force", msg);
+  // a bare `reviewer` is a usage error: the text a user sees is the one that names the subcommand
+  const before = c.notes.length;
+  await force(h, "reviewer", c.ctx);
+  assert.deepEqual(c.notes.slice(before), [[USAGE, "warning"]], msg);
+});
+
+// N7: the countdown is spent on the override the run pinned before its ladder, not on whatever is live when it charges: a
+// review that runs while the user replaces the override does not spend the new one.
+test("reviewerUsed: the run's pinned override counts down, not the one live by then", async () => {
+  const msg = "pi-task-router: the spend uses the override the run pinned";
+  const lines: [string, string | undefined, string | undefined][] = [];
+  const log = { force: (i: { action: string; target?: string; member?: string }) => void lines.push([i.action, i.target, i.member]) };
+  const pi = fakePi();
+  const f = installForce(pi.pi, { settings: defaults(), log, onChange: () => {} });
+  const set = (args: string): void => { void pi.commands.get("force")!.handler(args, { ui: { notify: () => {} } }); };
+  lines.length = 0;
+  set("reviewer haiku next:1");
+  const pinned = f.port.reviewer?.(); // the run reads the override once, before its ladder
+  assert.deepEqual(pinned, { member: "haiku", source: "command", remaining: 1 }, msg);
+  set("reviewer sonnet next:1"); // … and the user replaces it while that run reviews
+  f.port.reviewerUsed?.(pinned!);
+  assert.deepEqual(lines, [["set", "reviewer", "haiku"], ["set", "reviewer", "sonnet"], ["used", "reviewer", "haiku"]],
+    `${msg}: the line names the member that ran, nothing expires`);
+  assert.deepEqual(pi.entries.filter((e) => e.type === REVIEWER_TYPE), [
+    { type: REVIEWER_TYPE, data: { member: "haiku", scope: "next", remaining: 1, source: "command" } },
+    { type: REVIEWER_TYPE, data: { member: "sonnet", scope: "next", remaining: 1, source: "command" } },
+  ], `${msg}: the override that is gone keeps its countdown, the live one is untouched`);
+  assert.deepEqual(f.port.reviewer?.(), { member: "sonnet", source: "command", remaining: 1 }, msg);
+  // negative: with the override still live, the pinned one is the one spent — next:1 expires and clears
+  const q = fakePi();
+  const g = installForce(q.pi, { settings: defaults(), log, onChange: () => {} });
+  lines.length = 0;
+  void q.commands.get("force")!.handler("reviewer haiku next", { ui: { notify: () => {} } });
+  g.port.reviewerUsed?.(g.port.reviewer?.()!);
+  assert.deepEqual(lines.map((l) => [l[0], l[2]]), [["set", "haiku"], ["used", "haiku"], ["expired", "haiku"]], msg);
+  assert.equal(g.port.reviewer?.(), undefined, msg);
 });
 
 test("routing off: /force says that no spawn is forced", async () => {

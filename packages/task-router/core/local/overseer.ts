@@ -411,7 +411,7 @@ export function createOverseer(d: OverseerDeps) {
       /** Q5: the countdown is consumed once per run, at its first started attempt (`charge`), so a `next:N` override survives N
        *  reviews and a run whose spawns are all refused uses none. */
       let usedOnce = false;
-      const use = (): void => { if (ov !== undefined && !usedOnce) { usedOnce = true; d.force?.reviewerUsed?.(); } };
+      const use = (): void => { if (ov !== undefined && !usedOnce) { usedOnce = true; d.force?.reviewerUsed?.(ov); } };
       let last: "timeout" | "error" | "invalid" = "error";
       const whys: string[] = [];
       /** rv-lf9 m6: the episodes (quota-wait's `waitId`s) this run waited out: each reruns a step once. */
@@ -518,8 +518,9 @@ export function createOverseer(d: OverseerDeps) {
         const p = fell ? { ...p0, fallback: "local-unavailable" as const } : p0;
         const model = d.settings.models[p.member]?.model;
         if (!model) { if (unavailable(false)) i--; continue; } // a qwen member without a model is unavailable too
-        // review lf56 m3: a step 1 whose step 2 would rerun the same (chosen) member ends with its last retry: never a third retry
-        const ends = step === 1 && "chosen" in p && p.chosen === true;
+        // review lf56 m3: a step 1 whose step 2 would rerun the same member ends with its last retry: never a third retry. A
+        // chosen member does; so does a run under the override (Q1: its step 2 asks for the override's member again).
+        const ends = step === 1 && (("chosen" in p && p.chosen === true) || ov !== undefined);
         let o: Attempted;
         for (;;) {
           const spent = backoff.length > 0 && retries === backoff.length;

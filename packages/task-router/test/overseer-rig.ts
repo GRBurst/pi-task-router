@@ -46,12 +46,16 @@ export function rig(o: { overseer?: Partial<OverseerSettings>; budget?: Partial<
   return { h, d, ov, script, on, entries, warnings, tool, spawned, run };
 }
 
-/** A fake `OverseerDeps.force` port (`/force reviewer`, Q1): `rev` is the override the port hands out (undefined: none), and
- *  `uses()` counts the `reviewerUsed()` calls (Q5: one per run, at its first started attempt). */
+/** A fake `OverseerDeps.force` port (`/force reviewer`, Q1): `rev` is the override the port hands out (undefined: none),
+ *  `reads()` counts the times the run asked for it (once, before the ladder — and never for a role it does not govern),
+ *  `uses()` counts the `reviewerUsed()` calls (Q5: one per run, at its first started attempt) and `pins()` what they were
+ *  given: the override the run pinned, not whatever the port answers by then (N7). */
 export function forcePort(rev?: ActiveReviewer) {
-  let used = 0;
-  const port: ForcePort = { active: () => undefined, used: () => {}, reviewer: () => rev, reviewerUsed: () => { used += 1; } };
-  return { port, uses: () => used };
+  let used = 0, reads = 0;
+  const pins: (ActiveReviewer | undefined)[] = [];
+  const port: ForcePort = { active: () => undefined, used: () => {}, reviewer: () => { reads += 1; return rev; },
+    reviewerUsed: (pinned) => { pins.push(pinned); used += 1; } };
+  return { port, uses: () => used, reads: () => reads, pins: () => pins };
 }
 /** A reviewer override as the port answers it: a member name, the command's effort when it gave one. */
 export const reviewer = (member: string, effort?: ThinkingLevel): ActiveReviewer =>
