@@ -1,6 +1,15 @@
 # Pinning a child's model: the spawn card is a hint, `set_subagent_model` lands
 
-`Status: open`
+Status: **fixed 2026-12-15**, `main` at 5c8fe44. §5.1 is settled by reading the code, and the answer is
+the placement: it names the session's start member for every card whose kind places local, and it ran
+*after* the plan had pinned an explicit model — so the member was replaced, while the effort, read from
+the spawn's own `thinkingLevel`, was not. Observations 4 and 5 are that one line. Two corrections to the
+framing above: the task card has no `model` or `thinkingLevel` field at all (`CARD_FIELDS`), the router
+reads the spawn's own parameters; and nothing dropped `qwen-fast` from a candidate list (§4's ability
+hypothesis is overtaken) — the placement never consulted one. The pin now wins over the placement's
+member, and §4a's unchecked `localFirst.startMember` is reported at load and kept as written. What
+stands: §5.2 remains the operator's settings lever and needs no change here; `localFirst.reviewers.*`
+is still unchecked outside E17, which covers `local` only while E17 is on.
 
 An operator asked for every child of a session to run on one local model
 (`llama/qwen4-fast`, xhigh). Two mechanisms exist to say that — the `model`
