@@ -1,6 +1,23 @@
 # Issue: entering a split tree — circular budget-gate advice, mismatched text limits, an opaque review verdict
 
-Status: open. Met 2026-12-13 opening the split for the local-main qwen4 change (request node
+Status: **§1 and §3 fixed 2026-12-15** on branch `split-entry-friction`, landing through the merge gate; **§2 stands** — the
+owner is deciding the 400 vs 300 character limits, and its echo half (§2.1) is pi's, not this repository's. §1: a `start_branch`
+refusal whose estimate the call gave now names the way through — start the node with an estimate of kind `plan`, then split, then
+the children. That is every start but one: a package of a recorded split takes its estimate from the plan and the call may not
+give one, so it keeps the old text (review F2: the predicate is `pkg === undefined`, not "no `parent`" — a slug that is no
+package of its parent's split takes its estimate from the call too, and kept the circular advice until then). The route is *not*
+unconditional and the text does not promise it: a root whose E16 is `opus` still answers `split` with `ROOT_PLAN_BY_AUTHOR`,
+naming `plan_request` — that refusal names its own way out, so it is not circular, and the caveat lives here rather than in the
+refusal. §3: the split reply's `review` keeps `verdict` and `reasons` and adds `meaning` (what the outcome was — an `invalid` one
+is the re-ask that failed, the plan standing), `state` (`"cleared"` or `"pending"`) and `childrenMayStart`. The state is read
+from the tree after the review (`pendingPlanReview`, CON-12), never derived from the verdict. Of the two exceptions §3 below
+names, only one is real (review F1): a contact refused for a node the ladder stopped (`tree.ts:85`, CON-7) leaves
+`pendingPlanReview` set, so that reply says `"pending"` and `meaning` names the cause; a contact the store drops on a stale
+instance (`planreview.ts:122`) does not — `treestore.ts` moves the tree before it appends, so that tree is already cleared, and
+the live instance closed the review at its start. `submit_split`'s reply carries the same object, and its message to the main
+says the gate stands and why — a stopped node's never clears, so it promises no clearing — instead of telling the main to start. Pre-existing, not from this branch: the pending-review gate covers `start_branch({parent, child})` only — `startNode` finds a package by `slug` (`branchtool.ts`) without `startable`, so a slug start is not refused during a review window; a real ladder stop sets the node `blocked` (`ladderdrive.ts`), which the start's parent-state check refuses, so only a synthetic ladder-only stop in the tests reaches it. `childrenMayStart` and the no-child-start wording cover the `child:` form; the ungated slug path stands as a follow-up. Follow-up, untouched here: `core/prompt.ts:71` still tells
+the coordinator "above the budget, split it" with no way through. Met 2026-12-13 opening the split for the local-main qwen4
+change (request node
 `local-main-qwen4`, four children). Quotes are from the tool responses and from
 `packages/task-router/core/local/`. Companions: `issue-merge-gate-branch-activation.md` (landing
 the tree) and `issue-worktree-root-default.md` (the sibling worktree default — still observed:

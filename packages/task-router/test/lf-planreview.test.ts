@@ -4,6 +4,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { planReviewer, planReviewVerdict } from "../core/local/planreview.ts";
+import { parseSettings } from "../core/settings.ts";
+import { accepted, card } from "./harness.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { applyAmendment, contractOf, replay, type Node, type SplitChild, type SplitPlan, type TreeOp } from "../core/local/tree.ts";
@@ -86,9 +88,13 @@ const TWO: SplitPlan = { summary: "form, then docs", children: [
   { slug: "form", goal: "the form", files: ["src/form/**"], estimate: { lines: 60, kind: "code" }, check: "true" },
   { slug: "docs", goal: "document it", files: ["docs/login.md"], estimate: { lines: 0, kind: "inert" }, check: "true" },
 ] };
-/** A local-first session whose actor answers a plan review with the next scripted verdict (default approve), after `during`. */
-function reviewed() {
-  const s = treeRig(LF, undefined, { apiExt: true });
+/** A local-first session whose actor answers a plan review with the next scripted verdict (default approve), after `during`.
+ *  `everywhere` (F4): E9 on and the settings parsed for every factor, so the plan review runs at every depth and a package
+ *  child's own split is a review point too. */
+const E9_ON = { enabled: true, weights: [1, 0] }, LATER = "9.9.9"; // every factor available, whatever the release
+function reviewed(everywhere = false) {
+  const raw = everywhere ? { ...LF, experiments: { cloudOnlyShare: 0, factors: { E9: E9_ON } } } : LF;
+  const s = treeRig(raw, undefined, { apiExt: true, ...(everywhere && { extra: { settings: parseSettings(raw, LATER).settings } }) });
   const verdicts: unknown[] = [], replies: { text: string; isError?: boolean; terminate?: boolean }[] = [], spawns = () => s.h.a.apiSpawns;
   const hooks: { during?: () => Promise<unknown> } = {};
   let answered = 0, busy: Promise<unknown> | undefined;
@@ -139,8 +145,9 @@ test("ticket", async () => {
   assert.equal(auth.pendingPlanReview, undefined);
   // after the verdict the children start
   assert.equal((await s.start({ parent: "auth", child: "form" })).isError, undefined);
-  // the split's reply names the verdict
-  assert.deepEqual(split.details.review, { verdict: "approve", reasons: ["fine"] });
+  // the split's reply names the verdict, the gate it cleared and what the verdict meant
+  assert.deepEqual(split.details.review, { verdict: "approve", reasons: ["fine"], meaning: "the reviewer approved the plan",
+    state: "cleared", childrenMayStart: true });
 });
 
 test("ticket: no plan-review point, no ticket", async () => {
@@ -177,7 +184,8 @@ test("amend", async () => {
   assert.equal(auth.pendingPlanReview, undefined);
   // the reply names the amended children and the amendment's commit
   assert.deepEqual(split.details.children, ["form", "tests", "docs"]);
-  assert.deepEqual(split.details.review, { verdict: "amend", reasons: ["the form needs its tests"] });
+  assert.deepEqual(split.details.review, { verdict: "amend", reasons: ["the form needs its tests"],
+    meaning: "the reviewer replaced the plan: the reply's children are the amended ones", state: "cleared", childrenMayStart: true });
   assert.equal(split.details.commit, s.r.git(["rev-parse", "HEAD"], auth.worktree));
   // the file recommitted: two path-limited commits on the node's branch, the amended plan last
   assert.equal(s.r.git(["show", "--name-only", "--format=", "HEAD"], auth.worktree), file);
@@ -212,6 +220,87 @@ test("amend: an invalid amendment is re-asked once, then the plan stands", async
   assert.equal(split.details.review.verdict, "invalid");
   assert.deepEqual(split.details.children, ["form", "docs"]);
   assert.equal((await s.start({ parent: "auth", child: "form" })).isError, undefined);
+});
+
+// Issue docs/local-mode/issue-split-tree-entry-friction.md §3: a reply carrying `review` means the review is over, the gate is
+// cleared and the children may start — which `{"verdict":"invalid","reasons":[]}` does not say. The reply carries the state the
+// tree holds after the review (never anything derived from the verdict), whether the children may start, and what the verdict was.
+test("the reply says the gate is cleared and what the verdict meant", async () => {
+  const ok = reviewed();
+  await ok.start(ROOT);
+  const split = await ok.call("split", TWO as never);
+  assert.equal(split.isError, undefined, split.content[0]!.text);
+  assert.deepEqual(split.details.review, { verdict: "approve", reasons: ["fine"], meaning: "the reviewer approved the plan",
+    state: "cleared", childrenMayStart: true });
+  // the verdict an operator misreads: invalid after the one re-ask, and the opposite of what it reads like
+  const bad = reviewed();
+  await bad.start(ROOT);
+  const nonsense = { verdict: "nonsense", reasons: [] };
+  bad.verdicts.push([nonsense, nonsense]);
+  const no = await bad.call("split", TWO as never);
+  assert.equal(no.isError, undefined, no.content[0]!.text);
+  assert.equal(no.details.review.verdict, "invalid");
+  assert.deepEqual(no.details.review.reasons, []);
+  assert.equal(no.details.review.state, "cleared");
+  assert.equal(no.details.review.childrenMayStart, true);
+  assert.ok(no.details.review.meaning.includes("re-ask"), no.details.review.meaning);
+  assert.equal((await bad.start({ parent: "auth", child: "form" })).isError, undefined);
+});
+
+// CON-7 (tree.ts:85: a node the ladder stopped takes no further contact): the contact the review ends with is refused, so
+// `pendingPlanReview` stays and the reply must not collapse that into "cleared". It is the one way that happens: a contact the
+// store refuses on a stale instance leaves the tree already cleared (treestore.ts moves the tree before it appends), which the
+// M1 test below pins. The reply names that cause beside the verdict, so `approve` next to `pending` is not a contradiction.
+test("the reply keeps a refused contact pending: no child starts", async () => {
+  const s = reviewed();
+  await s.start(ROOT);
+  assert.equal(s.h.router.tree.apply({ op: "ladder", node: "auth", step: "stop" }), undefined);
+  const split = await s.call("split", TWO as never);
+  assert.equal(split.isError, undefined, split.content[0]!.text);
+  assert.equal(s.spawns().length, 1, "the review still runs; only its contact is refused");
+  assert.equal(s.h.router.tree.tree().nodes.auth!.pendingPlanReview, true);
+  assert.equal(split.details.review.state, "pending");
+  assert.equal(split.details.review.childrenMayStart, false);
+  assert.equal(split.details.review.verdict, "approve");
+  assert.ok(split.details.review.meaning.includes("ladder"), split.details.review.meaning);
+  const child = await s.start({ parent: "auth", child: "form" });
+  assert.equal(child.isError, true);
+  assert.match(child.content[0]!.text, /plan review of auth is pending/);
+});
+
+// F4: `submit_split` runs the same `splitNode`, so its reply carries the same `review` object — and the message it sends the main
+// must not tell the main to start children while the gate stands.
+test("submit_split: the reply and the message carry the gate", async () => {
+  const kid = (slug: string) => ({ slug, goal: `the ${slug}`, files: [`src/form/${slug}.ts`], estimate: { lines: 20, kind: "code" }, check: "true" });
+  const two = { summary: "a and b", children: [kid("a"), kid("b")] };
+  /** A package child of `auth` submits its own split; `stopped`: its node's ladder stopped it before the submission. */
+  const run = async (stopped: boolean) => {
+    const s = reviewed(true);
+    assert.equal((await s.start(ROOT)).isError, undefined);
+    assert.equal((await s.call("split", TWO as never)).isError, undefined);
+    const form = await s.start({ parent: "auth", child: "form" });
+    assert.equal(form.isError, undefined, form.content[0]!.text);
+    if (stopped) assert.equal(s.h.router.tree.apply({ op: "ladder", node: "auth.form", step: "stop" }), undefined);
+    const r = accepted(await s.h.a.spawn({ name: "p1", task: card({ package: "auth.form" }) } as never));
+    const out = await r.childTools![0]!.execute(two);
+    const told = s.h.f.sent.map((m: { msg?: { content?: unknown } }) => String(m.msg?.content)).filter((t) => t.startsWith("Package auth.form split itself"));
+    return { v: JSON.parse(out.text) as Record<string, any>, told, isError: out.isError, text: out.text };
+  };
+  const open = await run(false);
+  assert.deepEqual([open.isError, open.v.review.verdict, open.v.review.state, open.v.review.childrenMayStart],
+    [undefined, "approve", "cleared", true], open.text);
+  assert.equal(open.told.length, 1, open.told.join("\n"));
+  assert.ok(open.told[0]!.includes('start_branch({parent: "auth.form", child: <slug>})'), open.told[0]!);
+  // the ladder stopped the node: the review's contact is refused, the gate stands, and the message must not say to start
+  const held = await run(true);
+  assert.deepEqual([held.v.review.verdict, held.v.review.state, held.v.review.childrenMayStart], ["approve", "pending", false], held.text);
+  // the message says the gate stands and why, and promises no clearing: a stopped node's gate never clears
+  assert.ok(held.told[0]!.includes("the gate stands") && held.told[0]!.includes("ladder"), held.told[0]!);
+  // review F4: the old phrase pinned ("once it is") occurs in no message, so it could never fail; rule out the clearing
+  // promises the message could actually make instead — that the gate clears later, or the review will be closed — and the
+  // instruction to start ("spawn its package card")
+  assert.ok(!held.told[0]!.includes("clear") && !held.told[0]!.includes("clos") && !held.told[0]!.includes("will")
+    && !held.told[0]!.includes("spawn its package card"), held.told[0]!);
 });
 
 test("amend: property: for any verdict the tree keeps TREE-2 and TREE-3; a started child keeps its slug and contract", () => {
@@ -321,6 +410,11 @@ test("M1: a late amendment after a reload is not applied: the live tree's plan s
   const split = await s.call("split", TWO as never);
   assert.equal(split.isError, undefined, split.content[0]!.text);
   assert.equal((split.details.review as { verdict: string }).verdict, "error");
+  // review F1: the contact the stale store refuses leaves the tree already cleared (`treestore.ts` moves the tree before it
+  // appends) and the live instance closed the review at its start, so the reply says `cleared` — the ladder stop is the only
+  // way a reply can carry a review while the gate stands.
+  assert.equal((split.details.review as { state: string }).state, "cleared");
+  assert.equal((split.details.review as { childrenMayStart: boolean }).childrenMayStart, true);
   await s2!.h.router.ready();
   assert.equal(s.r.git(["rev-parse", "HEAD"], wt), head, "no amendment commit");
   const auth = s2!.h.router.tree.tree().nodes.auth!;

@@ -390,7 +390,9 @@ child's session is done there, anything larger is split first.
   slug})` starts one package of the recorded split, its goal, files, estimate
   and check taken from the plan; each slug starts once. `start_branch({parent,
   slug})` with a slug of that split is the same package: it starts or
-  re-activates it, with the goal, check and estimate from the plan.
+  re-activates it, with the goal, check and estimate from the plan. A pending
+  plan review refuses the `child:` form; the `slug` form is not gated yet, a
+  recorded follow-up.
 - *Package children.* A spawn card with `package: "<node id>"` (an active node
   started from a split) runs on `localFirst.startMember` at `xhigh`, in the
   node's worktree, and its brief carries the package contract: goal, files,
@@ -714,7 +716,18 @@ Every time the router asks a cloud model about a node on its own behalf is a
   keeps its slug, branch and contract), is committed again on the node's
   branch and writes a `split` line with `reason: review`. An invalid answer
   is asked once more; then the original plan stands. A split with one child of
-  standard class gets no plan review.
+  standard class gets no plan review. The split that waited for it names the
+  review in its reply: the outcome, the reasons, what the outcome meant (an
+  `invalid` one is the re-ask that failed: the plan stands), and the gate the
+  tree holds afterwards — `state: "cleared"`, or `"pending"` when the node's
+  ladder stopped it and so refused the review's contact, which `meaning` says
+  too — with `childrenMayStart` beside it. A package child's `submit_split`
+  carries the same object, and while the gate stands its message to the main
+  says the gate stands and why — a stopped node's never clears — and that
+  `start_branch({parent, child})` is refused while the review is pending; it
+  never tells the main to start. The gate and this wording cover the `child:`
+  form: the `slug` form of the same package is not gated yet, a recorded
+  follow-up.
 - *Breakers.* While a package child works (pi-actor-subagents' API 3), the
   router counts its tool results and requests: the same check command failing
   `localFirst.breakers.sameTest` times in a row (3), an `edit` or `write` of

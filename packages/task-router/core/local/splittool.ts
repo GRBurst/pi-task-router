@@ -140,8 +140,33 @@ async function amendSplit(d: SplitDeps, id: string, plan: SplitPlan, caps: Caps)
   if (lines > caps.planLines) d.crossing?.(n, lines, caps.planLines);
   return { ok: true, value: { node: id, commit: c.value.commit, children: next.children.map((x) => x.slug) } };
 }
-/** The verdict as the split's reply names it (absent: no plan review). */
-const verdictOf = (r: PlanReviewResult | undefined) => r && { verdict: r.outcome, reasons: r.reasons };
+/** What the verdict was, in the split's reply (issue docs/local-mode/issue-split-tree-entry-friction.md §3): `invalid` reads as a
+ *  failure and means the opposite — the review ended and the plan stands. Review F2: `error` covers both a review that failed
+ *  and a valid `amend` whose amendment could not be applied (`planreview.ts` rewrites the outcome and appends why to the
+ *  reasons), so the reasons say which. */
+const MEANING: Record<string, string> = {
+  approve: "the reviewer approved the plan",
+  amend: "the reviewer replaced the plan: the reply's children are the amended ones",
+  invalid: "the verdict was invalid after the one re-ask: the reviewed plan stands",
+  timeout: "the reviewer did not answer in time: the reviewed plan stands",
+  error: "the review failed or its amendment could not be applied: the reviewed plan stands",
+};
+/** The verdict as the split's reply names it (absent: no plan review). The gate is read from the tree after the review, never
+ *  derived from the verdict: the plan-review contact clears `pendingPlanReview` (CON-12). Review F1: one way leaves it set — a
+ *  node the ladder stopped, whose contact op `tree.ts` refuses (CON-7) — so that node keeps `state: "pending"`,
+ *  `childrenMayStart` is false and `start_branch({parent, child})` is refused (TREE-5; the `slug` form is not gated, a recorded
+ *  follow-up), and the reply says why beside the verdict, so an `approve` next to `pending` is not a contradiction (F3). A
+ *  contact the store refuses on a stale instance is not one: `treestore.ts` moves the tree before it appends, so that tree is
+ *  already cleared and the live instance closed the review at its start. */
+const verdictOf = (r: PlanReviewResult | undefined, t: Tree, node: string) => {
+  if (!r) return undefined;
+  const n = nodeOf(t, node), pending = n?.pendingPlanReview === true;
+  const held = !pending ? "" : n?.ladder.includes("stop") === true
+    ? ", but the gate stands: the node's ladder stopped it, so the review's contact was refused"
+    : ", but the gate stands: the review's contact was not recorded";
+  return { verdict: r.outcome, reasons: r.reasons, meaning: (MEANING[r.outcome] ?? `the review ended (${r.outcome})`) + held,
+    state: pending ? ("pending" as const) : ("cleared" as const), childrenMayStart: !pending };
+};
 const record = (p: unknown): Record<string, unknown> => (typeof p === "object" && p !== null ? p : {}) as Record<string, unknown>;
 
 /** Review LF4 m9 (LF8.T8): after a /reload pi 1.7 makes the old instance's session-bound calls throw ("This extension ctx is
@@ -186,9 +211,16 @@ export function submitSplitTool(base: LiveSplit, node: string, session?: string)
       const d = (session === undefined ? undefined : lives().get(session)?.()) ?? base;
       const r = await splitNode(d, node, record(input));
       if (!r.ok) return { text: r.errors.join("; "), isError: true };
-      const { review, ...split } = r.value, v = { ...split, ...(review && { review: verdictOf(review) }) };
+      const { review, ...split } = r.value, v = { ...split, ...(review && { review: verdictOf(review, d.nodes.tree.tree(), split.node) }) };
+      // F4: the gate may stand, and the one way it does (F1) never clears — a node the ladder stopped has its review's contact
+      // refused (CON-7) — so the message says the gate stands and why, and promises no clearing.
+      const held = v.review?.state === "pending";
       d.tell(`Package ${v.node} split itself into ${v.children.length} packages (${v.children.join(", ")}), plan ${v.file} at ${v.commit.slice(0, 7)}: `
-        + `start each with start_branch({parent: "${v.node}", child: <slug>}) and spawn its package card.`);
+        + (held
+          ? `its plan review is pending${nodeOf(d.nodes.tree.tree(), v.node)?.ladder.includes("stop") === true
+            ? ", the node's ladder stopped it and so refused the review's contact" : ""}, so the gate stands: `
+            + `start_branch({parent: "${v.node}", child: <slug>}) is refused while the review is pending`
+          : `start each with start_branch({parent: "${v.node}", child: <slug>}) and spawn its package card.`));
       return { text: JSON.stringify(v), terminate: true };
     },
   };
@@ -270,7 +302,7 @@ export function splitTool(d: SplitDeps, ready: () => Promise<void> = async () =>
       if (node && node.parent === undefined && d.nodes.requestArms(node.id).E16 === "opus" && !lost(d, node.id)) return errorReply(ROOT_PLAN_BY_AUTHOR);
       const r = await splitNode(d, node?.id ?? (p.node as string | undefined), p);
       if (!r.ok) return errorReply(r.errors.join("; "));
-      const { review, ...split } = r.value, v = { ...split, ...(review && { review: verdictOf(review) }) };
+      const { review, ...split } = r.value, v = { ...split, ...(review && { review: verdictOf(review, d.nodes.tree.tree(), split.node) }) };
       return { content: [{ type: "text", text: JSON.stringify(v) }], details: v };
     },
   };
