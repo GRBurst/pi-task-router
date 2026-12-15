@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createOutcomeLog } from "../core/log.ts";
 import { EFFORTS } from "../core/members.ts";
-import { forceEvent, spawnEvent } from "../core/outcome.ts";
+import { ENUMS_V2, forceEvent, spawnEvent } from "../core/outcome.ts";
 import type { OutcomeEvent } from "../core/outcome.ts";
 import type { Card, Plan } from "../core/types.ts";
 
@@ -32,6 +32,29 @@ test("forceEvent: every action is a force line with taskId \"\"; model, effort a
     const full = forceEvent({ now: NOW, action, source, model: "anthropic/claude-sonnet-5-5", effort: "high", reason: "unknown-model" });
     assert.deepEqual(full, { v: 2, ts: NOW.toISOString(), event: "force", taskId: "", action, source, model: "anthropic/claude-sonnet-5-5", effort: "high", reason: "unknown-model" });
   }
+});
+
+test("forceEvent: a reviewer line carries target and member", () => {
+  const msg = "pi-task-router: the reviewer force line keeps target and member";
+  const line = forceEvent({ now: NOW, action: "set", source: "command", target: "reviewer", member: "haiku", effort: "high" });
+  assert.deepEqual(line, { v: 2, ts: NOW.toISOString(), event: "force", taskId: "", action: "set", source: "command", target: "reviewer", member: "haiku", effort: "high" }, msg);
+  // The target is on every action of the override, and the member on the ones that name one (Q4: the force line reuses the
+  // `target` and `member` keys the merge and review lines already have, so KEYS is unchanged).
+  for (const action of ACTIONS) for (const source of SOURCES) {
+    const l = forceEvent({ now: NOW, action, source, target: "reviewer", member: "haiku" });
+    assert.deepEqual([l.target, l.member], ["reviewer", "haiku"], `${msg}: ${action} ${source}`);
+  }
+  for (const [action, reason] of [["rejected", "unknown-model"], ["expired", undefined]] as const) {
+    const l = forceEvent({ now: NOW, action, source: "command", target: "reviewer", member: "haiku", reason });
+    assert.deepEqual([l.target, l.member, l.reason], ["reviewer", "haiku", reason], `${msg}: ${action}`);
+  }
+  // Without them — a force for spawns, as today — neither key is written.
+  for (const action of ACTIONS) {
+    const l = forceEvent({ now: NOW, action, source: "settings", model: "anthropic/claude-sonnet-5-5", effort: "high" });
+    assert.deepEqual(["target" in l, "member" in l], [false, false], `${msg}: ${action}`);
+  }
+  // LOG-4: a consumer reads the enum list, and the list only grows.
+  assert.deepEqual(ENUMS_V2["force.target"], ["reviewer"], msg);
 });
 
 test("spawnEvent: a forced spawn carries forced, forceSource, routedModel, routedEffort; an unforced one none of them", () => {

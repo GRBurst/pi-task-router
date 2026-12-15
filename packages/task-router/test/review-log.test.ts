@@ -2,7 +2,7 @@
 // child's `spawn` line, both text-free; a ticket child has no verdict slot, so its kill logs no `unjudged`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reviewEvent, serializeEvent, ticketSpawnEvent } from "../core/outcome.ts";
+import { ENUMS_V2, reviewEvent, serializeEvent, ticketSpawnEvent } from "../core/outcome.ts";
 import type { RunRole } from "../core/local/overseer.ts";
 import type { Finding, Verdict } from "../core/local/verdict.ts";
 import { CATEGORIES } from "../core/local/verdict.ts";
@@ -12,6 +12,7 @@ import { textFree } from "./text-free.ts";
 
 const NOW = new Date(Date.UTC(2026, 9, 2, 12, 0, 0));
 const SONNET = "anthropic/claude-sonnet-5-5";
+const HAIKU = "anthropic/claude-haiku-5-5";
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 
 test("reviewEvent: the required keys; the optional ones only when given", () => {
@@ -20,6 +21,29 @@ test("reviewEvent: the required keys; the optional ones only when given", () => 
   assert.deepEqual(reviewEvent({ now: NOW, ...req }), head);
   assert.deepEqual(reviewEvent({ now: NOW, ...req, fallback: "budget", findings: 3, blocking: 1, inconsistent: true, commit: SHA, branch: "wt/a-b" }),
     { ...head, fallback: "budget", findings: 3, blocking: 1, inconsistent: true, commit: SHA, branch: "wt/a-b" });
+});
+
+test("reviewEvent: a review on the override carries forced, forceSource, routedModel, routedEffort", () => {
+  const msg = "pi-task-router: a forced review line names the override and the routed pick";
+  const KEYS4 = ["forced", "forceSource", "routedModel", "routedEffort"] as const;
+  const req = { reviewId: "rv-0000abcd", role: "merge" as const, member: "haiku", model: HAIKU, outcome: "approve" as const, attempt: 1, durationMs: 1500 };
+  const head = { v: 2, ts: NOW.toISOString(), event: "review", taskId: "rv-0000abcd", role: "merge", member: "haiku", model: HAIKU,
+    outcome: "approve", attempt: 1, durationMs: 1500 };
+  // Negative: a review with no override carries none of the four, and the member and model are the reviewer's own.
+  const bare = reviewEvent({ now: NOW, ...req });
+  assert.deepEqual(bare, head, msg);
+  for (const k of KEYS4) assert.ok(!(k in bare), `${msg}: ${k} on an unforced review`);
+  for (const source of ["command", "settings"] as const) {
+    const f = reviewEvent({ now: NOW, ...req, forced: { source, routedModel: OPUS, routedEffort: "xhigh" } });
+    assert.deepEqual(f, { ...head, forced: true, forceSource: source, routedModel: OPUS, routedEffort: "xhigh" }, `${msg}: ${source}`);
+    assert.deepEqual(KEYS4.map((k) => f[k]), [true, source, OPUS, "xhigh"], `${msg}: ${source}`);
+  }
+  // Every review role can carry it (the five the override governs, and only they get one).
+  for (const role of ["merge", "delta", "plan-review", "spot", "integration"] as const) {
+    const f = reviewEvent({ now: NOW, ...req, role, forced: { source: "command", routedModel: SONNET, routedEffort: "high" } });
+    assert.deepEqual([f.role, f.forceSource, f.routedModel], [role, "command", SONNET], `${msg}: ${role}`);
+  }
+  assert.deepEqual(ENUMS_V2["review.forceSource"], ["command", "settings"], msg);
 });
 
 test("ticketSpawnEvent: kind overseer (a fixer: implement), the ticket's role, the member's tier, model and effort", () => {

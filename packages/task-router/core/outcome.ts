@@ -141,9 +141,13 @@ export const spotcheckEvent = (i: { now: Date; taskId: string }) => finish({ ...
 export type ForceAction = "set" | "clear" | "used" | "expired" | "rejected";
 export type ForceSource = "command" | "settings";
 export type Forced = { source: ForceSource; routedModel: string; routedEffort: ThinkingLevel };
-/** A session-level line (design §3.0.3): `taskId: ""`; `model` is a model reference, never the command's text. */
-export const forceEvent = (i: { now: Date; action: ForceAction; source: ForceSource; model?: string; effort?: string; reason?: "unknown-model" | "usage" }) =>
-  finish({ ...base("force", i.now, ""), action: i.action, source: i.source, model: i.model, effort: i.effort, reason: i.reason });
+/** A session-level line (design §3.0.3): `taskId: ""`; `model` is a model reference, never the command's text. `target` and
+ *  `member` name the reviewer override (`/force reviewer`, Q4) — the one force whose subject is a member rather than a model; a
+ *  force for spawns carries neither. */
+export const forceEvent = (i: { now: Date; action: ForceAction; source: ForceSource; model?: string; effort?: string; reason?: "unknown-model" | "usage";
+  target?: "reviewer"; member?: string }) =>
+  finish({ ...base("force", i.now, ""), action: i.action, source: i.source, model: i.model, effort: i.effort, reason: i.reason,
+    target: i.target, member: i.member });
 
 export type HintStage = "hint" | "steer" | "parent";
 /** A hint (design §3.1.2, §3.0.3): `taskId` is "main" or the child's name; the trip and stage, never the hint's text. */
@@ -154,7 +158,10 @@ export type ReviewOutcome = "approve" | "revise" | "invalid" | "timeout" | "erro
 export type ReviewInput = { reviewId: string; role: Role; member: string; model: string; outcome: ReviewOutcome; attempt: number; durationMs: number;
   fallback?: Fallback; findings?: number; blocking?: number; inconsistent?: boolean; commit?: string; branch?: string;
   /** SIZE-8: an over-cap review (local-first). */
-  overCap?: boolean } & ReviewFields & { sessionId?: string };
+  overCap?: boolean;
+  /** The reviewer override the review ran under (`/force reviewer`, Q4): where it came from and what routing would have picked
+   *  instead. `member` and `model` stay the override's own. */
+  forced?: Forced } & ReviewFields & { sessionId?: string };
 /** A local-first review's fields (LF6.T7, spec §2.4): the change's class and the proxies that fired, the drawn and the actual tier,
  *  the reviewer chosen and whether its verdict binds, a re-review, what it reviews (`of`: a branch, a child or a shadowed review
  *  id), a sample stratum and a batch (later stages). */
@@ -167,6 +174,7 @@ export const reviewEvent = (i: ReviewInput & { now: Date }) =>
     durationMs: i.durationMs, fallback: i.fallback, findings: i.findings, blocking: i.blocking, inconsistent: i.inconsistent,
     commit: i.commit, branch: i.branch, overCap: i.overCap, class: i.class, tier: i.tier, actualTier: i.actualTier, reviewer: i.reviewer,
     binding: i.binding, rereview: i.rereview, of: i.of, sample: i.sample, batch: i.batch, classBy: i.classBy, sessionId: i.sessionId,
+    ...(i.forced ? { forced: true, forceSource: i.forced.source, routedModel: i.forced.routedModel, routedEffort: i.forced.routedEffort } : {}),
   });
 /** A ticket child's spawn line (D26): no card, so no `cardHash`; kind `overseer` (a fixer: `implement`), `ticket` its role. */
 export const ticketSpawnEvent = (i: { now: Date; taskId: string; role: TicketRole; member: string; tier: string; model: string; effort: ThinkingLevel; sessionId?: string; parentSessionId?: string; forced?: Forced }) =>
@@ -252,6 +260,11 @@ const QUOTA_OUTCOMES = ["queue", "deny", "wait", "downgrade"] as const satisfies
 /** How a queued `request_merge`'s turn in the merge queue ended (MQ-5, spec §2.4): the spec's five, then D119's three (a review's
  *  revise, a refusal after the acquire, an error), so that every queued call writes one line. */
 const MQUEUE_OUTCOMES = ["merged", "conflict", "red", "aborted", "left", "revise", "refused", "error"] as const;
+/** The force line's `target` (Q4): the reviewer override, whose subject is a member and not a model. Only this one; the list
+ *  grows. */
+const FORCE_TARGETS = ["reviewer"] as const;
+/** Where a spawn's or a review's override came from (Q4): the command's, or the settings' `force`. */
+const FORCE_SOURCES = ["command", "settings"] as const;
 /** Every v2 enumerated field's values, by `"<event>.<field>"` (LOG-4); the lists only grow. A key in `ARRAY_FIELDS_V2` is a
  *  `string[]` field: each of its items is one of the values; every other key holds one value. */
 export const ENUMS_V2: Readonly<Record<string, readonly (string | number)[]>> = {
@@ -295,6 +308,8 @@ export const ENUMS_V2: Readonly<Record<string, readonly (string | number)[]>> = 
   "quota.kind": QUOTA_KINDS,
   "quota.outcome": QUOTA_OUTCOMES,
   "mqueue.outcome": MQUEUE_OUTCOMES,
+  "force.target": FORCE_TARGETS,
+  "review.forceSource": FORCE_SOURCES,
 };
 /** The `ENUMS_V2` keys whose field is a `string[]` (review lf56 M3): its values apply per item. Append-only, like `ENUMS_V2`. */
 export const ARRAY_FIELDS_V2: readonly string[] = ["review.classBy", "merge.classBy"];
