@@ -104,7 +104,8 @@ cost arriving in an unexpected place.
    ```
 
    then `request_merge({ branch: "fix/<slug>" })` from the repository root. The gate discovers worktrees
-   through `git worktree list --porcelain` (§3.3) and takes the repository from the caller's working
+   through `git worktree list --porcelain` (§3, item 3; `core/local/git.ts:141-150`) and takes the
+   repository from the caller's working
    directory, so a worktree it did not create merges like one it did — and, unlike a branch it recorded,
    it needs no branch record at all. `.worktrees/` is already tracked in this repository's `.gitignore`
    (§4), so the nested layout costs nothing here.

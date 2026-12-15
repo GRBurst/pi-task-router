@@ -34,8 +34,8 @@ rather than discovering it through the working directory.
 ## 3. Why it is not a one-line change
 
 1. **The schema is a quotation.** `REQUEST_MERGE_SCHEMA`
-   (`packages/task-router/core/local/merge.ts:960`) is commented "Design §3.4.1, verbatim" and
-   `additionalProperties: false`, so a new property is not an addition to the code but an edit to
+   (`packages/task-router/core/local/merge.ts:961`, the comment "Design §3.4.1, verbatim" on the line
+   above it) is `additionalProperties: false`, so a new property is not an addition to the code but an edit to
    `docs/local-mode/design.md:604` ("Tool `request_merge` (main session only)") with it. The tool test
    pins the quotation (`packages/task-router/test/local-merge-tool.test.ts:19`) and changes with it.
 2. **The parameter is documented in two places.** `docs/task-router.md:1167` states what the tool takes
@@ -46,22 +46,25 @@ rather than discovering it through the working directory.
    carries a check per behaviour: `repo` accepted, `repo` naming a repository with no such branch
    refused, `repo` naming a repository the session never opened refused, and the interaction with the
    branch records when both name a repository and disagree.
-4. **The outcome log does not carry a repository on a merge.** The `merge` event's fields are `taskId`,
-   `outcome`, `commit`, `nLines`, `nFiles`, `reviewId` (`docs/outcome-log.md`); `gatebypass` carries
-   `repo`, `mqueue` carries `target` and `branch`, `merge` carries neither. A merge of a branch in a
-   repository other than the caller's is a line that cannot say which repository it merged. That schema
-   is owned here and copied by pi-economics (`core/contract.ts`, proved by its `log-contract` check),
-   so adding a field is a change of both repositories and follows the versioning rule in
-   `docs/outcome-log.md`.
+4. **The log already names the repository of a merge — as an output, not an input.** A v2 `merged` line
+   carries `base`, `target`, `repo` and `repoId` (`docs/outcome-log.md:209`: `repo` the repository's
+   directory name, never a path; `repoId` the first 12 hex of its root commit, stable across clones and
+   renames, so a revert is found by `repoId` and `commit`), written from what git said. A caller-supplied
+   `repo` would put a name the gate never verified into that position, or oblige it to check the name
+   against the branch records and `git worktree list` first — which is the record lookup of §1, already
+   doing the work. And a refused or error line (`reason: git`, from a working directory that is not a
+   repository) carries no repository at all, because the gate never got one: that is the gap a parameter
+   would close, and it is a gap in the log rather than in the tool.
 
-Item 4 is the reason this is an issue and not a task: the parameter is small, and the question it opens
-— what a merge line says about a repository the session did not open — is a design decision with a
-consumer outside this repository.
+Item 4 is the reason this is an issue and not a task: the parameter is small, and what a line would then
+say about a repository the session did not open is a design decision with a consumer outside this
+repository — pi-economics copies the schema (`core/contract.ts`, proved by its `log-contract` check).
 
 ## 4. What to decide before building it
 
-1. Does a `merge` line gain a `repo` field, and is that a version change of the log schema (pi-economics
-   bumps its input to read it)?
+1. Does a refused or error `merge` line carry the repository it was about (today it carries none, since
+   the gate never resolved one), and if so is that a version change of the log schema — pi-economics
+   bumps its input to read it?
 2. Is `repo` a path, a repository name, or a worktree path? A path invites the same cwd coupling this
    issue is about; a name needs a rule for what it is matched against.
 3. Does naming a repository that has no record for the branch create one (a `handmade` record, as
