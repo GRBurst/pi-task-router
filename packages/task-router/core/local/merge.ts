@@ -13,7 +13,7 @@ import type { Finding } from "./verdict.ts";
 import type { BranchRecord, BranchStore } from "./branches.ts";
 import { type Git, quotePath, type Stat } from "./git.ts";
 import type { createOverseer } from "./overseer.ts";
-import { cleanupBranch, refreshFacts, vetCheck } from "./worktree.ts";
+import { cleanupBranch, LIVE, refreshFacts, vetCheck } from "./worktree.ts";
 import { verdictSubmit } from "./overseer.ts";
 import { approve, findingLine, TASK_ID, targetPath } from "./verdict.ts";
 import { riskGlobsOf, type BreakerTrip } from "./tripwires.ts";
@@ -361,7 +361,8 @@ async function enqueue(p: MergePorts, input: Input, cwd: string): Promise<Queued
   const active = p.branches.active() ?? p.branches.latest(["fixer", "blocked"]);
   const named = typeof input.branch === "string" && input.branch !== "";
   const branch = named ? input.branch!.replace(/^refs\/heads\//, "") : active?.branch;
-  const repo = named ? (await repoOf(p, branch!, cwd)).repo : active?.repo;
+  const found = named ? await repoOf(p, branch!, cwd) : { ok: true as const, repo: active?.repo };
+  const repo = found.ok ? found.repo : undefined; // §5.2: an ambiguous branch takes no lock on a guess; the pipeline refuses it
   if (branch === undefined || repo === undefined) return undefined;
   const tree = p.nodes!.tree.tree(), node = nodeOfBranch(tree, branch);
   if (node?.profile !== "local-first") return undefined;
@@ -499,14 +500,18 @@ async function policyAt(p: MergePorts, repo: string, mainSha: string, inertCheck
   return { policy: read.policy, ctx: { glob: globMatch, plansDir, isSplit: (x) => isSplitFile(plansDir, x), policyFile, inertChecked } };
 }
 
-/** The repository of a named branch (issue §2.1, §5.1): the record that holds it, which knows `repo` and `worktree`; the caller's
- *  working directory answers only when no record holds it (a hand-made branch, a session that never called `start_branch`).
- *  `held`: every record of that branch, so a caller can refuse the ambiguity instead of picking one (§5.2); the merge queue uses
- *  the same lookup, so its lock is the pipeline's repository. */
-async function repoOf(p: Pick<MergePorts, "git" | "branches">, branch: string, cwd: string): Promise<{ repo?: string; held: BranchRecord[] }> {
-  const held = p.branches.byBranch(branch);
-  if (held.length > 1) return { held };
-  return { repo: held.length === 1 ? held[0]!.repo : await p.git.root(cwd), held };
+/** What a branch resolves to: the repository, or the live records that make it ambiguous. */
+type Resolved = { ok: true; repo: string | undefined } | { ok: false; held: BranchRecord[] };
+/** The repository of a named branch (issue §2.1, §5.1): the record that holds it, which knows `repo` and `worktree`. Only a live
+ *  record counts (`LIVE`, `worktree.ts`): a merge leaves its record at `merged`, and a settled one would make every other
+ *  repository's same-named branch ambiguous for good (the review's finding). `repo`: the caller's working directory answers only
+ *  when no live record holds it (a hand-made branch, a session that never called `start_branch`); `held`: every live record, so
+ *  the caller refuses the ambiguity instead of picking one (§5.2). The merge queue reads the same lookup, so its lock is the
+ *  pipeline's repository. */
+async function repoOf(p: Pick<MergePorts, "git" | "branches">, branch: string, cwd: string): Promise<Resolved> {
+  const held = p.branches.byBranch(branch).filter((r) => LIVE.includes(r.state));
+  if (held.length > 1) return { ok: false, held };
+  return { ok: true, repo: held.length === 1 ? held[0]!.repo : await p.git.root(cwd) };
 }
 /** §5.2: several repositories hold a record for the branch. None is picked; every one is named. `no-worktree` is this step's
  *  reason (the branch's work is not here to be merged): the outcome log's `merge.reason` list (docs/outcome-log.md) has no code
@@ -519,15 +524,13 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
   const s = p.settings, g = s.mergeGate, git = p.git;
   // ── 1 resolve: the repository, the branch (given, else the active one), its worktree, the main branch, the commit ──
   const active = p.branches.active() ?? p.branches.latest(["fixer", "blocked"]);
-  let repo: string | undefined, branch: string;
-  if (typeof input.branch === "string" && input.branch !== "") {
-    branch = input.branch.replace(/^refs\/heads\//, "");
-    const at = await repoOf(p, branch, cwd);
-    if (at.held.length > 1) { seen.branch = branch; return ambiguous(branch, at.held.map((r) => r.repo)); }
-    repo = at.repo;
-  } else if (active) { repo = active.repo; branch = active.branch; }
-  else return done("refused", "no-worktree", "no branch is given and none is active; start_branch makes one");
+  const named = typeof input.branch === "string" && input.branch !== "";
+  const branch = named ? input.branch!.replace(/^refs\/heads\//, "") : active?.branch;
+  if (branch === undefined) return done("refused", "no-worktree", "no branch is given and none is active; start_branch makes one");
   seen.branch = branch;
+  const found = named ? await repoOf(p, branch, cwd) : { ok: true as const, repo: active?.repo };
+  if (!found.ok) return ambiguous(branch, found.held.map((r) => r.repo));
+  const repo = found.repo;
   if (repo === undefined) return gitError(`${cwd} is not in a git repository`);
   await refreshFacts({ git, store: p.branches, settings: s }, repo); // D39
   let main: { name: string; sha: string } | undefined;

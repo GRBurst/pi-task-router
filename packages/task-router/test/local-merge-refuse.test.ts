@@ -182,6 +182,27 @@ test("issue §5.2: two repositories holding the same branch name are refused, bo
     + "repository, so start the branch there with start_branch and request the merge without a branch");
 });
 
+// The review's finding: a merge leaves its record at `merged` (`worktree.ts`: `merged` and `abandoned` are final), so a settled
+// record must not make another repository's same-named branch ambiguous for good. Only a live record counts.
+test("issue §2.1 (review): a merged record makes no branch ambiguous; with no live record the cwd answers, as before", async () => {
+  const m = await ready();
+  const first = await m.merge({ branch: "lm/x" });
+  assert.equal(first.status, "merged", first.detail);
+  assert.equal(m.store.get(m.r.dir, "lm/x")!.state, "merged", "the record stays, settled");
+  const other = tempRepo();
+  const wt = join(other.base, "second");
+  other.git(["worktree", "add", "-q", "-b", "lm/x", wt]);
+  other.commit("y.ts", "y\n", "y", wt);
+  m.store.put({ repo: other.dir, branch: "lm/x", worktree: wt, base: "main", state: "active", rejections: 0, fixerRuns: 0 });
+  const res = await m.merge({ branch: "lm/x" }, other.dir); // at main this refused: two records of the name
+  assert.equal(res.status, "merged", res.detail);
+  assert.ok(res.detail.includes(other.dir), res.detail);
+  assert.equal(other.git(["rev-parse", "main"]), res.commit, "the live record's repository moved");
+  assert.equal(m.mainSha(), first.commit, "the settled one did not move again");
+  const back = await m.merge({ branch: "lm/x" }, tempBase().base); // no live record left: the working directory answers
+  assert.deepEqual([back.status, back.reason], ["error", "git"], back.detail);
+});
+
 // ── step 5: checks (L6.T7, AC-M2 `check`) ──
 /** A rig whose branch check is `check`, with one commit (x.ts). */
 async function checked(check: string, settings?: Record<string, unknown>) {

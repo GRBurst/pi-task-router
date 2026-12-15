@@ -71,5 +71,9 @@ repository — pi-economics copies the schema (`core/contract.ts`, proved by its
    `core/local/branches.ts` already knows how to keep), or is it accepted for that call alone?
 4. What does `request_merge` answer when `repo` names a repository the session never opened — a refusal
    reason, or the existing `error (git)`?
+5. Does the ambiguity refusal — several repositories holding a live record of the branch, refused with every one named
+   (`core/local/merge.ts`: `ambiguous`) — get its own reason code (`repo-ambiguous`?) at the next schema bump? Today it
+   answers `no-worktree`, this step's reason, because `REASONS` (`core/local/merge.ts`) and the `merge.reason` enum of
+   `docs/outcome-log.md` move together and a reader counting `no-worktree` would read the ambiguity as a missing worktree.
 
 Until then the fallback stands: be in the repository, or record the branch.

@@ -11,6 +11,7 @@ import { commitSplit } from "../core/local/split.ts";
 import { APPROVAL_TYPE } from "../core/local/merge.ts";
 import { REVISE, finding } from "./merge-rig.ts";
 import { createMergeQueue, MQUEUE_TYPE } from "../core/local/mqueue.ts";
+import { tempBase } from "./git-repo.ts";
 
 test("MQ-2", async () => {
   const x = nodeRig();
@@ -300,4 +301,20 @@ test("MQ-5: a request aborted before it queues → aborted, no mqueue line", asy
   assert.deepEqual(x.mqueueLines, []);
   assert.deepEqual(x.entries.filter((e) => e.type === MQUEUE_TYPE), []);
   assert.deepEqual(x.lines.map((l) => [l.outcome, l.reason]), [["failed", "aborted"]]);
+});
+
+// Issue §2.1 (the review's item 2): the queue and the pipeline resolve the repository of a named branch the same way, so a
+// request from a session whose cwd is not a repository queues on its node's target instead of merging unqueued.
+test("MQ-1 b: a named merge from a non-repository cwd takes the queue's lock", async () => {
+  const x = nodeRig();
+  const root = await x.node({ slug: "auth", estimate: { kind: "plan", lines: 0 } });
+  x.r.commit("docs/auth.md", "one\n", "auth", root.worktree);
+  const id = Object.values(x.tree.tree().nodes).find((n) => n.branch === root.branch)!.id;
+  const r = await x.merge({ branch: root.branch }, tempBase().base);
+  assert.equal(r.status, "merged", r.detail);
+  assert.ok(r.detail.includes(x.r.dir), r.detail);
+  assert.deepEqual(x.entries.filter((e) => e.type === MQUEUE_TYPE).map((e) => [e.data.target, e.data.child, e.data.op]),
+    [["main", id, "acquire"], ["main", id, "release"]]);
+  assert.deepEqual(x.mqueueLines.map((l) => [l.node, l.target, l.branch, l.outcome]), [[id, "main", root.branch, "merged"]]);
+  assert.deepEqual(x.mqueue.snapshot(), {});
 });

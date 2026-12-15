@@ -1169,10 +1169,11 @@ the active worktree's branch) and `summary` (at most 500 characters, for the
 reviewer) and answers with the text `status: <status> (<reason>)`, the detail
 and one line per finding, plus `details` `{status, reason?, detail, commit?,
 reviewId?, findings?, pushed?}`; only `status: "error"` and invalid input are
-error results. A named branch's repository is the one its branch record holds;
-the caller's working directory answers only when no record holds it, several
-repositories holding the name are refused with every one named, and a merged
-detail names the repository it merged in. The coordinator section names it
+error results. A named branch's repository is the one its branch record holds,
+a settled (`merged`, `abandoned`) record not counting; the caller's working
+directory answers only when no live record holds it, several repositories
+holding a live record of the name are refused with every one named, and a
+merged detail names the repository it merged in. The coordinator section names it
 ("Merge with request_merge;
 …"). The pipeline runs the cheap and deterministic steps first and
 Opus last (`packages/task-router/core/local/merge.ts`):
@@ -1182,7 +1183,9 @@ Opus last (`packages/task-router/core/local/merge.ts`):
 2. refuse: `main-branch` (the branch is a main branch), `abandoned`, `blocked`,
    `fixer-running`, `dirty` (the worktree has uncommitted changes), `behind`
    (main is not an ancestor: rebase onto it in the worktree); `no-worktree`
-   when no branch is given and none is active, or the branch has no worktree;
+   when no branch is given and none is active, when the branch has no
+   worktree, or when several repositories hold a live record of the given
+   branch (the detail names every one, and none is picked);
 3. size: the diff `main...commit` over `maxDiffLines` (150) changed lines or
    `maxDiffFiles` (6) files is refused with `size` ("split the branch"), no
    review; only in a cloud-first session (a local session never refuses
