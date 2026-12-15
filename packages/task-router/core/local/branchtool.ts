@@ -79,10 +79,20 @@ const estimateOf = (x: unknown): Estimate | undefined => {
 
 /** SIZE-4: the start refusal's prefix; no other tool result starts with it. */
 export const SIZE_REFUSAL = "size: ";
-/** SIZE-4 (design §5.3): the refusal of an estimate above the session tier's package budget; it says how to split. */
-export const sizeRefusal = (lines: number, budget: number, tier: string, maxChildren: number): string =>
+/** SIZE-4 (design §5.3): the refusal of an estimate above the session tier's package budget; it says how to split. `route`:
+ *  the estimate came from the call and the tree does not hold the node yet, so the caller can give another one and the node
+ *  would be classified by it — review F2: an estimate of kind `plan` is never refused and `startNode` classifies the node as a
+ *  plan node, which is the way into a split tree an operator meets first, when `split` answers "no active node" (issue
+ *  docs/local-mode/issue-split-tree-entry-friction.md §1). Review F3: a node the tree already holds is re-activated with its
+ *  recorded estimate and kind, so the route's claim is false for it and it keeps the split advice. A package of a recorded
+ *  split takes its estimate from the plan and the call may not give one, so it keeps the split advice too. */
+export const sizeRefusal = (lines: number, budget: number, tier: string, maxChildren: number, route: boolean): string =>
   `${SIZE_REFUSAL}the estimate of ${lines} changed lines is above the package budget of ${budget} changed lines (tier ${tier}); ` +
-  `split it: call split with at most ${maxChildren} children, then start each with start_branch({parent, child})`;
+  (route
+    ? `to enter a split tree anyway: start this node with estimate {lines: 0, kind: "plan"} (an estimate of kind plan is never ` +
+      `refused, and the node is then a plan node), then call split with at most ${maxChildren} children and start each `
+      + `with start_branch({parent, child})`
+    : `split it: call split with at most ${maxChildren} children, then start each with start_branch({parent, child})`);
 
 /** `start_branch` in a local-first session (TREE-1): a slug start is a node; the same node again re-activates it (no second op
  *  or line). A plan unit (L7) stays a plain branch. Validates before it touches git, so a refusal changes nothing. */
@@ -116,7 +126,12 @@ export async function startNode(d: StartDeps, n: NodeDeps, input: unknown, cwd: 
   if (!estimate) return fail("estimate must be {lines: an integer ≥ 0, kind: code, plan or inert}");
   // SIZE-4: a new code node above the session tier's budget is refused (with the split tool, the only place size blocks); inert and plan never are
   const tier = n.strategy.sessionTier(n.arms()), budget = n.strategy.tierBudget(tier, "standard");
-  if (estimate.kind === "code" && estimate.lines > budget) return fail(sizeRefusal(estimate.lines, budget, tier, caps.maxChildren));
+  // review F3: the plan-estimate route is offered only for a node the tree does not hold yet — re-activating one keeps its
+  // recorded estimate and kind, so the route's claim is false and the next over-budget start would be refused again
+  const at = typeof i.parent === "string" ? nodeOf(tree, i.parent) : undefined;
+  const target = at !== undefined ? `${at.id}.${String(pkg?.slug ?? i.slug)}` : i.parent === undefined ? String(i.slug) : undefined;
+  const held = target !== undefined && nodeOf(tree, target) !== undefined;
+  if (estimate.kind === "code" && estimate.lines > budget) return fail(sizeRefusal(estimate.lines, budget, tier, caps.maxChildren, pkg === undefined && !held));
   const parent = i.parent === undefined ? undefined : nodeOf(tree, i.parent as string);
   if (i.parent !== undefined && !parent) return fail(`unknown node ${i.parent as string}`);
   if (parent && parent.state !== "active" && parent.state !== "split") return fail(`node ${parent.id} is ${parent.state}`);

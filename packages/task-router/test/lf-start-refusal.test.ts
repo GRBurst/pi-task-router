@@ -44,6 +44,53 @@ test("SIZE-4", async () => {
   assert.deepEqual(replies.map((r) => r.content[0]!.text.startsWith(SIZE_REFUSAL)), [true, false, false, false, true, false]);
 });
 
+// Issue docs/local-mode/issue-split-tree-entry-friction.md §1: the refusal an operator entering a split tree meets, and `split`
+// then answers "no active node", names the way through — start the node with an estimate of kind `plan`, which is never refused
+// and which `startNode` classifies as a plan node. Every start whose estimate the call gives gets it (the code's predicate is
+// `pkg === undefined`); only a package of a recorded split, whose estimate the plan holds and the call may not replace, keeps
+// the plain split advice.
+test("SIZE-4 the refusal of a request node names the way through", async () => {
+  const s = treeRig();
+  const no = await s.start({ slug: "big", ...est(151) });
+  assert.equal(no.isError, true);
+  const text = no.content[0]!.text;
+  assert.ok(text.includes('estimate {lines: 0, kind: "plan"}'), text);
+  assert.ok(text.includes("never refused"), text);
+  assert.ok(text.includes("5 children") && text.includes("split"), text);
+  assert.deepEqual(s.nodes(), [], "a refusal starts no node");
+  // the same refusal of a package child of a split: the plan gives its estimate, so no plan-estimate escape there
+  assert.equal((await s.start({ slug: "req", ...est(9000, "plan") })).isError, undefined);
+  assert.equal(s.h.router.tree.apply({ op: "split", node: "req", plan: { summary: "s", children: [
+    { slug: "a", goal: "g", files: ["a.ts"], estimate: { lines: 200, kind: "code" }, check: "true" },
+    { slug: "b", goal: "g", files: ["b.ts"], estimate: { lines: 20, kind: "code" }, check: "true" }] } }), undefined);
+  const pkg = (await s.start({ parent: "req", child: "a" })).content[0]!.text;
+  assert.ok(pkg.startsWith(SIZE_REFUSAL), pkg);
+  assert.ok(!pkg.includes('kind: "plan"'), pkg);
+  assert.ok(pkg.includes("split it"), pkg);
+  // review F2: the escape belongs to every start whose estimate the call gives — a slug that is no package of the parent's split
+  // takes its estimate from the call too, and would otherwise keep the circular "split it" text
+  const loose = (await s.start({ parent: "req", slug: "extra", ...est(900) })).content[0]!.text;
+  assert.ok(loose.startsWith(SIZE_REFUSAL), loose);
+  assert.ok(loose.includes('estimate {lines: 0, kind: "plan"}'), loose);
+  assert.deepEqual(s.nodes().map((l) => l.taskId), ["req"], "no node started");
+});
+
+// Issue docs/local-mode/issue-split-tree-entry-friction.md §1, review F3: the plan-estimate route is offered only for a node
+// the tree does not hold yet. Re-activating a node adds no tree op, so it keeps its recorded estimate and kind: for one the
+// "the node is then a plan node" claim is false and the next over-budget start would be refused again. It keeps the plain advice.
+test("SIZE-4 the plan-estimate route is not offered to a node the tree already holds", async () => {
+  const s = treeRig();
+  assert.equal((await s.start({ slug: "big", ...est(150) })).isError, undefined);
+  const again = await s.start({ slug: "big", ...est(900) });
+  assert.equal(again.isError, true);
+  const text = again.content[0]!.text;
+  assert.ok(text.startsWith(SIZE_REFUSAL), text);
+  assert.ok(!text.includes('kind: "plan"'), text);
+  assert.ok(text.includes("split it"), text);
+  // the re-activation kept the recorded estimate and kind: that is why the route would be false for this node
+  assert.deepEqual((s.h.router.tree.tree().nodes as Record<string, any>)["big"]!.estimate, { lines: 150, kind: "code" });
+});
+
 test("SIZE-4 the session's tier: E2 large → 300 lines", async () => {
   const r = tempRepo(), settings = parseSettings({ ...LF }).settings;
   const nodes: NodeDeps = { tree: createTreeStore(() => undefined), localFirst: () => true, caps: () => settings.localFirst.tree,

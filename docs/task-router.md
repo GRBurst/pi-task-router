@@ -453,8 +453,13 @@ split files (`<plans.dir>/split/**`) never.
   line: `Budgets: package ≤ <b> changed lines; split ≤ <planLines> lines,
   ≤ <maxChildren> children.`
 - *Start refusal.* `start_branch` refuses a `code` estimate above the session
-  tier's budget; the text names the budget, `maxChildren` and how to split.
-  `plan` and `inert` estimates are never refused. A split refuses a `code`
+  tier's budget; the text names the budget, `maxChildren` and how to split, and
+  a start whose estimate the call gave, for a node the tree does not hold yet,
+  also names the way into a split tree: start the node with an estimate of kind
+  `plan`, then split it. A package of a recorded split keeps the plain advice,
+  its estimate being the plan's, and so does a node the tree already holds:
+  re-activating it keeps the recorded estimate and kind, so the route's claim
+  would be false for it. `plan` and `inert` estimates are never refused. A split refuses a `code`
   child above that budget, naming the child and the budget, so a recorded
   package always starts. These two are the only places size blocks.
 - *Hints at 80 % and 100 %.* While `hints` is on, the main's active node with
