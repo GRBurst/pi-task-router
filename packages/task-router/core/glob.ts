@@ -11,3 +11,11 @@ export function globMatch(glob: string, path: string): boolean {
   }
   return new RegExp(`^${re}$`).test(path);
 }
+
+/** A split contract's entry that names a directory (a trailing `/`) denotes that directory and everything below it: `dir/` →
+ *  `dir/**`, which compiles to `^dir/.*$`. Every other entry is returned unchanged, so applying this twice is applying it once
+ *  (an entry ending in `**` never ends in `/`). Only contract entries pass through it — the write of a record, its read and the
+ *  split's validation — because `globMatch` must keep its semantics for the risk, inert and policy globs and `publicApiGlobs`,
+ *  which a directory entry would widen (`docs/local-mode/design-split-dir-globs.md`). A bare name stays a literal path: the
+ *  router does not stat the work tree at the split, and a guess would refuse real files such as a `Makefile`. */
+export const subtreeGlob = (entry: string): string => (entry.endsWith("/") ? `${entry}**` : entry);

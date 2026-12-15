@@ -236,6 +236,31 @@ test("TREE-14", async () => {
   assert.equal(ok.status, "merged", ok.detail);
 });
 
+test("TREE-14 a contract entry that names a directory holds its subtree (design-split-dir-globs)", async () => {
+  const x = nodeRig();
+  await x.node({ slug: "auth", estimate: { kind: "plan", lines: 0 } });
+  const child = (slug: string, files: string[], forbidden?: string[]) => ({ slug, goal: `do ${slug}`, files,
+    estimate: { lines: 5, kind: "code" as const }, check: "true", ...(forbidden !== undefined && { forbidden }) });
+  // a record written before the change: `src/dir/` names the directory, `src/keep/old/` forbids one below it, `src/bare` a path
+  assert.equal(x.tree.apply({ op: "split", node: "auth", plan: { summary: "three", children: [
+    child("dir", ["src/dir/"]), child("keep", ["src/keep/**"], ["src/keep/old/"]), child("bare", ["src/bare"])] } }), undefined);
+  assert.deepEqual(x.tree.tree().nodes.auth!.split!.children[0]!.files, ["src/dir/"], "the tree keeps the record verbatim");
+  const kid = async (slug: string, files: string[]) => {
+    const r = await startNode({ git: x.git, store: x.store, settings: x.settings }, x.nodes, { parent: "auth", child: slug }, x.r.dir);
+    if (!r.ok) throw new Error(r.errors.join("; "));
+    for (const f of files) x.r.commit(f, "a\n", f, r.value.worktree);
+    return x.merge({ branch: r.value.branch });
+  };
+  // read with the subtree: a file below `src/dir/` is inside the contract, however deep (the gate used to refuse it)
+  assert.equal((await kid("dir", ["src/dir/a.ts", "src/dir/ui/b.ts"])).status, "merged");
+  // a forbidden directory forbids its subtree: refused scope, naming the path
+  const bad = await kid("keep", ["src/keep/old/x.ts"]);
+  assert.deepEqual([bad.status, bad.reason, bad.detail.endsWith(": src/keep/old/x.ts")], ["refused", "scope", true], bad.detail);
+  // a bare name is a literal path, not a guess: a file below it stays outside the contract
+  const no = await kid("bare", ["src/bare/a.ts"]);
+  assert.deepEqual([no.status, no.reason, no.detail.endsWith(": src/bare/a.ts")], ["refused", "scope", true], no.detail);
+});
+
 // LF6.T12 (REV-8, D59): local-first refuses a dirty target checkout (main's, a parent node's worktree) before any contact; the
 // legacy gate keeps its order (the review, then main-dirty at the move).
 test("REV-8", async () => {

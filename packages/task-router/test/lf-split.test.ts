@@ -2,6 +2,7 @@
 // S37's order, and rendered as canonical JSON (sorted keys, two spaces, a trailing newline) of `{v: 1, node, summary, children}`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { globMatch, subtreeGlob } from "../core/glob.ts";
 import { renderSplit, validateSplit } from "../core/local/split.ts";
 import type { Node, SplitChild, SplitPlan } from "../core/local/tree.ts";
 import { planLinesOf } from "../core/local/splittool.ts";
@@ -220,4 +221,60 @@ test("TREE-15", async () => {
   const top = await free.call("split", { node: "auth", summary: "anything", children: [{ ...kid("any"), files: ["whatever/x.ts"] }] } as never);
   assert.equal(top.isError, undefined, top.content[0]!.text);
   assert.equal(free.h.router.tree.tree().nodes.auth!.split!.children[0]!.forbidden, undefined);
+});
+
+// ---- design-split-dir-globs: a contract entry that names a directory (a trailing `/`) means that directory and its subtree ----
+const dirs = (over: Partial<SplitChild>): SplitChild => ({ ...FORM, ...over });
+
+/** One definition: `dir/` is `dir/**`, idempotent; a bare name and a path stay as they are (a guess would refuse real files). */
+test("a directory entry is the subtree, defined once (design-split-dir-globs 1)", () => {
+  assert.equal(subtreeGlob("checks/foo/"), "checks/foo/**");
+  assert.equal(subtreeGlob(subtreeGlob("checks/foo/")), "checks/foo/**", "idempotent");
+  assert.equal(subtreeGlob("checks/foo/**"), "checks/foo/**", "an entry already a subtree is untouched");
+  assert.equal(subtreeGlob("checks/foo"), "checks/foo", "a bare name is a literal path");
+  assert.equal(subtreeGlob("src/a.ts"), "src/a.ts");
+  assert.equal(globMatch(subtreeGlob("checks/foo/"), "checks/foo/ui/b.ts"), true);
+  // negative: as written the entry matches no file below it (the defect), and not a sibling directory's files either
+  assert.equal(globMatch("checks/foo/", "checks/foo/ui/b.ts"), false, "globMatch keeps its semantics for every other caller");
+  assert.equal(globMatch(subtreeGlob("checks/foo/"), "checks/food/b.ts"), false);
+});
+
+test("a split record is written with the subtree (design-split-dir-globs 2)", async () => {
+  const one = JSON.parse(renderSplit("req", plan({ children: [kid("a", { files: ["checks/foo/", "src/a.ts"], forbidden: ["checks/bar/"] })] }))).children[0]!;
+  assert.deepEqual(one, { slug: "a", goal: "add the parser", check: "npm test", estimate: { kind: "code", lines: 80 },
+    files: ["checks/foo/**", "src/a.ts"], forbidden: ["checks/bar/**"] });
+  // negative: an entry without the trailing slash, and one already a subtree, are written as they are
+  assert.deepEqual(JSON.parse(renderSplit("req", plan({ children: [kid("b", { files: ["checks/foo", "src/**"] })] }))).children[0]!.files,
+    ["checks/foo", "src/**"]);
+  // the committed file of a real split holds the subtree
+  const s = treeRig();
+  await s.start(ROOT);
+  const ok = await s.call("split", { node: "auth", summary: "one", children: [kid("dir", { files: ["src/form/"], forbidden: ["src/old/"] })] } as never);
+  assert.equal(ok.isError, undefined, ok.content[0]!.text);
+  assert.deepEqual(JSON.parse(s.r.git(["show", `lm/auth:${s.h.router.settings.plans.dir}/split/auth.json`])).children[0],
+    { check: "npm test", estimate: { kind: "code", lines: 80 }, files: ["src/form/**"], forbidden: ["src/old/**"], goal: "add the parser", slug: "dir" });
+  // and the record the tree holds, which is what the gate reads
+  assert.deepEqual(s.h.router.tree.tree().nodes.auth!.split!.children[0]!.files, ["src/form/**"]);
+});
+
+test("a contract entry that names a directory holds its subtree at validation (design-split-dir-globs 4)", () => {
+  const dir = dirs({ files: ["src/form/"] });
+  // a child below the directory is inside, however deep; the child naming the directory itself is inside too
+  assert.deepEqual(within(["src/form/a.ts", "src/form/ui/b.ts", "src/form/"], dir), []);
+  // negative: a file spelled like the directory, or a sibling's, is outside — the entry is the directory, not a prefix
+  assert.deepEqual(within(["src/form.ts"], dir), ["children[0].files: src/form.ts is outside the contract of auth.form (src/form/)"]);
+  assert.deepEqual(within(["src/forms/a.ts"], dir).length, 1);
+  // a wildcard entry keeps its own reach: `src/*/x/` is that directory below one segment, nothing else
+  const one = dirs({ files: ["src/*/x/"] });
+  assert.deepEqual(within(["src/a/x/b.ts"], one), []);
+  assert.equal(within(["src/a/b.ts"], one).length, 1);
+});
+
+test("a forbidden directory entry forbids its subtree (design-split-dir-globs 5)", () => {
+  const dir = dirs({ files: ["src/**"], forbidden: ["src/db/"] });
+  assert.deepEqual(within(["src/db/x.ts"], dir), ["children[0].files: src/db/x.ts is in the forbidden of auth.form (src/db/)"]);
+  assert.deepEqual(within(["src/db/"], dir).length, 1, "the directory itself is in it");
+  assert.deepEqual(within(["src/db.ts", "src/forms/x.ts"], dir), [], "a path next to the forbidden directory is fine");
+  // negative: without the trailing slash the entry is a path, which forbids nothing below it
+  assert.deepEqual(within(["src/db/x.ts"], dirs({ files: ["src/**"], forbidden: ["src/db"] })), [], "a bare name forbids only itself");
 });

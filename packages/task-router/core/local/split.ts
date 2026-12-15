@@ -2,7 +2,7 @@
 // in S37's order) and renders it as canonical JSON, the file `<plans.dir>/split/<node>.json` it commits on the node's branch.
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { globMatch } from "../glob.ts";
+import { globMatch, subtreeGlob } from "../glob.ts";
 import type { Result } from "../types.ts";
 import type { Git } from "./git.ts";
 import { type Caps, type Node, refFormatOk, type SplitChild, type SplitPlan } from "./tree.ts";
@@ -22,10 +22,12 @@ const relativePath = (f: unknown): boolean => typeof f === "string" && f !== "" 
  *  so only a wildcard of the contract matches it) each match one of them. Conservative where it matters: a glob that may reach beyond
  *  is outside. A heuristic, not a proof: two probes cannot show containment in a union of globs (a contract of one-segment and
  *  two-segment globs under `src` passes `src/**`, which reaches deeper), and TREE-14 at the merge stays the backstop. A plain
- *  path is its own probe. */
+ *  path is its own probe. design-split-dir-globs: the contract's entries are read the way the merge gate matches them, so a
+ *  `dir/` entry holds its subtree here too (validation agrees with the gate instead of comparing entry strings). */
 export function insideGlobs(f: string, globs: readonly string[]): boolean {
   const z = "\u0001", fill = (wide: boolean) => f.replace(/\*\*\/|\*\*|\*|\?/g, (w) => (w === "**/" ? (wide ? `${z}/${z}/` : "") : w === "**" ? (wide ? `${z}/${z}` : z) : w === "*" ? (wide ? z + z : z) : z));
-  return [false, true].every((wide) => { const p = fill(wide); return globs.some((g) => g === f || globMatch(g, p)); });
+  const gs = globs.map(subtreeGlob);
+  return [false, true].every((wide) => { const p = fill(wide); return gs.some((g) => g === f || globMatch(g, p)); });
 }
 
 /** SIZE-4 at the split (review lf56 M2): the session tier's package budget; a `code` child above it is refused here, where the
@@ -83,11 +85,12 @@ export function validateSplit(plan: unknown, node: Node | undefined, caps: Caps,
   return out;
 }
 
-/** The known fields of a valid plan, nothing else (the canonical content). */
+/** The known fields of a valid plan, nothing else (the canonical content); a directory entry is written as the subtree it denotes
+ *  (design-split-dir-globs), so the committed record says what the gate matches. */
 export const normalizeSplit = (p: SplitPlan): SplitPlan => ({
   summary: p.summary,
-  children: p.children.map((c): SplitChild => ({ slug: c.slug, goal: c.goal, files: [...c.files],
-    estimate: { lines: c.estimate.lines, kind: c.estimate.kind }, check: c.check, ...(c.forbidden !== undefined && { forbidden: [...c.forbidden] }) })),
+  children: p.children.map((c): SplitChild => ({ slug: c.slug, goal: c.goal, files: c.files.map(subtreeGlob),
+    estimate: { lines: c.estimate.lines, kind: c.estimate.kind }, check: c.check, ...(c.forbidden !== undefined && { forbidden: c.forbidden.map(subtreeGlob) }) })),
 });
 /** R3A.T2: the children inherit the node's `forbidden` (its entries first, then the child's own, no duplicate). */
 export const inheritForbidden = (p: SplitPlan, forbidden: readonly string[] | undefined): SplitPlan =>

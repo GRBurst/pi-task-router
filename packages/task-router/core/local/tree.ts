@@ -1,6 +1,7 @@
 // The work tree (local-first design §5.2; plan S35, spec TREE-3): nodes are branches with worktrees; the request node is
 // level 0, a split's children are one level below. The tree is a pure fold of tree ops, so the session's `task-router/tree`
 // entries replay to the live tree (S36). Pure: no I/O.
+import { subtreeGlob } from "../glob.ts";
 import type { NodeLogInput } from "../outcome.ts";
 import type { ContactKind, LadderStep, NodeKind, RoutingProfile } from "../strategy/types.ts";
 import type { FactorUnit } from "../strategy/arms.ts";
@@ -176,10 +177,13 @@ export const openChildren = (n: Pick<Node, "id" | "started" | "merged">): string
 export const openParents = (t: Tree): string[] =>
   Object.values(t.nodes).filter((n) => openChildren(n).length > 0).map((n) => n.branch);
 /** TREE-6, TREE-14: a package node's contract, the child of its parent's split it was started from; undefined for a root and a
- *  node started without `child`. */
+ *  node started without `child`. design-split-dir-globs: a record's entries are read as the subtree a `dir/` entry denotes, so a
+ *  record committed before that rule still merges; the tree keeps the record verbatim and this returns a fresh object. */
 export function contractOf(t: Tree, n: Pick<Node, "id" | "parent">): SplitChild | undefined {
   const p = n.parent === undefined ? undefined : nodeOf(t, n.parent);
-  return p?.split?.children.find((c) => c.slug === slugOf(n));
+  const c = p?.split?.children.find((x) => x.slug === slugOf(n));
+  return c === undefined ? undefined
+    : { ...c, files: c.files.map(subtreeGlob), ...(c.forbidden !== undefined && { forbidden: c.forbidden.map(subtreeGlob) }) };
 }
 /** TREE-7 a: the parent node of the node whose branch is `branch`; undefined for a root or a nodeless branch. */
 export function parentOf(t: Tree, branch: string): Node | undefined {
