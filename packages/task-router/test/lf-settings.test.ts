@@ -141,6 +141,18 @@ test("localFirst defaults", () => {
   assert.deepEqual(parseSettings({ localFirst: { experimental: true, tree: { maxDepth: 2 } } }).settings.localFirst.tree, { maxDepth: 2, maxChildren: 5, planLines: 150 });
 });
 
+// docs/local-mode/issue-spawn-model-is-a-hint.md §4a: `startMember` names an entry of `models`, not a provider model id. A name that
+// is no enabled member is reported at load and kept as written; the spawn refuses it with a reason of its own (core/policy.ts).
+test("localFirst.startMember: a name that is no member is reported and kept", () => {
+  const a = parseSettings({ localFirst: { startMember: "llama/qwen4-fast" } });
+  assert.equal(a.problems.length, 1, JSON.stringify(a.problems));
+  assert.ok(a.problems[0]!.startsWith('localFirst.startMember: "llama/qwen4-fast" is not a member'), a.problems[0]);
+  assert.equal(a.settings.localFirst.startMember, "llama/qwen4-fast", "kept as written");
+  // the negative: a member that exists reports nothing, blank or not (MP2: the selection skips a blank member)
+  assert.deepEqual(parseSettings({ localFirst: { startMember: "qwen-local" } }).problems, []);
+  assert.deepEqual(parseSettings({ models: { "qwen-local": { model: "" } } }).problems, []);
+});
+
 // LF7 review M1 (spec §2.6): the actor waits `hookTimeoutSec` × 1000 ms; it reads ≤ 0 as its default and caps at node's largest
 // timer (2^31 − 1 ms), so a value outside (0, 2147483.647] is reported and the default kept.
 test("localQueue.hookTimeoutSec", () => {

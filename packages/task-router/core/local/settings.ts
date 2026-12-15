@@ -100,6 +100,15 @@ export function validateLocal(s: RouterSettings, base: RouterSettings, problems:
   const { maxCloud, q5hOpenEnded } = s.localFirst.quotaFallback;
   if (!(Number.isInteger(maxCloud) && maxCloud >= 1)) reset("localFirst.quotaFallback.maxCloud", "must be a positive integer");
   if (!(q5hOpenEnded > 0 && q5hOpenEnded <= 1)) reset("localFirst.quotaFallback.q5hOpenEnded", "must be a number in (0, 1]");
+  // docs/local-mode/issue-spawn-model-is-a-hint.md §4a: `startMember` names an entry of `models`, not a provider model id, and nothing
+  // checked it: a file writing "llama/qwen4-fast" loaded with no problem and every local child was refused at the placement
+  // (core/policy.ts). Reported and kept as written rather than reset: the default member belongs to the built-in table this file may
+  // not define, and a placement that fell back silently is what the issue is about. Whatever the profile, as E17 below: a session that
+  // turns local-first later reads the same settings. A member that exists but is blank is no problem here (MP2: the selection skips
+  // it, and the placement refuses it with a reason of its own). `reviewers.*` is the same class of key, checked only for E17's `local`.
+  if (s.models[s.localFirst.startMember] === undefined) {
+    problems.push(`localFirst.startMember: ${JSON.stringify(s.localFirst.startMember)} is not a member; kept as written`);
+  }
   // REV-11 (LF18.T8, D87): E17 without a shadow share in (0, 1] would run unmeasured (no shadow reviews, or a share no draw can miss); rv-lf18
   // m4: without a live local reviewer member its qwen arm would be cloud against cloud (every qwen review falls back, REV-6). It stays off,
   // at its default level, with one problem per cause. Whatever the profile: a session that turns local-first later reads the same settings.

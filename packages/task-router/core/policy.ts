@@ -436,7 +436,10 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
       await withCf();
       return result(f.model, effort);
     }
-    if (place?.member !== undefined) {
+    // An explicit model is a pin (D14) and wins over the placement's member: the placement still gives the child its worktree, brief
+    // and arms, and the child waits for that member's slot alone — the promise core/prompt.ts makes, settled by
+    // docs/local-mode/issue-spawn-model-is-a-hint.md §5.1 (the placement used to replace it, and only the effort survived).
+    if (place?.member !== undefined && !st.pinned) {
       // The placement's start member (TREE-6, PRO-10 b) alone, without failover; a package child at its node's effort (E12, LF12.T1).
       const pm = named(s.models, place.member);
       if (!pm?.model) return reject([`the start member ${place.member} is blank or missing in the router settings`]);
@@ -452,7 +455,8 @@ export function createPolicy(base: PolicyDeps): SpawnPolicy {
       plan.reasons.push(`context: files need ~${Math.round(need)} tokens; explicit ${M.name} holds ${M.contextWindow}`);
     const to = await resolveLeg(d, {
       name: args.name, cands: st.pinned ? [M] : leg, planned: leg[0], step: plan.worker.step,
-      effort: st.pinned ? st.effort : args.thinkingLevel, pinned: st.pinned, failover, entry,
+      // a pinned package child keeps its node's effort (E12): the pin is about the member, not the level
+      effort: st.pinned ? (place?.effort ?? st.effort) : args.thinkingLevel, pinned: st.pinned, failover, entry,
     });
     if (!to.ok) {
       // MEAS-11: refused at the selection after the level applied (drawn cloud-only before it, or triggered and drawn as-used)

@@ -421,6 +421,9 @@ child's session is done there, anything larger is split first.
   spot-checks catch the rest. A card without `package` goes to the start member when its
   kind's placement is `local` (its output is not gated), else it is routed as
   in cloud-first, and so is every `t2` card. Cloud-first ignores `package`.
+  A `model` passed on the spawn is a pin and wins over the start member for both
+  kinds of card: the placement still gives the child its worktree, its brief and
+  its arms, and a package child keeps its node's effort.
 - *Merges.* `request_merge` merges a node into its parent node's branch, the
   request node into the main branch. `behind`, the size, the red run and the
   review diff are taken against the parent's tip (a node behind it is rebased
