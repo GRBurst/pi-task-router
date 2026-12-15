@@ -1,6 +1,17 @@
 # Issue: landing a split tree from a session that spans several repositories
 
-Status: open. Two claims below were wrong when first written and are corrected in place
+Status: **partly fixed 2026-12-15**, `main` at abe1233. §2.1, §5.1 and §7's second line are done:
+`request_merge` resolves a named branch's repository against the branch records, refuses a name that
+more than one repository holds with every holder named instead of picking one, and names the repository
+in the merged detail. One correction the review forced: only a *live* record counts — a merge leaves its
+record at `merged`, and a settled one would make every other repository's same-named branch ambiguous
+for good. §5.2 is met for a *named* branch only; with `branch` omitted the answer is still the
+newest-put record (`branches.ts`: `active: () => latest(["active"])`), so §7's third line stands. §2.2
+–§2.4, §5.3–§5.5 and §6 stand. The `repo` parameter deferred from §5.1, and the limit the live-record
+rule leaves — a worktree removed by hand mid-session keeps its record `active` until the next
+`session_start` — are recorded in `issue-request-merge-repo-param.md`.
+
+Two claims below were wrong when first written and are corrected in place
 (§2.2, §5.3) after the route that works was found (§8); the rest stands. Triggered by applying a
 per-repository specification to a folder of repositories: three repositories were changed, two
 merged through the gate on the first try, and `pi-task-router`'s split tree took four merge
