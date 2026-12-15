@@ -54,6 +54,12 @@ one.
 `worktrees.root` is now set to `.worktrees`, so worktrees land in `<repo>/.worktrees/<branch>` and
 costs 1-4 above stop applying. That choice creates a precondition the sibling layout never had:
 
+> **Corrected 2026-12-15:** the setting is not there. `~/.pi/agent/task-router/settings.json` carries no
+> `worktrees` key (its top-level keys are `models`, `profiles`, `queueMaxSec`, `randomize`, `spotCheck`,
+> `localFirst`, `overseer`, `mergeGate`), so the sibling default is live and §1 describes the file as it
+> is today. Everything below still holds for an operator who sets it; what §5 records is what happens
+> while it is unset.
+
 > **Every repository the router branches in must carry `.worktrees/` in its *tracked* `.gitignore`.**
 
 A nested worktree directory is untracked, so it makes `git status --porcelain` non-empty in the main
@@ -77,3 +83,36 @@ Coverage at the time of writing: `.worktrees/` tracked in agent-skills, ai-sandb
 nix-terminal, pi-economics, pi-private, pi-quota-wait, pi-setup, pi-task-router and
 pi-terminal-status; outstanding in oci-nix, whose main checkout carries an unrelated uncommitted
 edit and therefore cannot take a merge until it is committed or stashed.
+
+## 5. What happened on 2026-12-15: the default again, and a sandbox that refuses it
+
+Two things, both about the state rather than the code, and both worth recording because they show the
+cost arriving in an unexpected place.
+
+1. **Cost 4 is not hypothetical.** A router session working in this repository tried to start a branch;
+   the worktree path resolved to `~/projects/nix/pi-task-router.worktrees/<branch>`, which the sandbox
+   refused. `nono why --self --path <that path> --op write` answers `DENIED … path_not_granted` and
+   suggests `--write <path>`. The repository it was working in is readable and writable; the sibling the
+   default chose is neither. Nothing in the refusal names `worktrees.root`, so the cause reads as a
+   broken sandbox rather than as a setting — the same shape as the dirty-checkout refusal in §4, where
+   an untracked directory the repository never mentions is the cause and the message names a path.
+2. **The way out needs no setting change, and the gate does not document it.** Create the worktree
+   inside the repository by hand and let the gate find it:
+
+   ```
+   git worktree add .worktrees/<slug> -b fix/<slug> main
+   ```
+
+   then `request_merge({ branch: "fix/<slug>" })` from the repository root. The gate discovers worktrees
+   through `git worktree list --porcelain` (§3.3) and takes the repository from the caller's working
+   directory, so a worktree it did not create merges like one it did — and, unlike a branch it recorded,
+   it needs no branch record at all. `.worktrees/` is already tracked in this repository's `.gitignore`
+   (§4), so the nested layout costs nothing here.
+
+That is an argument for §3.1 twice over: the default decides whether a session can branch at all, and
+the refusal that follows a wrong default names a path, not a setting. Printing the resolved worktree
+root when a branch starts (§3.1) would have turned both into a one-line fix.
+
+The follow-up this session also produced — a `repo` parameter on `request_merge`, so a branch with no
+record can still name its repository — is `issue-request-merge-repo-param.md`; it is deferred because
+it changes a schema the design record holds verbatim.
