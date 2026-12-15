@@ -2,8 +2,10 @@
 // settings force at session_start, and the force in the status line.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FORCE_TYPE } from "../core/force.ts";
+import { FORCE_TYPE, REVIEWER_TYPE } from "../core/force.ts";
 import { ARMS_TYPE } from "../core/armstore.ts";
+import { enabled } from "../core/members.ts";
+import { defaults } from "../core/settings.ts";
 import { statusText } from "../core/local/mode.ts";
 import type { RouterSettings } from "../core/types.ts";
 import { harness } from "./harness.ts";
@@ -13,7 +15,8 @@ const SONNET = "anthropic/claude-sonnet-5-5";
 const KNOWN = ["anthropic/claude-haiku-5-5", SONNET, "anthropic/claude-opus-5-5", "llama/qwen3.8", "other/model",
   ...Array.from({ length: 12 }, (_, i) => `extra/m${i}`)];
 const USAGE = "usage: /force <model> [effort] [next[:N] | session] | /force off | /force";
-const NOT_FORCED = "overseer reviews are not forced (they use overseer.*)";
+const NOT_FORCED = "overseer reviews are not forced (they use overseer.*, or /force reviewer)";
+const HAIKU = "anthropic/claude-haiku-5-5";
 /** A main ctx: a model registry over KNOWN, notify/status spies, the branch = the fake pi's appended entries. */
 function ctxOf(h: H, o: { model?: { provider: string; id: string }; registry?: boolean } = {}) {
   const notes: [string, string][] = [], status: [string, string | undefined][] = [];
@@ -162,6 +165,123 @@ test("settings force: a resolvable one is active from session_start; /force off 
   assert.deepEqual(c.status.at(-1), ["task-router", `force ${SONNET} high`]);
   const p = start({ force: { model: "other/model", thinkingLevel: "" } }); // provider/id through the registry
   assert.equal(await show(p.h, p.c), "task-router: force other/model (settings)");
+});
+
+test("/force reviewer: own entry, force line, show names both, /force off leaves it, /force reviewer off clears it", async () => {
+  const off = "pi-task-router: /force off does not clear the reviewer override";
+  const stays = "force reviewer haiku high (2 left) stays (`/force reviewer off` clears it)";
+  const { h, c } = start();
+  const lines = () => forceLines(h).map((l) => [l.action, l.source, l.model, l.effort, l.target, l.member]);
+  const reviewerEntries = () => h.f.entries.filter((e) => e.type === REVIEWER_TYPE);
+
+  await force(h, "reviewer haiku high next:2", c.ctx);
+  assert.deepEqual(c.notes, [["task-router: force reviewer haiku high for the next 2 reviews", "info"]],
+    "pi-task-router: /force reviewer haiku high next:2 says what it set");
+  assert.ok(!c.notes.at(-1)![0].includes(NOT_FORCED), "pi-task-router: the override's own answer never carries the spawn force's caveat");
+  assert.deepEqual(h.f.entries.filter((e) => e.type !== ARMS_TYPE),
+    [{ type: REVIEWER_TYPE, data: { member: "haiku", thinkingLevel: "high", scope: "next", remaining: 2, source: "command" } }],
+    "pi-task-router: the override is its own entry, not a FORCE_TYPE one");
+  assert.deepEqual(lines(), [["set", "command", HAIKU, "high", "reviewer", "haiku"]],
+    "pi-task-router: the reviewer force line names the member and its model");
+  assert.deepEqual(c.status, [], "pi-task-router: the reviewer override is not in the status line");
+  assert.equal(await show(h, c), `task-router: no force; routing decides; ${stays}`, "pi-task-router: /force names the override");
+
+  await force(h, "sonnet high", c.ctx);
+  assert.deepEqual(c.notes.at(-1), [`task-router: force ${SONNET} high for the session; ${NOT_FORCED}`, "info"],
+    "pi-task-router: a force for spawns does not mention the override in its own answer");
+  assert.equal(await show(h, c), `task-router: force ${SONNET} high (command); ${stays}`, "pi-task-router: /force shows both records");
+
+  await force(h, "off", c.ctx);
+  assert.deepEqual(h.f.entries.at(-1), { type: FORCE_TYPE, data: { cleared: true } }, off);
+  assert.deepEqual(reviewerEntries(), [{ type: REVIEWER_TYPE, data: { member: "haiku", thinkingLevel: "high", scope: "next", remaining: 2, source: "command" } }], off);
+  assert.deepEqual(c.notes.at(-1), [`task-router: force cleared; ${stays}`, "info"], off);
+  assert.equal(await show(h, c), `task-router: no force; routing decides; ${stays}`, off);
+
+  await force(h, "reviewer off", c.ctx);
+  assert.deepEqual(c.notes.at(-1), ["task-router: force reviewer cleared", "info"], "pi-task-router: /force reviewer off clears the override");
+  assert.deepEqual(h.f.entries.at(-1), { type: REVIEWER_TYPE, data: { cleared: true } }, "pi-task-router: /force reviewer off writes its own cleared entry");
+  assert.equal(await show(h, c), "task-router: no force; routing decides", "pi-task-router: once cleared, /force shows no override");
+  assert.deepEqual(lines(), [
+    ["set", "command", HAIKU, "high", "reviewer", "haiku"], ["set", "command", SONNET, "high", undefined, undefined],
+    ["clear", "command", undefined, undefined, undefined, undefined], ["clear", "command", undefined, undefined, "reviewer", undefined],
+  ], "pi-task-router: four force lines, the last two clearing one record each");
+
+  // A force for spawns writes no reviewer entry and its line carries no `target` or `member`.
+  const p = start();
+  await force(p.h, "sonnet", p.c.ctx);
+  assert.deepEqual(p.h.f.entries.filter((e) => e.type !== ARMS_TYPE),
+    [{ type: FORCE_TYPE, data: { model: SONNET, scope: "session", source: "command" } }],
+    "pi-task-router: a plain /force writes no REVIEWER_TYPE entry");
+  const plain = forceLines(p.h)[0];
+  assert.ok(!("target" in plain) && !("member" in plain), "pi-task-router: a force for spawns carries neither target nor member");
+  assert.equal(await show(p.h, p.c), `task-router: force ${SONNET} (command)`, "pi-task-router: with no override, /force shows only the force");
+  // A session-scoped override is named without a countdown.
+  const q = start();
+  await force(q.h, "reviewer haiku", q.c.ctx);
+  assert.deepEqual(q.c.notes, [["task-router: force reviewer haiku for the session", "info"]],
+    "pi-task-router: a session override says the session");
+  assert.equal(await show(q.h, q.c), "task-router: no force; routing decides; force reviewer haiku stays (`/force reviewer off` clears it)",
+    "pi-task-router: a session override is shown without a count");
+});
+
+test("/force reviewer refuses an unknown or blank member and keeps the previous one", async () => {
+  const msg = "pi-task-router: /force reviewer accepts member names only";
+  const members = enabled(defaults().models).map((m) => m.name).join(", ");
+  const { h, c } = start();
+  const lines = () => forceLines(h).map((l) => [l.action, l.source, l.target, l.member, l.reason]);
+  const reviewerEntries = () => h.f.entries.filter((e) => e.type === REVIEWER_TYPE);
+  const haiku = { type: REVIEWER_TYPE, data: { member: "haiku", scope: "session", source: "command" } };
+
+  await force(h, "reviewer haiku", c.ctx);
+  assert.deepEqual(reviewerEntries(), [haiku], "pi-task-router: an enabled member name is the override");
+
+  for (const bad of ["anthropic/claude-haiku-5-5", "qwen-cloud", "nosuch", "haiku/extra"]) {
+    const before = c.notes.length, entries = reviewerEntries().length;
+    await force(h, `reviewer ${bad}`, c.ctx);
+    assert.deepEqual(c.notes.slice(before), [[`task-router: /force reviewer: unknown member ${bad}; members: ${members}`, "error"]], msg);
+    assert.deepEqual(lines().at(-1), ["rejected", "command", "reviewer", bad, "unknown-model"], msg);
+    assert.equal(reviewerEntries().length, entries, msg); // nothing stored
+    assert.equal(await show(h, c), `task-router: no force; routing decides; force reviewer haiku stays (\`/force reviewer off\` clears it)`, msg);
+  }
+  // A force for spawns still takes a provider/id: the two records resolve their reference differently.
+  await force(h, "other/model", c.ctx);
+  assert.deepEqual(lines().at(-1), ["set", "command", undefined, undefined, undefined], "pi-task-router: /force keeps its provider/id reference");
+  assert.equal(await show(h, c), `task-router: force other/model (command); force reviewer haiku stays (\`/force reviewer off\` clears it)`, msg);
+});
+
+test("rebuild: a second install restores the reviewer override; a member blank by then is a problem, inactive", async () => {
+  const msg = "pi-task-router: a restored reviewer override needs an enabled member";
+  const stays = "force reviewer sonnet xhigh (3 left) stays (`/force reviewer off` clears it)";
+  const OPUS2 = "anthropic/claude-opus-5-5";
+  const { h, c } = start();
+  await force(h, "reviewer sonnet xhigh next:3", c.ctx);
+  await force(h, "opus", c.ctx);
+  const g = harness();
+  g.f.entries.push(...h.f.entries);
+  const d = ctxOf(g);
+  g.f.fire("session_start", {}, d.ctx);
+  assert.equal(await show(g, d), `task-router: force ${OPUS2} (command); ${stays}`, msg);
+  assert.deepEqual(d.status, [["task-router", `force ${OPUS2}`]], msg); // the override is not in the status line
+  await force(g, "reviewer off", d.ctx);
+  assert.deepEqual(g.f.entries.filter((e) => e.type === REVIEWER_TYPE).at(-1), { type: REVIEWER_TYPE, data: { cleared: true } }, msg);
+  const k = harness(); // the cleared entry restores as no override, and the force for spawns with it
+  k.f.entries.push(...g.f.entries);
+  const e = ctxOf(k);
+  k.f.fire("session_start", {}, e.ctx);
+  assert.equal(await show(k, e), `task-router: force ${OPUS2} (command)`, msg);
+
+  // A member blank by then cannot carry a review: the settings name it, and the override stays inactive.
+  const src = start();
+  await force(src.h, "reviewer haiku next", src.c.ctx);
+  const b = harness({ settings: { models: { haiku: { ...defaults().models.haiku, model: "" } } } });
+  b.f.entries.push(...src.h.f.entries);
+  const x = ctxOf(b);
+  b.f.fire("session_start", {}, x.ctx);
+  assert.deepEqual(x.notes, [["task-router settings: force reviewer: unknown member haiku; the reviewer override is inactive", "warning"]], msg);
+  assert.equal(await show(b, x), "task-router: no force; routing decides", msg);
+  assert.deepEqual(b.f.entries.filter((e) => e.type === REVIEWER_TYPE),
+    [{ type: REVIEWER_TYPE, data: { member: "haiku", scope: "next", remaining: 1, source: "command" } }],
+    "pi-task-router: an inactive override is left on the branch, not rewritten");
 });
 
 test("routing off: /force says that no spawn is forced", async () => {
