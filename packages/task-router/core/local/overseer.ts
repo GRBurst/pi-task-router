@@ -5,7 +5,7 @@ import { isAbsolute, relative } from "node:path";
 import type { ChildTool, PolicyResult, SubagentsApiV1 } from "../api.ts";
 import type { Guard, SyncGuard } from "../toolguard.ts";
 import type { RouterSettings, ThinkingLevel } from "../types.ts";
-import type { ReviewFields, ReviewInput } from "../outcome.ts";
+import type { Forced, ReviewFields, ReviewInput } from "../outcome.ts";
 import type { ContactKind, ReviewerChoice, ReviewerName, RiskClass } from "../strategy/types.ts";
 import { cloudOf } from "../strategy/local-first.ts";
 import { QUOTA_RECHECK_MS, type ContactGate } from "./contacts.ts";
@@ -20,6 +20,10 @@ export type Role = (typeof ROLES)[number];
 /** The roles a ticket runs with a prompt here (`corrective`: LF8.T10; `integration`: LF11.T8b; `fit`: LF11.T9). */
 export type RunRole = Role;
 export type TicketRole = Role | "fixer";
+/** The roles that submit a review verdict, and so the ones a `/force reviewer` override governs (owner, 2026-12-15; `delta` is the
+ *  non-full `plan-review`). It does not reach `plan-author`, `corrective`, `steer` or `fit` (they write, fix, steer or check),
+ *  nor the fixer, nor routed spawns. */
+export const REVIEW_ROLES: readonly RunRole[] = ["merge", "delta", "plan-review", "spot", "integration"];
 export type Ticket = { role: TicketRole; reviewId: string; member: string; model: string; effort: ThinkingLevel; cwd: string;
   tools?: string[]; childTools: ChildTool[]; toolGuard?: Guard; briefAppend?: string;
   forced?: { source: "command" | "settings"; routedModel: string; routedEffort: ThinkingLevel };
@@ -399,6 +403,15 @@ export function createOverseer(d: OverseerDeps) {
         return { ok: false, outcome: "error" };
       }
       const s = d.settings.overseer;
+      /** `/force reviewer` (Q1): the reviewer override this run reviews under, pinned for every attempt and retry of it and read
+       *  once, before the ladder. It changes *who* reviews, never *whether*: on the legacy gate it replaces the budget ladder's
+       *  pick and is never held or charged; on the local-first gate it sits below the class selection and above the class →
+       *  tier → `localFirst.reviewers` map, REV-6's reroute and the quota downgrade. */
+      const ov = REVIEW_ROLES.includes(r.role) ? d.force?.reviewer?.() : undefined;
+      /** Q5: the countdown is consumed once per run, at its first started attempt (`charge`), so a `next:N` override survives N
+       *  reviews and a run whose spawns are all refused uses none. */
+      let usedOnce = false;
+      const use = (): void => { if (ov !== undefined && !usedOnce) { usedOnce = true; d.force?.reviewerUsed?.(); } };
       let last: "timeout" | "error" | "invalid" = "error";
       const whys: string[] = [];
       /** rv-lf9 m6: the episodes (quota-wait's `waitId`s) this run waited out: each reruns a step once. */
@@ -421,11 +434,12 @@ export function createOverseer(d: OverseerDeps) {
       type Attempted = Settled<T> & { reviewId: string; member: string; model: string; episode?: string[] };
       /** One attempt on `p`'s member, held and charged against the Opus budget unless a fallback or chosen, and its line. */
       /** `spent`: the last retry of a run that ends with it; a transient error then gets `fallback: transient` on its line. */
-      const once = async (p0: { member: string; effort: ThinkingLevel; fallback?: "budget" | "error" | "transient" | "local-unavailable"; chosen?: true }, model0: string,
+      const once = async (p0: { member: string; effort: ThinkingLevel; fallback?: "budget" | "error" | "transient" | "local-unavailable"; chosen?: true; forced?: Forced }, model0: string,
         no: number, spent = false): Promise<Attempted> => {
         const reviewId = `rv-${d.hex(4)}`;
         // Q-4 b (LF9.T7, D123): the quota fallback on a cloud member: a queue for a slot, a wait for the reset, or a tier down
-        const m0 = d.settings.models[p0.member], below = tiersBelow(d.settings, p0.member), g0 = d.now();
+        // Q1: the override sits above the tier map, so no D123/D127 downgrade is offered under it (`below` is empty, `canDrop` false)
+        const m0 = d.settings.models[p0.member], below = p0.forced !== undefined ? [] : tiersBelow(d.settings, p0.member), g0 = d.now();
         // D127: the models it may run on, its own first: a scoped reading binds the reviewers of its family, a downgrade steps past a tier exhausted itself
         const models = [model0, ...below.map((n) => d.settings.models[d.settings.localFirst.reviewers[n]]!.model)];
         const adm = d.gate && m0 && m0.route !== "local" ? await d.gate.enter({ name: reviewId, provider: quotaProvider(m0.model), hold: true, signal: r.signal,
@@ -436,18 +450,20 @@ export function createOverseer(d: OverseerDeps) {
             // rv-lf9 m5: an attempt the fallback held and an Esc (or a deny) ended has its review line, `error` as an aborted attempt's,
             // so its `fallback` line joins one; it never spawned
             d.log.review({ reviewId, role: r.role, member: p0.member, model: model0, attempt: no, durationMs: d.now() - g0, fallback: p0.fallback, outcome: "error",
-              commit: r.commit, branch: r.branch, ...(r.overCap && { overCap: true }), ...line() }, r.arms);
+              commit: r.commit, branch: r.branch, ...(r.overCap && { overCap: true }), ...(p0.forced && { forced: p0.forced }), ...line() }, r.arms);
             return adm.decision === "aborted" ? { kind: "aborted", reviewId, member: p0.member, model: model0 }
               : { kind: "error", why: "the quota fallback denied the contact", reviewId, member: p0.member, model: model0 };
           }
           const dropped = adm?.decision === "downgrade" ? below[(adm.tier ?? 1) - 1] : undefined, lower = dropped && d.settings.localFirst.reviewers[dropped];
           const p = lower ? { ...p0, member: lower, effort: memberEffort(d.settings, lower) } : p0, model = lower ? d.settings.models[lower]!.model : model0;
           const steer = r.role === "steer" ? 1 : 0;
-          const free = !!p.fallback || "chosen" in p || !capped(); // CON-11: a chosen reviewer and a local-first session are outside it
+          // CON-11: a chosen reviewer and a local-first session are outside it; Q1: so is a review under the override
+          const free = !!p.fallback || "chosen" in p || p.forced !== undefined || !capped();
           let holding = !free;
           const unhold = (): void => { if (holding) { holding = false; held.opus -= 1; held.steer -= steer; } };
           if (holding) { held.opus += 1; held.steer += steer; }
           const charge = (): void => {
+            if (p.forced !== undefined) use(); // Q5: the run's first started attempt spends its one use, held or not
             if (free) return;
             unhold();
             d.budget.opusUsed += 1;
@@ -466,7 +482,7 @@ export function createOverseer(d: OverseerDeps) {
           d.log.review({ reviewId, role: r.role, member: p.member, model, attempt: no, durationMs: d.now() - t0, fallback,
             outcome: o.kind === "ok" ? (v ? (approve(v.findings) ? "approve" : "revise") : r.submit.outcome?.(o.value) ?? "approve") : o.kind === "aborted" || o.kind === "unrouted" ? "error" : o.kind,
             ...(v && { findings: v.findings.length, blocking: v.findings.filter((f) => f.blocking).length, ...(inconsistent(v) && { inconsistent: true }) }),
-            commit: r.commit, branch: r.branch, ...(r.overCap && { overCap: true }), ...line(),
+            commit: r.commit, branch: r.branch, ...(r.overCap && { overCap: true }), ...(p.forced && { forced: p.forced }), ...line(),
             ...(dropped && r.line?.reviewer !== undefined && { reviewer: dropped }) }, r.arms); // D123: the reviewer that ran, the E3 arm kept
           return { ...o, reviewId, member: p.member, model, ...(episode.length > 0 && { episode }) }; // rv-lf9 M2: the member that ran (a downgrade's)
         } finally { adm?.leave(); }
@@ -479,6 +495,7 @@ export function createOverseer(d: OverseerDeps) {
       const outage = (o: Attempted): boolean => (o.kind === "error" && o.down === true) || (o.kind === "timeout" && o.slot === true);
       /** REV-6: qwen could not run: the step reruns on its stratum's cloud reviewer (a step of its own to the attempt numbers). */
       const unavailable = (ran = true): boolean => {
+        if (ov !== undefined) return false; // Q1: the override's member is what was asked for; no reviewer of its own reroutes it
         if (choice?.reviewer !== "qwen") return false;
         choice = cloudOf(choice); fell = true;
         if (ran) waited += 1; // rv-lf18 n3: an attempt that never started takes no number
@@ -494,7 +511,11 @@ export function createOverseer(d: OverseerDeps) {
         const stepP = step === 1 ? first! : first && first !== "skip" && first.chosen ? { ...first, fallback }
           : { member: s.fallbackMember, effort: s.fallbackEffort, fallback };
         if (stepP === "skip") return { ok: false, outcome: "skipped" };
-        const p = fell ? { ...stepP, fallback: "local-unavailable" as const } : stepP;
+        // Q1: the override replaces the pick — its member and its effort — and its line names the pick the ladder or the class had
+        // made instead. Attempt 2 keeps the override member, with the step's `fallback` as it keeps a chosen member's.
+        const p0 = ov === undefined ? stepP : { member: ov.member, effort: ov.thinkingLevel ?? memberEffort(d.settings, ov.member),
+          ...(step > 1 && { fallback }), forced: { source: "command" as const, routedModel: d.settings.models[stepP.member]?.model ?? "", routedEffort: stepP.effort } };
+        const p = fell ? { ...p0, fallback: "local-unavailable" as const } : p0;
         const model = d.settings.models[p.member]?.model;
         if (!model) { if (unavailable(false)) i--; continue; } // a qwen member without a model is unavailable too
         // review lf56 m3: a step 1 whose step 2 would rerun the same (chosen) member ends with its last retry: never a third retry
@@ -512,7 +533,7 @@ export function createOverseer(d: OverseerDeps) {
             waited += 1;
             continue;
           }
-          if (o.kind !== "error" || !o.transient || !backoff.length || choice?.reviewer === "qwen") break; // REV-6: no retry on a failed local server
+          if (o.kind !== "error" || !o.transient || !backoff.length || (ov === undefined && choice?.reviewer === "qwen")) break; // REV-6: no retry on a failed local server
           if (spent) { gaveUp = true; break; }
           await pause(d.sleep, backoff[retries++]!, r.signal);
           if (r.signal?.aborted) return { ok: false, outcome: "aborted" };

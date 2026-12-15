@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { APPROVAL_TYPE, diffBudget, RED_TEXT, reviewInput } from "../core/local/merge.ts";
+import { REVIEWER_TYPE } from "../core/force.ts";
 import { quotePath } from "../core/local/git.ts";
 import { findingLine } from "../core/local/verdict.ts";
 import { createMemberCounter } from "../core/counter.ts";
@@ -202,6 +203,38 @@ test("RET-1 d: with the Opus budget spent a local session's merge review still r
   const lines = m.h.lines().filter((l) => l.event === "review");
   assert.deepEqual(lines.map((l) => [l.role, l.member, l.fallback, l.outcome]), [["merge", "opus", undefined, "approve"]]);
   assert.equal(m.h.router.budget.opusUsed, m.h.router.settings.overseer.budget, "nothing charged");
+});
+
+// `/force reviewer` reaches the gate's review through the shell's own `force` port (Q1, Q5): the next review runs on the
+// override's member, the run spends its one use, and a `next` override is over after it.
+test("/force reviewer haiku next: the next gate review runs on haiku, then it expires", async () => {
+  const msg = "pi-task-router: the shell's override reaches the gate and expires";
+  const m = reviewRig();
+  const haiku = m.h.router.settings.models.haiku!.model;
+  const force = async (args: string): Promise<void> => {
+    const c = m.h.f.commands.get("force");
+    assert.ok(c, msg);
+    await c.handler(args, m.ctx);
+  };
+  await force("reviewer haiku next");
+  const rec = await m.start("x");
+  m.r.commit("x.ts", "x\n", "x", rec.worktree);
+  assert.equal((await m.merge()).status, "merged", msg);
+  const p = m.h.a.apiSpawns[0]!.policy as Ok;
+  assert.deepEqual([p.model, p.thinkingLevel], [haiku, "high"], msg);
+  const l = m.h.lines().find((c) => c.event === "review")!;
+  assert.deepEqual([l.member, l.model, l.fallback, l.forced, l.forceSource], ["haiku", haiku, undefined, true, "command"], msg);
+  // one command, one use, one expiry: every force line names the reviewer target
+  assert.deepEqual(m.h.lines().filter((c) => c.event === "force").map((c) => [c.action, c.target, c.member]),
+    [["set", "reviewer", "haiku"], ["used", "reviewer", "haiku"], ["expired", "reviewer", "haiku"]], msg);
+  assert.deepEqual(m.h.f.entries.filter((e) => e.type === REVIEWER_TYPE).at(-1)!.data, { cleared: true }, msg);
+  // negative: the override is over, so the next review is the gate's own again
+  const y = await m.start("y");
+  m.r.commit("y.ts", "y\n", "y", y.worktree);
+  assert.equal((await m.merge()).status, "merged", msg);
+  const last = m.h.lines().filter((c) => c.event === "review").at(-1)!;
+  assert.equal(last.member, m.h.router.settings.overseer.member, msg);
+  for (const k of ["forced", "forceSource", "routedModel", "routedEffort"]) assert.ok(!(k in last), `${msg}: ${k} once it expired`);
 });
 
 test("no spawn API (design §3.0.4): review-unavailable without a spawn, main unchanged", async () => {

@@ -3,7 +3,9 @@
 import type { PolicyResult } from "../core/api.ts";
 import { createOverseer, verdictSubmit, type Budget, type OverseerDeps, type RunArgs } from "../core/local/overseer.ts";
 import type { Verdict } from "../core/local/verdict.ts";
-import type { OverseerSettings } from "../core/types.ts";
+import type { OverseerSettings, ThinkingLevel } from "../core/types.ts";
+import type { ActiveReviewer } from "../core/force.ts";
+import type { ForcePort } from "../core/forceinstall.ts";
 import { harness } from "./harness.ts";
 
 export type Ok = Exclude<PolicyResult, { reject: string }>;
@@ -43,3 +45,14 @@ export function rig(o: { overseer?: Partial<OverseerSettings>; budget?: Partial<
   const spawned = (i = -1) => { const s = h.a.apiSpawns.at(i)!; const p = s.policy as Ok; return [s.args.name, p.model, p.thinkingLevel]; };
   return { h, d, ov, script, on, entries, warnings, tool, spawned, run };
 }
+
+/** A fake `OverseerDeps.force` port (`/force reviewer`, Q1): `rev` is the override the port hands out (undefined: none), and
+ *  `uses()` counts the `reviewerUsed()` calls (Q5: one per run, at its first started attempt). */
+export function forcePort(rev?: ActiveReviewer) {
+  let used = 0;
+  const port: ForcePort = { active: () => undefined, used: () => {}, reviewer: () => rev, reviewerUsed: () => { used += 1; } };
+  return { port, uses: () => used };
+}
+/** A reviewer override as the port answers it: a member name, the command's effort when it gave one. */
+export const reviewer = (member: string, effort?: ThinkingLevel): ActiveReviewer =>
+  ({ member, source: "command", ...(effort !== undefined && { thinkingLevel: effort }) });

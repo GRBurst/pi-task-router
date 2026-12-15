@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PROMPT, verdictSubmit } from "../core/local/overseer.ts";
 import { fakeApi } from "./fake-api.ts";
-import { finding, OPUS, rig, VALID, type Ok } from "./overseer-rig.ts";
+import { finding, forcePort, OPUS, reviewer, rig, VALID, type Ok } from "./overseer-rig.ts";
 
 test("happy: one quiet spawn by main with a 32-hex ticket; a valid submit is recorded, the child killed, one review entry", async () => {
   const r = rig();
@@ -356,6 +356,108 @@ test("review L7 F9: the clock stops while a submission is checked: a resubmit af
   assert.equal(res.ok, true, JSON.stringify(res));
   assert.equal(r.h.a.apiSpawns.length, 1, "no timeout, no second attempt");
   assert.equal(n, 2);
+});
+
+// `/force reviewer` on the legacy gate (no `choice`: pickMember's budget path) sits *above* the budget ladder (Q1): it replaces
+// `overseer.member` and `fallbackMember` on every attempt of the run, and it is never held or charged, so no budget entry and no
+// `opusUsed` movement. It changes who reviews, never whether: a steer at `steerBudget` is still skipped.
+const HAIKU = "anthropic/claude-haiku-5-5";
+const reviewLine = (r: ReturnType<typeof rig>) => r.h.lines().find((l) => l.event === "review")!;
+const models = (r: ReturnType<typeof rig>): [string, string][] =>
+  r.h.a.apiSpawns.map((s) => { const p = s.policy as Ok; return [p.model, p.thinkingLevel as string]; });
+
+test("/force reviewer (legacy gate): both attempts on the override, above the budget ladder; uncharged; steer skip stays", async () => {
+  const msg = "pi-task-router: the override member runs every attempt of a run";
+  // with budget room the routed counterfactual is the Opus pick; with the budget spent it is the fallback's
+  for (const [name, used, routed, routedEffort] of [["room", 0, OPUS, "high"], ["spent", 15, SONNET, "xhigh"]] as const) {
+    const r = rig({ budget: { opusUsed: used } });
+    const f = forcePort(reviewer("haiku"));
+    r.d.force = f.port;
+    r.on.each = async () => { await r.tool().execute(VALID); };
+    const res = await r.run();
+    assert.ok(res.ok, `${msg}: ${name}`);
+    assert.deepEqual(r.spawned(), ["ovs-merge-1", HAIKU, "high"], `${msg}: ${name}`);
+    assert.deepEqual([res.member, res.model], ["haiku", HAIKU], `${msg}: ${name}`);
+    assert.deepEqual(r.d.budget, { opusUsed: used, steerUsed: 0 }, `${msg}: ${name}, uncharged`);
+    assert.deepEqual(r.entries.map((e) => e.type), ["task-router/review"], `${msg}: ${name}, no budget entry`);
+    const l = reviewLine(r);
+    assert.deepEqual([l.member, l.model, l.fallback, l.forced, l.forceSource, l.routedModel, l.routedEffort],
+      ["haiku", HAIKU, undefined, true, "command", routed, routedEffort], `${msg}: ${name}, its line`);
+    assert.equal(f.uses(), 1, `${msg}: ${name}, the run used the override once`);
+    // attempt 1 fails: attempt 2 keeps the override member with `fallback: error`, never the budget's fallback member
+    const x = rig({ budget: { opusUsed: used } });
+    x.d.force = forcePort(reviewer("haiku")).port;
+    x.script.push(() => x.h.a.emit({ type: "kill", name: "ovs-merge-1", ts: 0 }));
+    x.on.each = async () => { await x.tool().execute(VALID); };
+    assert.ok((await x.run()).ok, `${msg}: ${name}, attempt 2`);
+    assert.deepEqual(x.h.a.apiSpawns.map((s) => s.args.name), ["ovs-merge-1", "ovs-merge-2"], `${msg}: ${name}`);
+    assert.deepEqual(models(x), [[HAIKU, "high"], [HAIKU, "high"]], `${msg}: ${name}`);
+    assert.deepEqual(x.h.lines().filter((c) => c.event === "review").map((c) => [c.attempt, c.member, c.fallback ?? null]),
+      [[1, "haiku", null], [2, "haiku", "error"]], `${msg}: ${name}, no budget fallback`);
+    assert.deepEqual(x.d.budget, { opusUsed: used, steerUsed: 0 }, `${msg}: ${name}, uncharged`);
+  }
+  // the command's effort stands over the member's own highest
+  const e = rig();
+  e.d.force = forcePort(reviewer("haiku", "medium")).port;
+  e.on.each = async () => { await e.tool().execute(VALID); };
+  assert.ok((await e.run()).ok, msg);
+  assert.deepEqual(e.spawned(), ["ovs-merge-1", HAIKU, "medium"], `${msg}: the override's effort`);
+  // a steer at steerBudget is skipped before any override reaches it
+  const st = rig({ budget: { steerUsed: 3 } });
+  st.d.force = forcePort(reviewer("haiku")).port;
+  assert.deepEqual(await st.run({ role: "steer" }), { ok: false, outcome: "skipped" }, msg);
+  assert.equal(st.h.a.apiSpawns.length, 0, msg);
+  // negative: the same port without an override reviews on the Opus member, charged, and its line names no force
+  const off = rig();
+  off.d.force = forcePort(undefined).port;
+  off.on.each = async () => { await off.tool().execute(VALID); };
+  assert.ok((await off.run()).ok, msg);
+  assert.deepEqual(off.spawned(), ["ovs-merge-1", OPUS, "high"], `${msg}: no override, the budget ladder`);
+  assert.deepEqual(off.d.budget, { opusUsed: 1, steerUsed: 0 }, `${msg}: the default charge`);
+  const bare = reviewLine(off);
+  for (const k of ["forced", "forceSource", "routedModel", "routedEffort"]) assert.ok(!(k in bare), `${msg}: ${k} without an override`);
+});
+
+// Q5: the override's countdown counts *runs*, not attempts. It is consumed once, at the run's first started attempt, so a
+// `next:N` override survives N reviews (a run whose attempts retry or fall back is one review), and a run whose spawns are all
+// refused uses none.
+test("/force reviewer next:N counts runs, not attempts; a run without a started spawn uses none", async () => {
+  const msg = "pi-task-router: one review uses the override once";
+  /** A `next:<n>` override as the port answers it: the member while the countdown lasts, and one use per run that reviews on it. */
+  const countdown = (n: number) => {
+    let left = n, used = 0;
+    const port = { active: () => undefined, used: () => {}, reviewer: () => (left > 0 ? reviewer("haiku") : undefined),
+      reviewerUsed: () => { used += 1; left -= 1; } };
+    return { port, uses: () => used, left: () => left };
+  };
+  // two attempts of one failing-then-passing run are one review: one use, and the override still live for the next run
+  const r = rig();
+  const c = countdown(2);
+  r.d.force = c.port;
+  r.script.push(() => r.h.a.emit({ type: "kill", name: "ovs-merge-1", ts: 0 }));
+  r.on.each = async () => { await r.tool().execute(VALID); };
+  assert.ok((await r.run()).ok, msg);
+  assert.deepEqual(r.h.a.apiSpawns.map((s) => s.args.name), ["ovs-merge-1", "ovs-merge-2"], msg);
+  assert.equal(c.uses(), 1, `${msg}: the second attempt does not spend another`);
+  assert.equal(c.left(), 1, msg);
+  assert.ok((await r.run()).ok, msg); // the next review is the override's second
+  assert.equal(c.uses(), 2, `${msg}: two reviews, two uses`);
+  assert.equal(r.spawned()[1], HAIKU, msg);
+  assert.equal((await r.run()).ok && r.spawned()[1], OPUS, `${msg}: next:2 lives two reviews`);
+  assert.equal(c.uses(), 2, msg);
+  // a run whose spawns are all refused starts no attempt, so it spends nothing; the next run still reviews on the override
+  const x = rig();
+  const k = countdown(1);
+  x.d.force = k.port;
+  x.h.a.control.spawnFail = "no free slot";
+  assert.deepEqual(await x.run(), { ok: false, outcome: "error", why: "no free slot" }, msg);
+  assert.equal(x.h.a.apiSpawns.length, 2, msg);
+  assert.equal(k.uses(), 0, `${msg}: a refused spawn uses none`);
+  x.h.a.control.spawnFail = undefined;
+  x.on.each = async () => { await x.tool().execute(VALID); };
+  assert.ok((await x.run()).ok, msg);
+  assert.equal(x.spawned()[1], HAIKU, `${msg}: the override is still live`);
+  assert.equal(k.uses(), 1, msg);
 });
 
 // L7.T17: plan_request's submit check runs the red runs (real processes); a submission arriving before the deadline is judged,

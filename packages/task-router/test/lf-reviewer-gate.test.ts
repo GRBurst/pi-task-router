@@ -7,7 +7,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { nodeRig } from "./node-rig.ts";
 import { REVISE } from "./merge-rig.ts";
-import { rig as overseerRig, VALID } from "./overseer-rig.ts";
+import { forcePort, rig as overseerRig, reviewer, VALID } from "./overseer-rig.ts";
+import type { ActiveReviewer } from "../core/force.ts";
 import { isTransient, PROMPT, verdictSubmit } from "../core/local/overseer.ts";
 import { parseSettings } from "../core/settings.ts";
 import { accepted, card, harness } from "./harness.ts";
@@ -584,6 +585,62 @@ function qwenRig(stratum: "small" | "inert-like") {
   const spawns = () => o.h.a.apiSpawns.map((s) => [s.result.ok, (s.policy as { model?: string } | undefined)?.model]);
   return { ...o, choice, run, reviews, spawns, only: (f: (model: string) => boolean) => { answers = f; } };
 }
+
+// `/force reviewer` on the local-first gate (a `choice`) sits *below* the class selection and *above* the class → tier →
+// `localFirst.reviewers` map, REV-6's qwen → cloud reroute and the D123/D127 quota downgrade (Q1). What the class decided — no
+// review, an elevated node's orthogonal check, binding versus advisory, the E3/E17 draws and the line's `reviewer` arm — is untouched.
+test("/force reviewer (local-first gate): above the reviewers map, REV-6 and the quota downgrade; the arm stays on the line", async () => {
+  const msg = "pi-task-router: the override wins over the class's reviewer";
+  const HAIKU_MODEL = "anthropic/claude-haiku-5-5", SONNET_MODEL = "anthropic/claude-sonnet-5-5", OPUS_MODEL = "anthropic/claude-opus-5-5";
+  const choice: ReviewerChoice = { reviewer: "opus", binding: true, fresh: true, orthogonal: false };
+  const line: ReviewFields = { class: "standard", classBy: [], tier: "standard", actualTier: "large", reviewer: "opus", binding: true };
+  /** An overseer on an Opus class; `localFirst.reviewers.opus` names the member the class would have run (`mapOpus`). */
+  const gate = (member?: string, mapOpus = "sonnet") => {
+    const o = overseerRig();
+    o.h.router.settings.localFirst.reviewers.opus = mapOpus;
+    o.d.force = forcePort(member === undefined ? undefined : reviewer(member)).port;
+    o.on.each = async () => { await o.tool().execute(VALID); };
+    return o;
+  };
+  // the class asks for Sonnet (the map) and the override says Haiku: Haiku runs, and the line still names the class's reviewer
+  const x = gate("haiku");
+  const res = await x.run({ choice, line, arms: ["E3=opus"] });
+  assert.ok(res.ok, msg);
+  assert.deepEqual([res.member, res.model], ["haiku", HAIKU_MODEL], `${msg}: the override, not the map`);
+  assert.equal(x.spawned()[2], "high", `${msg}: the member's own highest effort`);
+  const l = x.h.lines().find((c) => c.event === "review")!;
+  assert.deepEqual([l.member, l.model, l.reviewer, l.binding, l.arms, l.fallback, l.forced, l.forceSource, l.routedModel],
+    ["haiku", HAIKU_MODEL, "opus", true, ["E3=opus"], undefined, true, "command", SONNET_MODEL], `${msg}: its line`);
+  // negative: the same class and the same map without an override review on the map's member, and its line names no force
+  const y = gate();
+  assert.ok((await y.run({ choice, line, arms: ["E3=opus"] })).ok, msg);
+  assert.equal(y.spawned()[1], SONNET_MODEL, `${msg}: reviewers.opus`);
+  const bare = y.h.lines().find((c) => c.event === "review")!;
+  assert.deepEqual([bare.reviewer, bare.binding], ["opus", true], `${msg}: the class decides on its own`);
+  for (const k of ["forced", "forceSource", "routedModel", "routedEffort"]) assert.ok(!(k in bare), `${msg}: ${k} without an override`);
+  // an override of Sonnet on the default map: Sonnet runs where the class asked for Opus, the arm and the binding stay
+  const z = gate("sonnet", "opus");
+  assert.ok((await z.run({ choice, line })).ok, msg);
+  assert.deepEqual([z.spawned()[1], z.spawned()[2]], [SONNET_MODEL, "xhigh"], msg);
+  const zl = z.h.lines().find((c) => c.event === "review")!;
+  assert.deepEqual([zl.member, zl.reviewer, zl.binding, zl.forced, zl.routedModel, zl.routedEffort],
+    ["sonnet", "opus", true, true, OPUS_MODEL, "high"], msg);
+  // REV-6 does not reroute an overridden reviewer: a qwen override whose server is down stays on qwen, both attempts, no fall back
+  const q = qwenRig("small");
+  q.h.health.health = 0;
+  q.d.force = forcePort(reviewer("qwen-local")).port;
+  assert.deepEqual(await q.run(), { ok: false, outcome: "error", why: "task-router: qwen-local is down (its health check fails)" }, msg);
+  assert.deepEqual(q.reviews().map((l) => [l.attempt, l.member, l.outcome, l.fallback, l.reviewer]),
+    [[1, "qwen-local", "error", null, "qwen"], [2, "qwen-local", "error", "error", "qwen"]], `${msg}: no local-unavailable`);
+  assert.deepEqual(q.spawns(), [[false, undefined], [false, undefined]], msg);
+  // D123/D127: a quota gate that asks for a tier down is not offered one under the override, and its ask names the override's model
+  const w = gate("opus", "opus");
+  const asks: unknown[] = [];
+  w.d.gate = { enter: async (g) => { asks.push([g.canDrop, (g.ask as { models?: string[] }).models]); return { decision: "downgrade", tier: 1, leave() {} }; }, inFlight: () => 0 };
+  assert.ok((await w.run({ choice, line })).ok, msg);
+  assert.deepEqual(asks, [[false, [OPUS_MODEL]]], `${msg}: no tier to drop to`);
+  assert.deepEqual([w.spawned()[1], w.h.lines().find((c) => c.event === "review")!.reviewer], [OPUS_MODEL, "opus"], msg);
+});
 
 test("REV-6 qwen's server is down or has no free slot → the stratum's cloud reviewer (small: Sonnet, binding)", async () => {
   for (const [why, down] of [["down", () => ({ health: 0 })], ["busy", () => ({ slots: 503 })]] as const) {
