@@ -23,6 +23,9 @@ export type BranchStore = {
   /** As `put`, but an existing record keeps its place in the order (review F8: a rejection, a fixer's start, its report or death
    *  do not change which branch is active); its entry carries `keep: true`, so a rebuild agrees. */
   update(r: BranchRecord): void;
+  /** Every record whose `branch` is `branch`, in whichever repository holds it, in first-put order (`request_merge` with a
+   *  branch given takes its repository from the record, not from the caller's cwd: issue §2.1). */
+  byBranch(branch: string): BranchRecord[];
   /** D38: the newest-put record whose state is `active`; never a hand-made one (review F8). */
   active(): BranchRecord | undefined;
   /** The newest-put record whose state is one of `states` (request_merge without a branch: the active one, else one a fixer owns
@@ -65,6 +68,7 @@ export function createBranchStore(append: (customType: string, data: unknown) =>
   return {
     all: () => [...records.values()].map((x) => structuredClone(x.r)),
     get: (repo, branch) => { const x = records.get(keyOf(repo, branch)); return x && structuredClone(x.r); },
+    byBranch: (branch) => [...records.values()].filter((x) => x.r.branch === branch).map((x) => structuredClone(x.r)),
     put(r) { set(r); append(BRANCH_TYPE, structuredClone(r)); },
     update(r) { set(r, true); append(BRANCH_TYPE, { ...structuredClone(r), keep: true }); },
     active: () => latest(["active"]),

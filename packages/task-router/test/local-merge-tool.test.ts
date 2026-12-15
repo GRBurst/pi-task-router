@@ -56,6 +56,14 @@ test("request_merge: merged → text and details = the MergeResult, no isError",
   assert.ok(m.h.a.apiSpawns[0]!.args.message.includes("Summary from the author: adds x"));
 });
 
+// Issue §5.2: a merge that named no repository is how a different repository got merged unnoticed.
+test("issue §5.2: the merged detail names the repository", async () => {
+  const m = await rig();
+  const d = (await m.call({ summary: "adds x" })).details as MergeResult;
+  assert.equal(d.status, "merged", d.detail);
+  assert.ok(d.detail.startsWith(`merged lm/x into main at ${d.commit!.slice(0, 7)} in ${m.r.dir}`), d.detail);
+});
+
 test("request_merge: revise and refused are no errors; the findings follow the detail", async () => {
   const m = await rig();
   m.verdicts.push(REVISE);

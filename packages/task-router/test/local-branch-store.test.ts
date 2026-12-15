@@ -117,6 +117,23 @@ test("review F8: update keeps a record's place in the active order; a rebuild ag
   assert.deepEqual(back.get("/r/x", "lm/a"), rec({ branch: "lm/a", rejections: 1 }), "the record as stored, without the order mark");
 });
 
+// Issue §2.1 (§5.1): `request_merge` with a branch given takes the repository from the record that holds it, so the store
+// answers by branch name, across repositories.
+test("byBranch: every record of a branch name, in any repository, in first-put order; copies of the records", () => {
+  const { s } = store();
+  assert.deepEqual(s.byBranch("lm/a"), []);
+  s.put(rec({ repo: "/r/x", branch: "lm/a" }));
+  s.put(rec({ repo: "/r/y", branch: "lm/b" }));
+  s.put(rec({ repo: "/r/z", branch: "lm/a", state: "merged", rejections: 1 }));
+  s.update(rec({ repo: "/r/w", branch: "lm/a" })); // an update keeps its place: last of the three
+  assert.deepEqual(s.byBranch("lm/a").map((r) => [r.repo, r.state]), [["/r/x", "active"], ["/r/z", "merged"], ["/r/w", "active"]]);
+  assert.deepEqual(s.byBranch("lm/b").map((r) => r.repo), ["/r/y"]);
+  assert.deepEqual(s.byBranch("lm/none"), []);
+  const held = s.byBranch("lm/a");
+  held[0]!.state = "abandoned";
+  assert.equal(s.get("/r/x", "lm/a")!.state, "active", "a copy");
+});
+
 test("review F8: update of an unknown record adds it; a hand-made record is never active() or latest()", () => {
   const { s } = store();
   s.update(rec({ branch: "hand", handmade: true }));

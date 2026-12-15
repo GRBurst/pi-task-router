@@ -16,6 +16,8 @@ async function ready(settings?: Record<string, unknown>) {
 }
 /** LT-3: the sentence a merged detail ends with when `removeAfterMerge` removed both the worktree and the branch. */
 const removed = (m: { rec: { worktree: string } }): string => `; removed worktree ${m.rec.worktree} and branch lm/x (nothing left to clean up)`;
+/** Issue §5.2: a merged detail names the repository it merged in. */
+const at = (m: { r: { dir: string } }, c: string): string => `merged lm/x into main at ${c.slice(0, 7)} in ${m.r.dir}`;
 const hasRef = (m: Awaited<ReturnType<typeof ready>>, ref: string): boolean => {
   try { m.r.git(["rev-parse", "--verify", "--quiet", ref]); return true; } catch { return false; }
 };
@@ -27,7 +29,7 @@ test("AC-M3 ff-only: main checked out in a worktree fast-forwards to the reviewe
   assert.equal(res.commit, m.c);
   assert.equal(res.reviewId, "rv-1");
   assert.equal(res.pushed, undefined);
-  assert.equal(res.detail, `merged lm/x into main at ${m.c.slice(0, 7)}${removed(m)}`, "merged detail gains the LT-3 suffix (default removeAfterMerge)");
+  assert.equal(res.detail, `${at(m, m.c)}${removed(m)}`, "merged detail names the repository and gains the LT-3 suffix (default removeAfterMerge)");
   assert.equal(m.mainSha(), m.c, "main's tip is the reviewed commit");
   assert.equal(m.r.git(["rev-parse", "HEAD"]), m.c, "the main checkout moved with it");
   assert.ok(existsSync(join(m.r.dir, "x.ts")));
@@ -77,7 +79,7 @@ test("push on: main is pushed to the remote; pushed: true", async () => {
   const res = await m.merge();
   assert.equal(res.status, "merged", JSON.stringify(res));
   assert.equal(res.pushed, true);
-  assert.equal(res.detail, `merged lm/x into main at ${m.c.slice(0, 7)}; pushed to origin${removed(m)}`, "merged detail gains the LT-3 suffix (default removeAfterMerge)");
+  assert.equal(res.detail, `${at(m, m.c)}; pushed to origin${removed(m)}`, "merged detail gains the LT-3 suffix (default removeAfterMerge)");
   assert.equal(m.r.git(["rev-parse", "main"], remote), m.c);
 });
 
@@ -86,7 +88,7 @@ test("push failing: the merge stands; pushed: false and git's reason", async () 
   const res = await m.merge();
   assert.equal(res.status, "merged");
   assert.equal(res.pushed, false);
-  assert.ok(res.detail.startsWith(`merged lm/x into main at ${m.c.slice(0, 7)}; push to nowhere failed: `), res.detail);
+  assert.ok(res.detail.startsWith(`${at(m, m.c)}; push to nowhere failed: `), res.detail);
   assert.equal(m.mainSha(), m.c);
 });
 
@@ -105,20 +107,20 @@ test("LT-3: the merged detail says what the cleanup removed; a failed or partial
   const ok = await ready();
   const res = await ok.merge();
   assert.equal(res.status, "merged", JSON.stringify(res));
-  assert.equal(res.detail, `merged lm/x into main at ${ok.c.slice(0, 7)}; removed worktree ${ok.rec.worktree} and branch lm/x (nothing left to clean up)`);
+  assert.equal(res.detail, `${at(ok, ok.c)}; removed worktree ${ok.rec.worktree} and branch lm/x (nothing left to clean up)`);
   // the worktree stays (git refuses): the branch is not tried, the detail names the failure only
   const kept = await ready();
   kept.ports.git = { ...kept.git, worktreeRemove: async () => ({ ok: false as const, err: "worktree is locked" }) };
   const failed = await kept.merge();
   assert.equal(failed.status, "merged", JSON.stringify(failed));
-  assert.equal(failed.detail, `merged lm/x into main at ${kept.c.slice(0, 7)}; cleanup failed: worktree is locked`);
+  assert.equal(failed.detail, `${at(kept, kept.c)}; cleanup failed: worktree is locked`);
   assert.ok(existsSync(kept.rec.worktree));
   // partial (L5): the worktree is gone, `branch -d` failed; the detail reports the failure only
   const half = await ready();
   half.ports.git = { ...half.git, branchDelete: async () => ({ ok: false as const, err: "branch not fully merged" }) };
   const partial = await half.merge();
   assert.equal(partial.status, "merged", JSON.stringify(partial));
-  assert.equal(partial.detail, `merged lm/x into main at ${half.c.slice(0, 7)}; cleanup failed: branch not fully merged`);
+  assert.equal(partial.detail, `${at(half, half.c)}; cleanup failed: branch not fully merged`);
   assert.equal(existsSync(half.rec.worktree), false);
   assert.equal(hasRef(half, "refs/heads/lm/x"), true);
 });

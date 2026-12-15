@@ -361,7 +361,7 @@ async function enqueue(p: MergePorts, input: Input, cwd: string): Promise<Queued
   const active = p.branches.active() ?? p.branches.latest(["fixer", "blocked"]);
   const named = typeof input.branch === "string" && input.branch !== "";
   const branch = named ? input.branch!.replace(/^refs\/heads\//, "") : active?.branch;
-  const repo = named ? await p.git.root(cwd) : active?.repo;
+  const repo = named ? (await repoOf(p, branch!, cwd)).repo : active?.repo;
   if (branch === undefined || repo === undefined) return undefined;
   const tree = p.nodes!.tree.tree(), node = nodeOfBranch(tree, branch);
   if (node?.profile !== "local-first") return undefined;
@@ -499,13 +499,33 @@ async function policyAt(p: MergePorts, repo: string, mainSha: string, inertCheck
   return { policy: read.policy, ctx: { glob: globMatch, plansDir, isSplit: (x) => isSplitFile(plansDir, x), policyFile, inertChecked } };
 }
 
+/** The repository of a named branch (issue §2.1, §5.1): the record that holds it, which knows `repo` and `worktree`; the caller's
+ *  working directory answers only when no record holds it (a hand-made branch, a session that never called `start_branch`).
+ *  `held`: every record of that branch, so a caller can refuse the ambiguity instead of picking one (§5.2); the merge queue uses
+ *  the same lookup, so its lock is the pipeline's repository. */
+async function repoOf(p: Pick<MergePorts, "git" | "branches">, branch: string, cwd: string): Promise<{ repo?: string; held: BranchRecord[] }> {
+  const held = p.branches.byBranch(branch);
+  if (held.length > 1) return { held };
+  return { repo: held.length === 1 ? held[0]!.repo : await p.git.root(cwd), held };
+}
+/** §5.2: several repositories hold a record for the branch. None is picked; every one is named. `no-worktree` is this step's
+ *  reason (the branch's work is not here to be merged): the outcome log's `merge.reason` list (docs/outcome-log.md) has no code
+ *  of its own, and its `reason` values only grow with a schema note. */
+const ambiguous = (branch: string, repos: readonly string[]): MergeResult =>
+  done("refused", "no-worktree", `${branch} is recorded in more than one repository (${repos.join(", ")}); request_merge takes no `
+    + "repository, so start the branch there with start_branch and request the merge without a branch");
+
 async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): Promise<MergeResult | "moved"> {
   const s = p.settings, g = s.mergeGate, git = p.git;
   // ── 1 resolve: the repository, the branch (given, else the active one), its worktree, the main branch, the commit ──
   const active = p.branches.active() ?? p.branches.latest(["fixer", "blocked"]);
   let repo: string | undefined, branch: string;
-  if (typeof input.branch === "string" && input.branch !== "") { repo = await git.root(cwd); branch = input.branch.replace(/^refs\/heads\//, ""); }
-  else if (active) { repo = active.repo; branch = active.branch; }
+  if (typeof input.branch === "string" && input.branch !== "") {
+    branch = input.branch.replace(/^refs\/heads\//, "");
+    const at = await repoOf(p, branch, cwd);
+    if (at.held.length > 1) { seen.branch = branch; return ambiguous(branch, at.held.map((r) => r.repo)); }
+    repo = at.repo;
+  } else if (active) { repo = active.repo; branch = active.branch; }
   else return done("refused", "no-worktree", "no branch is given and none is active; start_branch makes one");
   seen.branch = branch;
   if (repo === undefined) return gitError(`${cwd} is not in a git repository`);
@@ -852,7 +872,8 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     return { ...no, reviewId };
   }
   Object.assign(seen, { base: target.sha, target: target.name, repo, repoId: await repoIdOf(git, repo) }); // LOG-1: what a revert needs
-  let detail = `merged ${branch} into ${target.name} at ${commit.slice(0, 7)}${adv.push}`;
+  // Issue §5.2: the repository, or a merge of another repository goes unnoticed
+  let detail = `merged ${branch} into ${target.name} at ${commit.slice(0, 7)} in ${repo}${adv.push}`;
   const pushed = adv.pushed;
   // CON-9: the leaf joins its parent's batch, or closes the open one; batched, the parent reviews it before it merges up
   const unbatched = batchLeaf && p.nodes!.tree.apply({ op: "batch", node: target.parent!.id, leaf: batchLeaf, cap: batchLimit });

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { BRANCH_STATES } from "../core/local/branches.ts";
 import { REASONS, reasonText, refusal } from "../core/local/merge.ts";
 import type { Facts, MergeReason } from "../core/local/merge.ts";
-import { tempBase } from "./git-repo.ts";
+import { tempBase, tempRepo } from "./git-repo.ts";
 import { mergeRig } from "./merge-rig.ts";
 
 test("refusal: the table over every Facts, in the fixed order of S26", () => {
@@ -149,6 +149,37 @@ test("a branch made by hand in a worktree (D40) passes steps 1–3; a directory 
   const res2 = await m.merge({ branch: "hand" }, tempBase().base);
   assert.equal(res2.status, "error");
   assert.equal(res2.reason, "git");
+});
+
+// Issue §2.1 (§5.1): a named branch's repository comes from the branch record, which holds `repo` and `worktree`; the caller's
+// cwd answers only when no record holds the branch (the two tests above). §5.2: several repositories holding the name are
+// refused, every one named, and none is picked.
+test("issue §2.1: a recorded branch merges in its record's repository, not in the cwd's — a repository, or none at all", async () => {
+  const m = await ready();
+  const other = tempRepo();
+  const theirMain = other.git(["rev-parse", "main"]);
+  const res = await m.merge({ branch: "lm/x" }, other.dir);
+  assert.equal(res.status, "merged", res.detail);
+  assert.equal(m.mainSha(), res.commit, "the record's repository moved");
+  assert.equal(other.git(["rev-parse", "main"]), theirMain, "the cwd's repository did not");
+  const n = await ready();
+  const nowhere = await n.merge({ branch: "lm/x" }, tempBase().base); // a session whose cwd is a folder of repositories
+  assert.equal(nowhere.status, "merged", nowhere.detail);
+  assert.equal(n.mainSha(), nowhere.commit);
+});
+
+test("issue §5.2: two repositories holding the same branch name are refused, both named", async () => {
+  const m = await ready();
+  const other = tempRepo();
+  const wt = join(other.base, "second");
+  other.git(["worktree", "add", "-q", "-b", "lm/x", wt]);
+  other.commit("y.ts", "y\n", "y", wt);
+  m.store.put({ repo: other.dir, branch: "lm/x", worktree: wt, base: "main", state: "active", rejections: 0, fixerRuns: 0 });
+  const res = await refused(m, "no-worktree", { branch: "lm/x" });
+  assert.equal(res.detail.includes(m.r.dir), true, res.detail);
+  assert.equal(res.detail.includes(other.dir), true, res.detail);
+  assert.equal(res.detail, `lm/x is recorded in more than one repository (${m.r.dir}, ${other.dir}); request_merge takes no `
+    + "repository, so start the branch there with start_branch and request the merge without a branch");
 });
 
 // ── step 5: checks (L6.T7, AC-M2 `check`) ──
