@@ -1,6 +1,8 @@
 # A reviewer per profile: placement follows the card's kind, the review follows one member
 
-`Status: open`
+Status: **closed, not built**, 2026-12-15. The ask stays recorded as asked, and §6 is corrected in place:
+the "cheaper step" it named does not exist, because the legacy gate has no class at all — which is what §3 of
+this issue already said and §6 contradicted. Nothing is built for this issue. See §6.
 
 The router places a child by its card's kind — every lever of `BUILTIN_PROFILES`
 (`packages/task-router/core/settings.ts:20`) is per kind, and a consumer's
@@ -84,11 +86,46 @@ touch a risk glob, which is why the classes and the policy file exist.
 
 ## 6. What would settle it
 
-A profile key is the smaller change and the weaker signal. The cheaper step
-toward the same goal — cheap work, cheap review — is to bring the class system
-to the legacy gate, where the reviewer is already chosen by the diff's size, its
-risk globs and the policy file, and to leave `overseer.member` as the floor for
-whatever the class does not cover. Until a merge log shows which selector
-predicts a caught defect, that is the shape I would build; a `profiles.<kind>.reviewer`
-is the shape to build only if the author turns out to carry information the
-class does not.
+A profile key is the smaller change and the weaker signal.
+
+**The cheaper step this section used to name is not the cheaper step.** It read
+that the way to cheap work with cheap review is to bring the class system to the
+legacy gate, "where the reviewer is already chosen by the diff's size, its risk
+globs and the policy file". The merge gate does not choose unless the session is
+local-first. `pickMember`'s first branch (`core/local/overseer.ts:192`) is the
+only reader of a class-derived reviewer, and the `choice` the merge gate hands
+`overseer.run` (`core/local/merge.ts:955`) is assigned only under its `if (lf)`: at
+`:715-716` for a leaf merge, at `:939` inside `reviewBatch`, with
+`lf = self?.profile === "local-first"` at `:566`. Four other contacts pass a
+`choice` of their own, and all four are local-first machinery: the plan review
+(`core/local/planreview.ts:109`, its reviewer from `planReviewer` at `:34`), the
+corrective contact (`core/local/corrective.ts:97`, derived at `:90`), the fit
+check (`core/local/fit.ts:114`) and the spot-check (`core/local/spot.ts:65`).
+None of them is the merge gate. So that gate runs the budget ladder —
+`overseer.member`, then `overseer.fallbackMember` — and the second rung exists
+only where the session cap applies, since `pickMember`'s `room` is `!capped || …`
+(`core/local/overseer.ts:193`) while the shell installs `capped: () => !local()`
+(`core/local/install.ts:147`, CON-11, over `local` at `:126`): in a local session
+the budget never binds, nothing is charged, and a plain branch merged there always
+runs on `overseer.member`. That is what §3's fourth bullet already said, and §6
+contradicted it. Bringing the classes to the merge gate is a new build, not a move
+of an existing one.
+
+**The path with no choice at all is also not rare.** A plan unit stays a plain
+branch (`core/local/branchtool.ts:88-93`), a branch made by hand has no node, and
+a cloud-first session has no local-first node; each of those reaches
+`overseer.member` with no class and no `localFirst.reviewers` in the picture.
+Other contacts sit outside the class system and are not reviews either:
+`CONTACT_KIND` (`core/local/overseer.ts:143-144`) classes a `plan-author` contact
+as a `worker` and a `steer` as a `corrective`, and a merge with no node never
+reaches the class system at all, `lf` being false at `:566`.
+
+**Closed for now (2026-12-15, owner).** Neither shape is built. `overseer.member`
+and `overseer.budget` stay the answer to what review costs, and the classes stay
+the answer to what review needs, in one of the two gates. The shape worth building
+if this is reopened is the corrected one — the class system carried to the legacy
+gate, with `overseer.member` as the floor for whatever the class does not cover —
+and even that only once a merge log shows which selector predicts a caught
+defect. A `profiles.<kind>.reviewer` stays the shape to build only if the author
+turns out to carry information the class does not, which §4's evidence says is
+the wrong signal to key on.
