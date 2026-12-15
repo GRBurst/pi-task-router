@@ -7,7 +7,7 @@ import type { Card, RouterSettings } from "../types.ts";
 import type { LadderReason, MergeInput, MQueueOutcome, ReviewFields } from "../outcome.ts";
 import type { Arms, Classification, ClassifyContext, Policy, ReviewerChoice, ReviewerName } from "../strategy/types.ts";
 import { armsToLines } from "../strategy/arms.ts";
-import { localFirst, reviewLineArms, strength } from "../strategy/local-first.ts";
+import { familyOf, localFirst, reviewLineArms, strength } from "../strategy/local-first.ts";
 import { type PolicyGit, readPolicy, settingsPolicy } from "./policyfile.ts";
 import type { Finding } from "./verdict.ts";
 import { LIVE, type BranchRecord, type BranchStore } from "./branches.ts";
@@ -89,11 +89,22 @@ export function reasonText(r: MergeReason, x: Record<string, string>): string {
 // ── step 7: approvals (design §3.4.3) ──
 export const APPROVAL_TYPE = "task-router/approval";
 export type ApprovalKey = { repo: string; branch: string; commit: string; tree: string };
-/** The local-first reviewer an approval came from (review lf56 m6). */
-export type ApprovedBy = { reviewer: ReviewerName; binding: boolean };
+/** The local-first reviewer an approval came from (review lf56 m6). `member`, `model` (owner, 2026-12-15): the member and the
+ *  model a review ran on under a `/force reviewer` override, recorded when it ran under one and nowhere else; their presence
+ *  ranks the approval by the family of that model (`familyOf`, D127) and not by the class's reviewer, and a model whose family
+ *  cannot be detected carries no strength at all. */
+export type ApprovedBy = { reviewer: ReviewerName; binding: boolean; member?: string; model?: string };
+/** The strength an approval carries (owner, 2026-12-15): the family of the model that ran when the entry names one — D127's
+ *  rule, and no strength at all when its id names no family, so it is reused only where none is asked — else the class's
+ *  reviewer's own strength, as review lf56 m6 had it. */
+const rankOf = (by: { reviewer?: ReviewerName; binding?: boolean; model?: string }): number | undefined => {
+  if (by.model !== undefined) { const f = familyOf(by.model); return f === undefined ? undefined : strength(f, by.binding ?? false); }
+  return by.reviewer !== undefined && by.binding !== undefined ? strength(by.reviewer, by.binding) : undefined;
+};
 export type Approvals = {
   /** The approval of `k`; with `need` (the current choice's `strength`, local-first) only one by a reviewer at least that strong:
-   *  an approval without a reviewer (the legacy gate's) holds only where `need` is absent or 0. */
+   *  an approval without a reviewer (the legacy gate's) holds only where `need` is absent or 0. An approval of a review that ran
+   *  under a `/force reviewer` override is ranked by the family of the model that ran (owner, 2026-12-15). */
   find(k: ApprovalKey, need?: number): string | undefined;
   add(k: ApprovalKey, reviewId: string, by?: ApprovedBy): void;
   rebuild(entries: readonly unknown[]): void;
@@ -109,7 +120,7 @@ export function createApprovals(append: (customType: string, data: unknown) => v
       return a && (!need || (a.strength ?? 0) >= need) ? a.reviewId : undefined;
     },
     add(k, reviewId, by) {
-      ids.set(keyOf(k), { reviewId, ...(by && { strength: strength(by.reviewer, by.binding) }) });
+      ids.set(keyOf(k), { reviewId, ...(by && { strength: rankOf(by) }) });
       append(APPROVAL_TYPE, { repo: k.repo, branch: k.branch, commit: k.commit, tree: k.tree, reviewId, ...by });
     },
     rebuild(entries) {
@@ -119,7 +130,11 @@ export function createApprovals(append: (customType: string, data: unknown) => v
         if (x?.customType !== APPROVAL_TYPE || typeof x.data !== "object" || x.data === null) continue;
         const d = x.data;
         if (![d.repo, d.branch, d.commit, d.tree, d.reviewId].every((v) => typeof v === "string" && v !== "")) continue;
-        const by = REVIEWERS.includes(d.reviewer) && typeof d.binding === "boolean" ? strength(d.reviewer as ReviewerName, d.binding) : undefined;
+        // owner, 2026-12-15: a restart keeps the attribution and the ranking both — the entry of a review that ran under an
+        // override ranks by the family of the model it names, the others by the class's reviewer
+        const model = typeof d.model === "string" && d.model !== "" ? d.model : undefined;
+        const by = rankOf({ ...(REVIEWERS.includes(d.reviewer) && typeof d.binding === "boolean"
+          && { reviewer: d.reviewer as ReviewerName, binding: d.binding as boolean }), ...(model !== undefined && { model }) });
         ids.set(keyOf(d as ApprovalKey), { reviewId: d.reviewId as string, ...(by !== undefined && { strength: by }) });
       }
     },
@@ -855,7 +870,10 @@ async function pipeline(p: MergePorts, input: Input, cwd: string, seen: Seen): P
     if (out.ok) {
       reviewId = out.reviewId;
       shadowed = { reviewId, input: text, paths, arms: lineArms };
-      p.approvals.add(key, reviewId, choice && { reviewer: choice.reviewer, binding: choice.binding }); // never "none" here
+      // owner, 2026-12-15: a review that ran under a `/force reviewer` override is recorded as the member that ran, beside the
+      // class's reviewer, and ranked by the family of the model it ran on; every other approval is what review lf56 m6 left it
+      p.approvals.add(key, reviewId, choice && { reviewer: choice.reviewer, binding: choice.binding,
+        ...(out.forced && { member: out.member, model: out.model }) }); // never "none" here
     } else if (armsToLines(drawn).some((a) => a.startsWith("E17="))) {
       // rv-lf18 M2 (REV-11): an advisory E17 review that gave no verdict (it let the merge go) is shadowed at the same share, keyed by the
       // commit: the shadowed subset must not exclude the reviews that failed, a failure that differs by arm (qwen fails more often)

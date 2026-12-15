@@ -3,6 +3,7 @@
 // (`tierOfLines`), never the session's drawn one. The inert cells are normalised here, not left to the caller (LF6 review M1):
 // the class `inert` gets no review at any size (design §5.3, REV-10: S39's small/inert cell is corrected), and a non-inert class
 // never reads the actual tier `inert`, which would be a model-declared exemption (MGS §2.1): it is read as small. Pure: no I/O.
+import { inFamily } from "./types.ts";
 import type { Arms, ReviewerChoice, ReviewerName, RiskClass, Tier } from "./types.ts";
 
 type Part = { reviewer: ReviewerName | "none"; binding: boolean; stratum?: "small" | "inert-like" };
@@ -10,6 +11,13 @@ const STRENGTH: Record<Exclude<ReviewerName, "qwen"> | "none", number> = { none:
 /** S39: qwen is the strength of its role, `qwen-advisory` 1 (= haiku), `qwen-binding` 2 (= sonnet); LF18 returns it (E17). */
 export const strength = (reviewer: ReviewerName | "none", binding: boolean): number =>
   reviewer === "qwen" ? (binding ? STRENGTH.sonnet : STRENGTH.haiku) : STRENGTH[reviewer];
+
+/** The families by the strength of their role, strongest first: an id that names two of them is read as the strongest.
+ *  Owner, 2026-12-15 (the `/force reviewer` override, Q1): the reviewer a model *is*, by D127's one family rule (`inFamily`,
+ *  the seam's types file) over the closed `ReviewerName` set. `undefined` when no name is in the id: a model whose family
+ *  cannot be detected carries no strength, so an approval of a review it ran is reused only where none is asked. */
+const FAMILIES: readonly ReviewerName[] = ["opus", "sonnet", "haiku", "qwen"];
+export const familyOf = (model: string): ReviewerName | undefined => FAMILIES.find((f) => inFamily(model, f));
 const NONE: Part = { reviewer: "none", binding: false };
 const OPUS: Part = { reviewer: "opus", binding: true };
 

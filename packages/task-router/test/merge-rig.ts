@@ -2,6 +2,7 @@
 // store, the real check runner and either a counting overseer whose verdicts are scripted (`mergeRig`) or the shell's own
 // overseer against the fake actor API, whose children submit scripted verdicts (`reviewRig`).
 import { join } from "node:path";
+import type { Forced } from "../core/outcome.ts";
 import { createBranchStore } from "../core/local/branches.ts";
 import type { BranchRecord, BranchStore } from "../core/local/branches.ts";
 import { createGit, gitRunner } from "../core/local/git.ts";
@@ -58,19 +59,23 @@ export function mergeRig(o: { settings?: Record<string, unknown>; local?: boolea
   const reviews: RunArgs<unknown>[] = [];
   /** `review`: runs inside each review (a test changes the worktree meanwhile). */
   const hooks: { review?: (a: RunArgs<unknown>) => void | Promise<void> } = {};
+  /** What the review runs on: the member and the model of its run, and the `Forced` of a run under a `/force reviewer` override
+   *  (owner, 2026-12-15). The default is the class's own Opus reviewer, unforced; a test that overrides the reviewer sets it. */
+  const ran: { member: string; model: string; forced?: Forced } = { member: "opus", model: "anthropic/claude-opus-5-5" };
   const overseer = {
     ready: () => true,
     async run<T>(a: RunArgs<T>): Promise<RunResult<T>> {
       reviews.push(a as RunArgs<unknown>);
       await hooks.review?.(a as RunArgs<unknown>);
       const v = verdicts.shift() ?? APPROVE;
-      a.onAttempt?.({ member: "opus", model: "anthropic/claude-opus-5-5" });
-      return v === "fail" ? { ok: false, outcome: "error" } : { ok: true, value: v as T, reviewId: `rv-${reviews.length}`, member: "opus", model: "anthropic/claude-opus-5-5" };
+      a.onAttempt?.({ member: ran.member, model: ran.model });
+      return v === "fail" ? { ok: false, outcome: "error" }
+        : { ok: true, value: v as T, reviewId: `rv-${reviews.length}`, member: ran.member, model: ran.model, ...(ran.forced && { forced: ran.forced }) };
     },
   };
   const approvals = createApprovals(append);
   const c = common(r, git, store, settings, { overseer, approvals, append, local: () => o.local ?? true });
-  return { r, git, store, entries, settings, verdicts, reviews, hooks, overseer, approvals, ...c };
+  return { r, git, store, entries, settings, verdicts, reviews, hooks, overseer, approvals, ran, ...c };
 }
 export type MergeRig = ReturnType<typeof mergeRig>;
 

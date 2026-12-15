@@ -454,6 +454,27 @@ test("/force reviewer: every RunRole with an override live — the five review r
   }
 });
 
+// Owner, 2026-12-15: a run says it ran under the override, so the merge gate records the member that reviewed and ranks that
+// approval by its model's family (`core/local/merge.ts`, the `task-router/approval` entry) instead of the class's reviewer.
+test("/force reviewer: the run's result carries the override it ran under, and no run without one does", async () => {
+  const msg = "pi-task-router: the run names the override it ran under";
+  const r = rig();
+  r.d.force = forcePort(reviewer("haiku")).port;
+  r.on.each = async () => { await r.tool().execute(VALID); };
+  const res = await r.run();
+  assert.ok(res.ok, msg);
+  assert.deepEqual([res.member, res.model], ["haiku", HAIKU], msg);
+  assert.deepEqual(res.forced, { source: "command", routedModel: OPUS, routedEffort: "high" }, `${msg}: the pick it replaced`);
+  // negative: no override, nothing forced, so the gate keeps ranking the approval by the class's reviewer
+  const off = rig();
+  off.d.force = forcePort(undefined).port;
+  off.on.each = async () => { await off.tool().execute(VALID); };
+  const bare = await off.run();
+  assert.ok(bare.ok, msg);
+  assert.deepEqual([bare.member, bare.model], ["opus", OPUS], msg);
+  assert.ok(!("forced" in bare), `${msg}: an unforced run carries no forced`);
+});
+
 // Q5: the override's countdown counts *runs*, not attempts. It is consumed once, at the run's first started attempt, so a
 // `next:N` override survives N reviews (a run whose attempts retry or fall back is one review), and a run whose spawns are all
 // refused uses none.

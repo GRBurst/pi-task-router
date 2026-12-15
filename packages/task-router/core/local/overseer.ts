@@ -86,8 +86,10 @@ export type SubmitSpec<T> = { name: "submit_verdict" | "submit_plan" | "submit_s
   /** The review line's outcome of a submitted value that is no `Verdict` (CON-12: an amendment is `revise`); absent: `approve`. */
   outcome?(value: T): "approve" | "revise" };
 export type Budget = { opusUsed: number; steerUsed: number };
-/** `why`: the spawn refusals of the attempts that did not start (a member at its dailyCap or without a free slot). */
-export type RunResult<T> = { ok: true; value: T; reviewId: string; member: string; model: string }
+/** `why`: the spawn refusals of the attempts that did not start (a member at its dailyCap or without a free slot).
+ *  `forced` (owner, 2026-12-15): the `/force reviewer` override this run ran under — the pick it replaced — and nothing else
+ *  does, so a caller can tell a review the override moved from one the class, the ladder or the quota fallback put there. */
+export type RunResult<T> = { ok: true; value: T; reviewId: string; member: string; model: string; forced?: Forced }
                          | { ok: false; outcome: "timeout" | "error" | "invalid" | "skipped" | "aborted"; why?: string };
 /** LD14 (review F5): `cwd` is the child session's (default `base()`, the main checkout), never inside `worktree`, the tree under
  *  review, which the brief names by its absolute path: pi loads AGENTS.md and project settings from the cwd, and a branch must
@@ -431,7 +433,7 @@ export function createOverseer(d: OverseerDeps) {
       let choice = r.choice, fell = false;
       const line = (): ReviewFields | undefined => (fell && r.line && choice ? { ...r.line, reviewer: choice.reviewer as ReviewFields["reviewer"] } : r.line);
       /** `episode`: the episodes (`waitId`s, not waited out yet) an attempt's error waits out before its step reruns (REV-9 b). */
-      type Attempted = Settled<T> & { reviewId: string; member: string; model: string; episode?: string[] };
+      type Attempted = Settled<T> & { reviewId: string; member: string; model: string; episode?: string[]; forced?: Forced };
       /** One attempt on `p`'s member, held and charged against the Opus budget unless a fallback or chosen, and its line. */
       /** `spent`: the last retry of a run that ends with it; a transient error then gets `fallback: transient` on its line. */
       const once = async (p0: { member: string; effort: ThinkingLevel; fallback?: "budget" | "error" | "transient" | "local-unavailable"; chosen?: true; forced?: Forced }, model0: string,
@@ -484,7 +486,7 @@ export function createOverseer(d: OverseerDeps) {
             ...(v && { findings: v.findings.length, blocking: v.findings.filter((f) => f.blocking).length, ...(inconsistent(v) && { inconsistent: true }) }),
             commit: r.commit, branch: r.branch, ...(r.overCap && { overCap: true }), ...(p.forced && { forced: p.forced }), ...line(),
             ...(dropped && r.line?.reviewer !== undefined && { reviewer: dropped }) }, r.arms); // D123: the reviewer that ran, the E3 arm kept
-          return { ...o, reviewId, member: p.member, model, ...(episode.length > 0 && { episode }) }; // rv-lf9 M2: the member that ran (a downgrade's)
+          return { ...o, reviewId, member: p.member, model, ...(p0.forced && { forced: p0.forced }), ...(episode.length > 0 && { episode }) }; // rv-lf9 M2: the member that ran (a downgrade's), and the override it ran under (owner, 2026-12-15)
         } finally { adm?.leave(); }
       };
       const backoff = r.retryTransient ? RETRY_MS : [];
@@ -547,7 +549,7 @@ export function createOverseer(d: OverseerDeps) {
         if (o.kind !== "ok") { last = o.kind; if (o.kind === "error" && o.why) whys.push(o.why); continue; }
         d.append(REVIEW_TYPE, { reviewId: o.reviewId, role: r.role, member: o.member, ...(r.commit && { commit: r.commit }), verdict: o.value,
           ...(r.submit.name === "submit_verdict" && { approved: approve((o.value as Verdict).findings) }), ts: d.now() });
-        return { ok: true, value: o.value, reviewId: o.reviewId, member: o.member, model: o.model };
+        return { ok: true, value: o.value, reviewId: o.reviewId, member: o.member, model: o.model, ...(o.forced && { forced: o.forced }) };
       }
       return { ok: false, outcome: last, ...(whys.length && { why: [...new Set(whys)].join("; ") }) };
     },

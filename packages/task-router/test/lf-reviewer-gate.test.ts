@@ -183,6 +183,53 @@ test("REV-4 an approval holds only for a reviewer at least as strong (review lf5
   assert.deepEqual([find(k, 1), find(k, 0), find(k)], [undefined, "rv-l", "rv-l"]);
 });
 
+// Owner, 2026-12-15 (the `/force reviewer` override, Q1): a review that ran under the override records the member and the model
+// that ran, and its approval is ranked by the family of that model — D127's one rule, `inFamily` — not by the class's reviewer;
+// a model whose id names no family carries no strength, so no ranked `find` reuses it. Every other entry is as REV-4 above.
+test("an override's approval names the member that ran and is ranked by its model's family (owner, 2026-12-15)", async () => {
+  const msg = "pi-task-router: an approval of an overridden review is ranked by the member that ran";
+  const s = parseSettings({ mode: "local" }).settings;
+  const haiku = s.models.haiku!.model;
+  const k = { repo: "/repo", branch: "lm/x", commit: "c0", tree: "t0" };
+  // an Opus-class change reviewed by the override's Haiku member: it holds for a Haiku choice, never for Sonnet or Opus
+  const a = createApprovals(() => undefined);
+  a.add(k, "rv-1", { reviewer: "opus", binding: true, member: "haiku", model: haiku });
+  assert.deepEqual([a.find(k, 3), a.find(k, 2), a.find(k, 1), a.find(k)], [undefined, undefined, "rv-1", "rv-1"], msg);
+  // a model whose id names no family: no strength, so a ranked `find` does not reuse it and an unranked one still does
+  const b = createApprovals(() => undefined);
+  b.add(k, "rv-2", { reviewer: "opus", binding: true, member: "local", model: "ollama/llama-3.3-70b" });
+  assert.deepEqual([b.find(k, 1), b.find(k, 0), b.find(k)], [undefined, "rv-2", "rv-2"], msg);
+  // a restart keeps both the attribution and the ranking
+  const c = createApprovals(() => undefined);
+  c.rebuild([{ customType: APPROVAL_TYPE, data: { ...k, reviewId: "rv-1", reviewer: "opus", binding: true, member: "haiku", model: haiku } }]);
+  assert.deepEqual([c.find(k, 3), c.find(k, 1)], [undefined, "rv-1"], `${msg}: rebuilt`);
+  // negative: nothing recorded of the run, the class's own reviewer ranks it (REV-4 above)
+  const d = createApprovals(() => undefined);
+  d.add(k, "rv-3", { reviewer: "opus", binding: true });
+  assert.deepEqual([d.find(k, 3), d.find(k, 1)], ["rv-3", "rv-3"], `${msg}: the class's strength without an override`);
+  // the gate: an Opus-class change (200 lines, REV-1) reviewed under the override records the member that ran beside the class's
+  const x = await gate();
+  x.put({ "src/a.ts": 200 });
+  Object.assign(x.ran, { member: "haiku", model: haiku, forced: { source: "command", routedModel: s.models.opus!.model, routedEffort: "high" } });
+  assert.equal((await x.mergeIt()).status, "merged", msg);
+  const stored = x.entries.filter((e) => e.type === APPROVAL_TYPE).at(-1)!.data;
+  assert.deepEqual([stored.reviewer, stored.binding, stored.member, stored.model], ["opus", true, "haiku", haiku], msg);
+  // and that commit approved by the member is reviewed again where the choice asks for Opus (REV-4's rule, by family)
+  const y = await gate();
+  y.put({ "src/a.ts": 200 });
+  const commit = y.r.git(["rev-parse", y.n.branch]);
+  y.approvals.add({ repo: y.store.all().find((r) => r.branch === y.n.branch)!.repo, branch: y.n.branch, commit,
+    tree: y.r.git(["rev-parse", `${commit}^{tree}`]) }, "rv-h", { reviewer: "opus", binding: true, member: "haiku", model: haiku });
+  assert.equal((await y.mergeIt()).status, "merged", msg);
+  assert.equal(y.reviews.length, 1, `${msg}: a Haiku member's approval does not stand in for Opus`);
+  // negative: unforced, the entry is the one the gate writes today, no member and no model
+  const z = await gate();
+  z.put({ "src/a.ts": 200 });
+  assert.equal((await z.mergeIt()).status, "merged", msg);
+  const bare = z.entries.filter((e) => e.type === APPROVAL_TYPE).at(-1)!.data;
+  assert.deepEqual(Object.keys(bare).sort(), ["binding", "branch", "commit", "repo", "reviewId", "reviewer", "tree"], `${msg}: unforced`);
+});
+
 test("REV-3", async () => {
   // elevated (riskGlobs `**/auth/**`): Opus in a fresh session plus the orthogonal check, the red run and the extra checks
   const real = "test -f src/auth/a.ts"; // fails at the target, passes on the branch: not vacuous

@@ -1271,7 +1271,16 @@ Opus last (`packages/task-router/core/local/merge.ts`):
 6. approval reuse: an approval (`task-router/approval`) holds for exactly
    `(repo, branch, commit, tree)`; a new commit needs a new review. A
    local-first approval records its reviewer and holds only for a choice no
-   stronger (an advisory Haiku approval never stands in for Sonnet or Opus);
+   stronger (an advisory Haiku approval never stands in for Sonnet or Opus).
+   A review that ran under a `/force reviewer` override (owner, 2026-12-15)
+   records the member and the model that ran beside the class's reviewer, and
+   its approval is ranked by the family of that model: the part of the model
+   id after the `/` names the family (`opus`, `sonnet`, `haiku`, `qwen`), in
+   any case, and the provider's name never does. A model whose id names no
+   family carries no strength, so no reuse that asks for one reuses it, while
+   a merge that asks for none still does. Nothing else about an approval
+   changed: a quota downgrade, a budget fallback and the legacy gate keep the
+   entry they had, ranked by the class's reviewer or not at all;
 7. review: the `merge` overseer (above) in the main checkout, the worktree by
    its absolute path; its input is the goal, the summary, the check runs, the
    red run, risky paths and the numstat and the whole diff. A file name with a
@@ -1619,7 +1628,7 @@ session branch; never in the model's context):
 | `task-router/budget` | `{opusUsed, steerUsed}`, one per change |
 | `task-router/review` | `{reviewId, role, member, commit?, verdict, approved?, ts}`, one per submitted verdict or skeleton |
 | `task-router/branch` | `{repo, branch, worktree, base, state, rejections, fixerRuns, fixer?, goal?, check?, plan?: {slug, id}, files?, handmade?}`, one per change (`keep: true` on an update in place); `state` `active`, `merged`, `abandoned`, `fixer` or `blocked` |
-| `task-router/approval` | `{repo, branch, commit, tree, reviewId, reviewer?, binding?}` (`reviewer`, `binding`: the local-first choice that approved) |
+| `task-router/approval` | `{repo, branch, commit, tree, reviewId, reviewer?, binding?, member?, model?}` (`reviewer`, `binding`: the local-first choice that approved; `member`, `model`: the member and the model a review ran on under a `/force reviewer` override, and the family its approval is ranked by) |
 | `task-router/main-ref` | `{repo, branch, sha}`, the last main tip the router knows |
 | `task-router/plan` | `{slug, repo, file, skeletonHash, approvedBy, triggers: [{id, kind, task?, open, rejected?}]}` |
 | `task-router/arms` | `{v: 1, sessionId, experiments: {seed, cloudOnlyShare, factors: {<id>: {enabled, levels, weights}}}, routerVersion, arms: {<id>: level}, e17ShadowShare}`, once per main session, in either profile (Experiments, below); `arms` holds the session's draws of its enabled factors, E0 and E0b aside (E0's is on the `session` line, E0b's on `spawn` and `refuse` lines) |
