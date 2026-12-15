@@ -552,7 +552,10 @@ and fallback member.
   `localFirst.reviewers` names the member for each (`haiku`, `sonnet`,
   `opus`, `local`); a chosen reviewer does not spend the Opus budget, and
   its second attempt keeps the member. An advisory verdict never blocks, nor
-  does an advisory review that fails (the merge then has no review id).
+  does an advisory review that fails (the merge then has no review id). A live
+  `/force reviewer` override sits above the map and above the quota downgrade:
+  its member reviews whatever the class, tier and map name, and whether a
+  review happens is untouched ("Force override", above).
 - *Order.* Cheap refusals come first: a dirty target checkout (`main-dirty`
   for the main branch, `dirty` for a parent node) is refused before any
   check or review.
@@ -989,9 +992,9 @@ how to end it instead of "leave `model` unset": ``force <model> (/force):
 then applies``), or for the settings force ``force <model>
 (settings `force.model`): <cause>; an empty `force.model` in the task-router
 settings clears it, `/force <model>` overrides it for this session`` (`/force
-off` does not end a settings force). Overseer reviews are not forced
-(they use `overseer.*`), and with `routing = false` nothing is forced; `/force`
-says both. The status line `task-router` shows `force <model> [effort]
+off` does not end a settings force). Overseer reviews are not forced by it
+(they run under `overseer.*`, or under the `/force reviewer` override below),
+and with `routing = false` no spawn is forced; `/force` says both. The status line `task-router` shows `force <model> [effort]
 [(<N> left)]`, after `local-first` in a local session. Logs: a `force` outcome line
 (`taskId: ""`, `action` `set`, `clear`, `used`, `expired` or `rejected`,
 `source` `command` or `settings`, optional `model`, `effort`, `reason`), and a
@@ -999,6 +1002,50 @@ forced `spawn` carries `forced: true`, `forceSource` and the routed
 counterfactual `routedModel`, `routedEffort` (`docs/outcome-log.md`).
 The code: `packages/task-router/core/force.ts`, `core/forceinstall.ts` and the
 force branch of `core/policy.ts`.
+
+**The reviewer override (`/force reviewer`).** A second force, for the
+overseer's reviews rather than for spawns:
+
+    /force reviewer <member> [effort] [next[:N] | session]
+    /force reviewer off
+
+`<member>` is a member *name* only (a name of the model table's `enabled()`
+members; a blank, unknown name, a provider/id or a member's own model is
+refused with `task-router: /force reviewer: unknown member <ref>; members: <the
+enabled names>`, and the previous override stays). Without `effort` the member
+runs at the effort its settings name for it (`memberEffort`). The scope works
+as above, counted per review *run*, not per attempt: `next:N` is N runs, spent
+at a run's first started attempt (a run whose spawns were all refused spends
+none; attempt 2 never straddles the override and the default), then the
+override expires.
+
+The override governs the five review roles that submit a verdict — `merge`,
+`delta`, `plan-review`, `spot` and `integration` (`REVIEW_ROLES`,
+`packages/task-router/core/local/overseer.ts`) — and not `plan-author`,
+`corrective`, `steer` or `fit`, which write, fix, steer or check rather than
+review, not the fixer (which runs under a force for spawns, above) and not
+routed spawns. It changes *who* reviews, never *whether*: below the class
+selection on the local-first gate (an inert merge still merges without a
+review, an elevated one still gets its orthogonal check, and the binding or
+advisory arm, the E3 and E17 draws and the line's `reviewer` arm are
+unchanged), above the class→tier→`localFirst.reviewers` map, the qwen reroute
+(REV-6) and the quota downgrade (D123/D127), so the override's member reviews
+whatever the map would name; above the budget ladder on the legacy gate, on
+every attempt and retry of a run (attempt 2 keeps the override's member with
+`fallback: error`), and it is never held and never charged against
+`overseer.budget` (a steer's budget skip stays).
+
+The override is kept as a session entry of its own (`task-router/force-reviewer`),
+so `/force off` does not end it and it does not end a force for spawns, and
+`/force` shows both. A restored entry whose member is no longer enabled is a
+reported problem (`force reviewer: unknown member <m>; the reviewer override is
+inactive`) and stays inactive. It is not in the status line. Logs: its `force`
+outcome lines carry `target: "reviewer"` and `member` (a force for spawns
+carries neither), and a review run under it carries `forced: true`,
+`forceSource`, `routedModel` and `routedEffort` — the routed pick it replaced
+(`docs/outcome-log.md`, the ° note). The code: `core/force.ts`
+(`REVIEWER_TYPE`, `resolveMember`), `core/forceinstall.ts` and
+`core/local/overseer.ts` (`REVIEW_ROLES`).
 
 **Hints (milestone L3).** With hints on (`hints.enabled = "auto"` in a local
 session, or `"on"` in either profile) the router watches the main session's tool
@@ -1078,10 +1125,13 @@ tool, and a guard refuses every other tool. Its cwd is the repository's main
 checkout (the main session's cwd), never the worktree under review: pi loads
 `AGENTS.md` and project settings from the cwd, so the brief names the worktree
 by its absolute path instead, and a run with a cwd inside it is refused (LD14).
-Ticket spawns are not forced and
-not routed, but they count like routed children: each turn of an overseer or
-of the fixer counts toward its member's `dailyCap`, and it holds a slot of its
-member while pending (60 s) or listed running. The policy refuses a ticket
+Ticket spawns are not routed, and a force
+reaches some of them: the fixer runs under an active force for spawns (D47),
+a review under the `/force reviewer` override (above); `plan-author`,
+`corrective`, `steer` and `fit` keep the member they have. They count like
+routed children: each turn of an overseer or of the fixer counts toward its
+member's `dailyCap`, and it holds a slot of its member while pending (60 s) or
+listed running. The policy refuses a ticket
 spawn, without waiting, on a member that is blocked after a provider error
 (`<member> is blocked until <time>`), at its `dailyCap`, down or busy by its
 health probe (`is down (its health check fails)`, `has no free slot (its
@@ -1565,6 +1615,7 @@ session branch; never in the model's context):
 | customType | data |
 |---|---|
 | `task-router/force` | `{model, thinkingLevel?, scope: "session" \| "next", remaining?, source: "command"}` or `{cleared: true}` |
+| `task-router/force-reviewer` | `{member, thinkingLevel?, scope: "session" \| "next", remaining?, source: "command"}` or `{cleared: true}` |
 | `task-router/budget` | `{opusUsed, steerUsed}`, one per change |
 | `task-router/review` | `{reviewId, role, member, commit?, verdict, approved?, ts}`, one per submitted verdict or skeleton |
 | `task-router/branch` | `{repo, branch, worktree, base, state, rejections, fixerRuns, fixer?, goal?, check?, plan?: {slug, id}, files?, handmade?}`, one per change (`keep: true` on an update in place); `state` `active`, `merged`, `abandoned`, `fixer` or `blocked` |
@@ -1579,9 +1630,9 @@ type `task-router/steer`.
 
 *Events* (the outcome log, text-free; `docs/outcome-log.md` has the
 keys and one example line each): `force`, `hint`, `review`, `merge`,
-`gatebypass` and `plan`; a forced `spawn` adds `forced`, `forceSource`,
-`routedModel` and `routedEffort`, a ticket `spawn` adds `ticket` and opens no
-verdict slot.
+`gatebypass` and `plan`; a forced `spawn` or `review` adds `forced`,
+`forceSource`, `routedModel` and `routedEffort`, a ticket `spawn` adds
+`ticket` and opens no verdict slot.
 
 *Result codes* (`status: <status> (<reason>)`; only `error` is an error result):
 
