@@ -179,6 +179,7 @@ export function installForce(pi: ForcePi, d: {
     const x = consume(rev);
     if (x.next === rev || x.next === undefined) return;
     rev = x.next;
+    pi.appendEntry?.(REVIEWER_TYPE, x.next); // as `used` stores the force's next entry: the countdown survives a restart
     reviewer = effectiveReviewer(x.next);
     if (x.expired) d.log.force({ action: "expired", source: "command", target: "reviewer", model: modelOf(r.member), member: r.member, effort: r.thinkingLevel });
     d.onChange();

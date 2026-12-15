@@ -7,7 +7,9 @@ import { ARMS_TYPE } from "../core/armstore.ts";
 import { enabled } from "../core/members.ts";
 import { defaults } from "../core/settings.ts";
 import { statusText } from "../core/local/mode.ts";
+import { installForce } from "../core/forceinstall.ts";
 import type { RouterSettings } from "../core/types.ts";
+import { fakePi } from "./fake-pi.ts";
 import { harness } from "./harness.ts";
 
 type H = ReturnType<typeof harness>;
@@ -282,6 +284,51 @@ test("rebuild: a second install restores the reviewer override; a member blank b
   assert.deepEqual(b.f.entries.filter((e) => e.type === REVIEWER_TYPE),
     [{ type: REVIEWER_TYPE, data: { member: "haiku", scope: "next", remaining: 1, source: "command" } }],
     "pi-task-router: an inactive override is left on the branch, not rewritten");
+});
+
+// Q5: the reviewer override's countdown is *stored*, not only counted. A use appends the entry it consumed (as the spawn force's
+// `used` stores its next one), so a restart rebuilds what is left of it instead of the record it already spent.
+test("reviewerUsed: a spent use is stored on the branch, so a restart rebuilds what is left", async () => {
+  const msg = "pi-task-router: the reviewer override's countdown is stored, not only counted";
+  /** A second install over the first one's entries: the branch a restart would read. */
+  const restarted = (entries: { type: string; data: unknown }[]) => {
+    const problems: string[] = [];
+    const g = installForce(fakePi().pi, { settings: defaults(), log, onChange: () => {} });
+    g.start({ sessionManager: { getBranch: () => entries.map((e) => ({ type: "custom", customType: e.type, data: e.data })) } }, problems);
+    return { reviewer: g.port.reviewer?.(), problems };
+  };
+  const lines: [string, string | undefined][] = [];
+  const log = { force: (i: { action: string; target?: string }) => void lines.push([i.action, i.target]) };
+  const install = (args: string) => {
+    const pi = fakePi();
+    const f = installForce(pi.pi, { settings: defaults(), log, onChange: () => {} });
+    lines.length = 0;
+    void pi.commands.get("force")!.handler(args, { ui: { notify: () => {} } });
+    return { f, entries: pi.entries };
+  };
+
+  // next:2, one review: the entry on the branch counts down, and a restart shows the review it has left
+  const two = install("reviewer haiku next:2");
+  assert.deepEqual(two.f.port.reviewer?.(), { member: "haiku", source: "command", remaining: 2 }, msg);
+  two.f.port.reviewerUsed?.();
+  assert.deepEqual(two.entries.at(-1), { type: REVIEWER_TYPE, data: { member: "haiku", scope: "next", remaining: 1, source: "command" } }, msg);
+  assert.deepEqual(restarted(two.entries), { reviewer: { member: "haiku", source: "command", remaining: 1 }, problems: [] }, msg);
+  assert.deepEqual(lines, [["set", "reviewer"], ["used", "reviewer"]], `${msg}: nothing expires yet`);
+
+  // next:1, one review: the entry is cleared on the branch, and a restart has no override to bring back
+  const one = install("reviewer haiku next");
+  one.f.port.reviewerUsed?.();
+  assert.deepEqual(one.entries.at(-1), { type: REVIEWER_TYPE, data: { cleared: true } }, msg);
+  assert.deepEqual(restarted(one.entries), { reviewer: undefined, problems: [] }, `${msg}: the spent override does not come back`);
+  assert.deepEqual(lines, [["set", "reviewer"], ["used", "reviewer"], ["expired", "reviewer"]], msg);
+  assert.equal(one.f.port.reviewer?.(), undefined, msg);
+
+  // negative: a session override has no countdown, so a use stores nothing and the override stays
+  const ses = install("reviewer haiku");
+  ses.f.port.reviewerUsed?.();
+  assert.deepEqual(ses.entries, [{ type: REVIEWER_TYPE, data: { member: "haiku", scope: "session", source: "command" } }], `${msg}: a session override is not rewritten`);
+  assert.deepEqual(ses.f.port.reviewer?.(), { member: "haiku", source: "command" }, msg);
+  assert.deepEqual(lines, [["set", "reviewer"], ["used", "reviewer"]], msg);
 });
 
 test("routing off: /force says that no spawn is forced", async () => {
