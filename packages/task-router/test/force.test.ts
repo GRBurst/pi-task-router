@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FORCE_TYPE, consume, describeForce, effective, parseForce, rebuild, resolveRef } from "../core/force.ts";
 import type { ActiveForce, ForceEntry } from "../core/force.ts";
+import { enabled } from "../core/members.ts";
 import { defaults } from "../core/settings.ts";
 
 test("parseForce: show, off, set with effort and scope, and every malformed input is usage", () => {
@@ -31,6 +32,29 @@ test("parseForce: show, off, set with effort and scope, and every malformed inpu
   for (const [args, want] of cases) assert.deepEqual(parseForce(args), want, JSON.stringify(args));
 });
 
+test("parseForce: reviewer target for set and off; bare reviewer is usage", () => {
+  const msg = (args: string) => `pi-task-router: parseForce reviewer ${JSON.stringify(args)}`;
+  const cases: [string, unknown][] = [
+    ["reviewer haiku", { op: "set", ref: "haiku", target: "reviewer", scope: "session" }],
+    ["reviewer haiku high", { op: "set", ref: "haiku", effort: "high", target: "reviewer", scope: "session" }],
+    ["reviewer haiku next", { op: "set", ref: "haiku", target: "reviewer", scope: "next", n: 1 }],
+    ["reviewer haiku high next:2", { op: "set", ref: "haiku", effort: "high", target: "reviewer", scope: "next", n: 2 }],
+    ["reviewer anthropic/claude-haiku-5-5 session", { op: "set", ref: "anthropic/claude-haiku-5-5", target: "reviewer", scope: "session" }],
+    ["reviewer off", { op: "off", target: "reviewer" }],
+    ["  reviewer   off  ", { op: "off", target: "reviewer" }],
+  ];
+  for (const [args, want] of cases) assert.deepEqual(parseForce(args), want, msg(args));
+  // A force for spawns carries no target, and a bare `off` clears that one only.
+  for (const [args, want] of [["sonnet high", { op: "set", ref: "sonnet", effort: "high", scope: "session" }],
+    ["sonnet next:2", { op: "set", ref: "sonnet", scope: "next", n: 2 }], ["off", { op: "off" }]] as [string, unknown][]) {
+    assert.deepEqual(parseForce(args), want, msg(args));
+    assert.ok(!("target" in (want as Record<string, unknown>)), msg(args));
+  }
+  for (const bad of ["reviewer", "  reviewer  ", "reviewer reviewer x", "reviewer x bogus", "reviewer off extra", "reviewer haiku next:0"]) {
+    assert.deepEqual(parseForce(bad), { op: "usage" }, msg(bad));
+  }
+});
+
 test("resolveRef: a member maps to its model, a blank member is unknown, provider/id splits at the first slash", () => {
   const models = defaults().models; // qwen-cloud is blank
   const asked: [string, string][] = [];
@@ -48,6 +72,17 @@ test("resolveRef: a member maps to its model, a blank member is unknown, provide
   assert.equal(resolveRef("x/", models, find), undefined);
 });
 
+test("resolveMember: enabled member names only", async () => {
+  const { resolveMember } = await import("../core/force.ts");
+  const models = defaults().models; // qwen-cloud is blank
+  const known = enabled(models).map((m) => m.name);
+  assert.deepEqual(known, ["qwen-local", "haiku", "sonnet", "opus"], "pi-task-router: resolveMember's members");
+  for (const name of known) assert.equal(resolveMember(name, models), name, `pi-task-router: resolveMember ${name}`);
+  // A blank member, an unknown name and any provider/id — even a member's own model — are unknown (Q2).
+  for (const bad of ["", "   ", "qwen-cloud", "nosuch", "anthropic/claude-sonnet-5-5", "llama/qwen3.8", "haiku/x"])
+    assert.equal(resolveMember(bad, models), undefined, `pi-task-router: resolveMember ${JSON.stringify(bad)}`);
+});
+
 test("consume: a next:N force stays live for exactly N spawns, the last one expires it into {cleared: true}", () => {
   const live = (e: ForceEntry | undefined) => effective(e, undefined) !== undefined;
   for (let n = 1; n <= 6; n++) {
@@ -55,7 +90,8 @@ test("consume: a next:N force stays live for exactly N spawns, the last one expi
     let lives = 0, expired: boolean[] = [];
     while (live(e)) {
       lives++;
-      const r = consume(e);
+      // `consume` is generic over the countdown (Q5), so the loop's own type is written out here.
+      const r: { next: ForceEntry | undefined; expired: boolean } = consume(e);
       expired.push(r.expired);
       e = r.next;
       assert.ok(lives <= n, `N=${n}: more than N live states`);
@@ -68,6 +104,58 @@ test("consume: a next:N force stays live for exactly N spawns, the last one expi
   assert.deepEqual(consume(s), { next: s, expired: false });
   assert.deepEqual(consume(undefined), { next: undefined, expired: false });
   assert.deepEqual(consume({ cleared: true }), { next: { cleared: true }, expired: false });
+});
+
+test("reviewer record: its own entry type; next:N lives N runs; describeReviewer", async () => {
+  const { REVIEWER_TYPE, consume, describeReviewer, effectiveReviewer, rebuildReviewer } = await import("../core/force.ts");
+  const msg = "pi-task-router: the reviewer record is independent of the force record";
+  assert.equal(REVIEWER_TYPE, "task-router/force-reviewer", msg);
+  type RevCount = { member: string; scope: "session" | "next"; remaining?: number; source: "command" };
+  const custom = (customType: string, data: unknown) => ({ type: "custom", customType, data });
+  const a = { member: "haiku", scope: "session" as const, source: "command" as const };
+  const b = { member: "sonnet", thinkingLevel: "high" as const, scope: "next" as const, remaining: 1, source: "command" as const };
+  const f = { model: "c/d", thinkingLevel: "high" as const, scope: "next" as const, remaining: 2, source: "command" as const };
+  // Q5: `next:N` counts runs, not attempts — the same code steps a reviewer record down as a force record.
+  for (let n = 1; n <= 6; n++) {
+    let e: RevCount | { cleared: true } | undefined = { member: "haiku", scope: "next", remaining: n, source: "command" };
+    let lives = 0; const expired: boolean[] = [];
+    while (effectiveReviewer(e) !== undefined) {
+      lives++;
+      const r: { next: RevCount | { cleared: true } | undefined; expired: boolean } = consume(e);
+      expired.push(r.expired);
+      e = r.next;
+      assert.ok(lives <= n, `${msg}: N=${n}, more than N live states`);
+    }
+    assert.equal(lives, n, `${msg}: N=${n} lived ${lives} runs`);
+    assert.deepEqual(expired, [...Array(n - 1).fill(false), true], `${msg}: N=${n}`);
+    assert.deepEqual(e, { cleared: true }, `${msg}: N=${n}`);
+  }
+  const s = { member: "haiku", scope: "session" as const, source: "command" as const };
+  assert.deepEqual(consume(s), { next: s, expired: false }, `${msg}: a session override never expires`);
+  assert.deepEqual(consume(undefined), { next: undefined, expired: false }, msg);
+  assert.deepEqual(consume({ cleared: true }), { next: { cleared: true }, expired: false }, msg);
+  // Neither record reads the other's entries; a malformed last entry of either type is no override.
+  assert.equal(rebuildReviewer([custom(FORCE_TYPE, { model: "a/b", scope: "session", source: "command" })]), undefined, msg);
+  assert.equal(rebuild([custom(REVIEWER_TYPE, a)]), undefined, msg);
+  assert.deepEqual(rebuild([custom(REVIEWER_TYPE, f), custom(FORCE_TYPE, f), custom("other", { cleared: true }), { type: "message" }]), f, msg);
+  assert.deepEqual(rebuildReviewer([custom(REVIEWER_TYPE, a), custom(FORCE_TYPE, b), custom("other", { cleared: true }), { type: "message" }]), a, msg);
+  assert.deepEqual(rebuildReviewer([custom(REVIEWER_TYPE, a), custom(FORCE_TYPE, b), custom(REVIEWER_TYPE, b)]), b, msg);
+  assert.deepEqual(rebuildReviewer([custom(REVIEWER_TYPE, b), custom(REVIEWER_TYPE, { cleared: true })]), { cleared: true }, msg);
+  assert.equal(rebuildReviewer([]), undefined, msg);
+  assert.equal(rebuildReviewer([{ type: "message", customType: REVIEWER_TYPE, data: a }]), undefined, msg);
+  assert.equal(rebuildReviewer([null, 3, "x", custom(REVIEWER_TYPE, null)]), undefined, msg);
+  assert.equal(rebuildReviewer([custom(REVIEWER_TYPE, a), custom(REVIEWER_TYPE, { member: 7 })]), undefined, msg);
+  assert.equal(rebuildReviewer([custom(REVIEWER_TYPE, a), custom(REVIEWER_TYPE, { member: "haiku", scope: "bogus", source: "command" })]), undefined, msg);
+  assert.equal(rebuildReviewer([custom(REVIEWER_TYPE, a), custom(REVIEWER_TYPE, { member: "haiku", scope: "next", remaining: 1.5, source: "command" })]), undefined, msg);
+  // Live while a countdown has runs left; a settings source is not this record's.
+  assert.deepEqual(effectiveReviewer(a), { member: "haiku", source: "command" }, msg);
+  assert.deepEqual(effectiveReviewer(b), { member: "sonnet", thinkingLevel: "high", source: "command", remaining: 1 }, msg);
+  assert.equal(effectiveReviewer({ member: "haiku", scope: "next", remaining: 0, source: "command" }), undefined, msg);
+  assert.equal(effectiveReviewer({ cleared: true }), undefined, msg);
+  assert.equal(effectiveReviewer(undefined), undefined, msg);
+  assert.equal(describeReviewer({ member: "haiku", source: "command" }), "force reviewer haiku", msg);
+  assert.equal(describeReviewer({ member: "haiku", thinkingLevel: "high", source: "command" }), "force reviewer haiku high", msg);
+  assert.equal(describeReviewer({ member: "haiku", thinkingLevel: "high", source: "command", remaining: 2 }), "force reviewer haiku high (2 left)", msg);
 });
 
 test("effective: a live command force wins over the settings force, otherwise the settings force applies", () => {
