@@ -1,5 +1,9 @@
 # Issue: split records with directory globs are unmergeable — and unrevisable in-session
 
+Status: **fixed 2026-12-15**, `main` at a18f7db. Asks 1 and 3 are done; ask 2 (a re-record path) is met on the
+read side and stays a note. The design, its rejected approaches and the two commits are recorded under "What
+fixed it" below and in `docs/local-mode/design-split-dir-globs.md`.
+
 Context: the local-main rename work (December 2026), `golden-module` grouping of the
 `local-main-qwen4-r2` tree. A completed, check-green child could not be merged, and no
 exposed tool can fix the cause.
@@ -79,3 +83,34 @@ The `local-main-qwen4-r2.golden-module` node was split into two children (`golde
    the way the gate will match them (against file paths), not string-match directory
    entries against each other. The current asymmetry lets a broken contract through at
    split time and detonates it at merge time, when nothing can be done about it.
+
+## What fixed it (2026-12-15)
+
+One definition, `subtreeGlob` (`core/glob.ts`): a contract entry ending in `/` is `entry + "**"`, idempotent,
+and only contract entries pass through it. Applied at the three places such an entry is read:
+
+- **write** — `normalizeSplit` (`core/local/split.ts`), so the committed `docs/plans/split/<node>.json` and
+  the tree's record hold the subtree;
+- **read** — `contractOf` (`core/local/tree.ts`), on a fresh object, the tree keeping the record verbatim. This
+  is what makes a record committed *before* the fix merge: the stranded tree above needs no re-split and no new
+  tree op, which is why ask 2 lost its urgency;
+- **validation** — `insideGlobs` (`core/local/split.ts`), on both sides. The review of the first commit found
+  the probe side still compared the child's own entry as written, so a child naming `src/form/` was accepted
+  against a contract of `src/form/*` (`[^/]*` matches the empty string) while the same entry spelled
+  `src/form/**` was refused; both sides now read the way the gate matches.
+
+`globMatch` keeps its semantics for every other caller — the risk, inert and policy globs and
+`publicApiGlobs` — and a bare directory name stays a literal path, since the router does not stat the work tree
+at the split. Commits `5349fa4` and `a18f7db`.
+
+### Left open, recorded rather than fixed
+
+1. `splittool.ts:79`, `corrective.ts:89` and `ladderdrive.ts:168,211` feed contract entries to the classifier
+   as pseudo-paths, so a `dir/` entry now reads as `dir/**` there. It matters only where a policy or risk glob
+   is itself a trailing-slash entry, and `src/**` entries already behaved this way.
+2. `renderSplit` calls `normalizeSplit`, so re-rendering an old record — a plan-review amendment, or the
+   `old === text` crash-recovery check at `split.ts:113` — rewrites its `dir/` as `dir/**`. The export keeps
+   the ambiguous entry only until then. Cosmetic: the exports are record-keeping (D85).
+3. **Not verified where the fix landed:** the strict typecheck (`checks/typecheck`, `tsc --noEmit --strict`)
+   did not run, because the sandbox that merged it has a read-only `/nix/store`. Run `typecheck-task-router`
+   before trusting the build.
