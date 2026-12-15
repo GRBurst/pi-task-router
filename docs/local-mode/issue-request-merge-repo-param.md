@@ -76,4 +76,18 @@ repository — pi-economics copies the schema (`core/contract.ts`, proved by its
    answers `no-worktree`, this step's reason, because `REASONS` (`core/local/merge.ts`) and the `merge.reason` enum of
    `docs/outcome-log.md` move together and a reader counting `no-worktree` would read the ambiguity as a missing worktree.
 
+## 5. A limit of the record lookup: a record whose worktree is gone
+
+The lookup counts a record as a holder while its state is live (`LIVE`, `core/local/branches.ts`), and
+`refreshAbandoned` — which marks a record `abandoned` when git no longer lists its worktree — runs only
+at `session_start` (`core/local/install.ts:308`). A worktree removed by hand mid-session therefore leaves
+a record `active`, and the same slug started in another repository is then refused as ambiguous although
+the stale record's repository cannot merge it. The refusal names both repositories, so it is visible, and
+a restart clears it; it never merges the wrong one.
+
+Two ways out, neither taken: drop live records whose worktree git does not list when two or more remain
+(a read-only check in the lookup, one git call per ambiguous name), or run `refreshAbandoned` there and
+re-filter (it writes, and a lookup that abandons records is a surprise). Which one, and whether the limit
+deserves a reason code of its own (question 5), is the owner's.
+
 Until then the fallback stands: be in the repository, or record the branch.

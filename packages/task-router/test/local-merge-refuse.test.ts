@@ -203,6 +203,32 @@ test("issue §2.1 (review): a merged record makes no branch ambiguous; with no l
   assert.deepEqual([back.status, back.reason], ["error", "git"], back.detail);
 });
 
+// The live set's membership is what decides, so pin both ends of it. A `blocked` record is a holder: its own merge would be
+// refused, but the record knows the repository and picking the other one would be a guess (§5.2). An `abandoned` record is
+// settled, like `merged`, and makes the branch no more ambiguous than a branch nobody recorded.
+test("issue §2.1 (review): a blocked record is a holder, an abandoned one is not", async () => {
+  const m = await ready();
+  const other = tempRepo();
+  const wt = join(other.base, "second");
+  other.git(["worktree", "add", "-q", "-b", "lm/x", wt]);
+  other.commit("y.ts", "y\n", "y", wt);
+  m.store.put({ repo: other.dir, branch: "lm/x", worktree: wt, base: "main", state: "blocked", rejections: 0, fixerRuns: 0 });
+  const res = await refused(m, "no-worktree", { branch: "lm/x" });
+  assert.equal(res.detail.includes(m.r.dir), true, res.detail);
+  assert.equal(res.detail.includes(other.dir), true, res.detail);
+  const m2 = await ready();
+  const other2 = tempRepo();
+  const theirMain = other2.git(["rev-parse", "main"]);
+  const wt2 = join(other2.base, "second");
+  other2.git(["worktree", "add", "-q", "-b", "lm/x", wt2]);
+  other2.commit("y.ts", "y\n", "y", wt2);
+  m2.store.put({ repo: other2.dir, branch: "lm/x", worktree: wt2, base: "main", state: "abandoned", rejections: 0, fixerRuns: 0 });
+  const r2 = await m2.merge({ branch: "lm/x" }, other2.dir);
+  assert.equal(r2.status, "merged", r2.detail);
+  assert.ok(r2.detail.includes(m2.r.dir), r2.detail); // the live record's repository, not the settled one's
+  assert.equal(other2.git(["rev-parse", "main"]), theirMain, "the settled record's repository did not move");
+});
+
 // ── step 5: checks (L6.T7, AC-M2 `check`) ──
 /** A rig whose branch check is `check`, with one commit (x.ts). */
 async function checked(check: string, settings?: Record<string, unknown>) {

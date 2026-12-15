@@ -3,7 +3,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { basename, isAbsolute, join, posix, relative, resolve } from "node:path";
 import type { Result, RouterSettings } from "../types.ts";
-import type { BranchRecord, BranchState, BranchStore } from "./branches.ts";
+import { LIVE, type BranchRecord, type BranchStore } from "./branches.ts";
 import type { Git, Wt } from "./git.ts";
 import { guardGit } from "./gitcmd.ts";
 import { parsePlan, type Skeleton, skeletonHash } from "./plan.ts";
@@ -212,10 +212,6 @@ export async function cleanupBranch(d: StartDeps, rec: BranchRecord, main?: stri
   }
 }
 
-/** The states a branch can be abandoned from; `merged` and `abandoned` are final. `request_merge` reads the same set to tell a
- *  branch that is still work from one that is settled (the review of issue §2.1: a settled record must not make another
- *  repository's same-named branch ambiguous for good). */
-export const LIVE: readonly BranchState[] = ["active", "fixer", "blocked"];
 const real = (p: string): string => { try { return realpathSync(p); } catch { return p; } };
 /** Marks a branch `abandoned` (one entry) when its worktree is no longer a worktree of the repository: unregistered, or git lists
  *  it as prunable (the directory is gone). A repository whose list is empty is skipped: git failed, and the main checkout is

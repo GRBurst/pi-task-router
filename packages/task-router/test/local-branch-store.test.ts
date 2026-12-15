@@ -1,7 +1,7 @@
 // Local mode L5.T4 (design §3.0.2, §3.3; plan S22, D37, D38): the branch store and its session entries.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BRANCH_STATES, BRANCH_TYPE, createBranchStore, type BranchRecord } from "../core/local/branches.ts";
+import { BRANCH_STATES, BRANCH_TYPE, createBranchStore, LIVE, type BranchRecord } from "../core/local/branches.ts";
 import { seeded } from "./rand.ts";
 
 const rec = (o: Partial<BranchRecord> = {}): BranchRecord =>
@@ -11,6 +11,13 @@ function store() {
   const entries: { type: string; data: unknown }[] = [];
   return { s: createBranchStore((type, data) => entries.push({ type, data })), entries };
 }
+
+// One copy of the live set (`branches.ts`) serves the whitelist guard, the abandonment sweep and `request_merge`'s repository
+// resolution (issue §2.1), so its membership is pinned here: a new state has to decide whether it is work or settled.
+test("LIVE names the states whose worktree is still worked in; merged and abandoned are the settled ones", () => {
+  assert.deepEqual(BRANCH_STATES.filter((s) => !LIVE.includes(s)), ["merged", "abandoned"], "a new state forces a decision here");
+  assert.deepEqual([...LIVE].sort(), ["active", "blocked", "fixer"]);
+});
 
 test("put appends exactly one task-router/branch entry per change, holding the record", () => {
   const { s, entries } = store();

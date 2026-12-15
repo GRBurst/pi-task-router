@@ -3,6 +3,11 @@
 export const BRANCH_TYPE = "task-router/branch";
 export const BRANCH_STATES = ["active", "merged", "abandoned", "fixer", "blocked"] as const;
 export type BranchState = (typeof BRANCH_STATES)[number];
+/** The states whose worktree is still worked in; `merged` and `abandoned` are final. One copy for its readers: the whitelist
+ *  guard (`planguard.ts`), the abandonment sweep (`worktree.ts`) and `request_merge`'s repository resolution (`merge.ts`,
+ *  issue §2.1 — a settled record must not make another repository's same-named branch ambiguous for good). A new state forces
+ *  one decision here. */
+export const LIVE: readonly BranchState[] = ["active", "fixer", "blocked"];
 /** `plan`: set for a plan-bound branch (L7); `rejections`: merge reviews that asked for changes; `fixerRuns`/`fixer`: the fixer
  *  rounds spent and the running fixer's name (L6); `goal`/`check`: the merge review's goal and the branch check (D37);
  *  `handmade`: a branch the router did not make (D40) that a merge review rejected: its counts only, never active, never cleaned

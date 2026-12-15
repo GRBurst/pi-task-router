@@ -10,10 +10,10 @@ import { armsToLines } from "../strategy/arms.ts";
 import { localFirst, reviewLineArms, strength } from "../strategy/local-first.ts";
 import { type PolicyGit, readPolicy, settingsPolicy } from "./policyfile.ts";
 import type { Finding } from "./verdict.ts";
-import type { BranchRecord, BranchStore } from "./branches.ts";
+import { LIVE, type BranchRecord, type BranchStore } from "./branches.ts";
 import { type Git, quotePath, type Stat } from "./git.ts";
 import type { createOverseer } from "./overseer.ts";
-import { cleanupBranch, LIVE, refreshFacts, vetCheck } from "./worktree.ts";
+import { cleanupBranch, refreshFacts, vetCheck } from "./worktree.ts";
 import { verdictSubmit } from "./overseer.ts";
 import { approve, findingLine, TASK_ID, targetPath } from "./verdict.ts";
 import { riskGlobsOf, type BreakerTrip } from "./tripwires.ts";
@@ -503,7 +503,7 @@ async function policyAt(p: MergePorts, repo: string, mainSha: string, inertCheck
 /** What a branch resolves to: the repository, or the live records that make it ambiguous. */
 type Resolved = { ok: true; repo: string | undefined } | { ok: false; held: BranchRecord[] };
 /** The repository of a named branch (issue §2.1, §5.1): the record that holds it, which knows `repo` and `worktree`. Only a live
- *  record counts (`LIVE`, `worktree.ts`): a merge leaves its record at `merged`, and a settled one would make every other
+ *  record counts (`LIVE`, `branches.ts`): a merge leaves its record at `merged`, and a settled one would make every other
  *  repository's same-named branch ambiguous for good (the review's finding). `repo`: the caller's working directory answers only
  *  when no live record holds it (a hand-made branch, a session that never called `start_branch`); `held`: every live record, so
  *  the caller refuses the ambiguity instead of picking one (§5.2). The merge queue reads the same lookup, so its lock is the

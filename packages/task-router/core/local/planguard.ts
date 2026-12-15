@@ -3,7 +3,7 @@
 // main session's `tool_call` and every routed child's toolGuard run it (core/local/install.ts). Bash is not parsed:
 // `start_branch` and `request_merge` re-hash the skeleton.
 import { posix, relative, resolve } from "node:path";
-import type { BranchRecord } from "./branches.ts";
+import { LIVE, type BranchRecord } from "./branches.ts";
 import { tickOnly } from "./plan.ts";
 import { inside } from "./worktree.ts";
 
@@ -61,8 +61,6 @@ export function planGuard(x: { tool: string; input: unknown; cwd: string; files:
 // ── the whitelist guard (design §3.5.5, AC-P7; plan L7.T11) ──
 export const outsideText = (path: string, trigger: string): string =>
   `${path} is outside the task's files; finish within them or call amend_plan (trigger ${trigger} is open)`;
-/** The states whose worktree is still worked in. */
-const LIVE: readonly string[] = ["active", "fixer", "blocked"];
 /** An `edit` or `write` inside the worktree of a live plan-bound branch must name one of its unit's `files` (files ∪ create,
  *  recorded by `start_branch`) or the plan file (the plan guard's); else `non-whitelisted` opens for the unit (`open`: the
  *  trigger's id, the same while it stays open) and the write is blocked naming it. Every other call passes. Total. */
