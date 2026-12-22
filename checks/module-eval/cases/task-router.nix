@@ -9,7 +9,7 @@
   pi-setup,
   expect,
 }: let
-  inherit (expect) eq holds failed;
+  inherit (expect) eq holds failed evaluates;
   pr = cfg: cfg.programs.piTaskRouter;
   dirs = [".pi/agent" "custom/agent"];
   # tr: piTaskRouter options, null = not enabled; more: other programs.pi options.
@@ -128,13 +128,15 @@ in {
 
   # (router extraction §7.1) pi-setup's local model health URL becomes the local member's health
   # (what pi-setup's economics bridge did for the router inside pi-economics); merged with the
-  # given settings; null leaves the settings alone; the router off writes nothing.
+  # given settings; null leaves the settings alone; the router off writes nothing. A given
+  # `models.qwen-local.health` wins over it (mkDefault), without a conflict.
   task-router-local-health = let
     url = "http://localhost:11545";
     given = {
       models.qwen-local.model = "llama/qwen3.8";
       queueMaxSec = 30;
     };
+    own = settingsAt ".pi/agent" (eval ".pi/agent" {settings.models.qwen-local.health = "http://q.invalid:8080";} (withActor // {router.localHealthUrl = url;}));
   in
     eq "settings file" (settingsAt ".pi/agent" (eval ".pi/agent" {} (withActor // {router.localHealthUrl = url;}))) {
       models.qwen-local.health = url;
@@ -146,6 +148,10 @@ in {
       };
       queueMaxSec = 30;
     }
+    ++ evaluates "given health: no conflict" own
+    ++ lib.optionals (builtins.tryEval (builtins.deepSeq own true)).success (eq "given health wins" own {
+      models.qwen-local.health = "http://q.invalid:8080";
+    })
     ++ eq "null: no file" (settingsAt ".pi/agent" (eval ".pi/agent" {} (withActor // {router.localHealthUrl = null;}))) null
     ++ eq "router off: no file" (settingsAt ".pi/agent" (eval ".pi/agent" null (withActor // {router.localHealthUrl = url;}))) null;
 

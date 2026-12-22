@@ -44,7 +44,7 @@ in {
         defaults: `lib.importJSON` of the package's
         `test/fixtures/today-config.json` as the settings.
         `programs.pi.router.localHealthUrl`, when set, is
-        `models.qwen-local.health`.
+        `models.qwen-local.health` unless that is given here.
       '';
     };
     # (local-first LF3.T9, spec HM-1 a)
@@ -74,10 +74,10 @@ in {
         }
       ];
       # (router extraction §7.1) The local model's health URL, as pi-setup's economics bridge
-      # set it for the router inside pi-economics; a given health of the same member conflicts.
+      # set it for the router inside pi-economics; mkDefault: a given health of the same member wins.
       # The mkIf wraps the whole value: on the leaf alone it would leave `models.qwen-local = {}`.
       programs.piTaskRouter.settings = lib.mkIf (p.router.localHealthUrl != null) {
-        models.qwen-local.health = p.router.localHealthUrl;
+        models.qwen-local.health = lib.mkDefault p.router.localHealthUrl;
       };
     }
     (lib.mkIf cfg.enable {
